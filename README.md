@@ -10,7 +10,7 @@
 **Fynix** is a backend agnostic reactive view tree, styled the way
 [Typst](https://typst.app) styles a document with set and show rules.
 
-https://github.com/user-attachments/assets/2b3a4633-9383-46e3-83c4-a91b9eddb6be
+https://github.com/user-attachments/assets/155cbe7f-c4f4-492b-8da0-02b6f3b21307
 
 ## Features
 
