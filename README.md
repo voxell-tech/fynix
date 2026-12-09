@@ -10,9 +10,7 @@
 **Fynix** is a backend agnostic reactive view tree, styled the way
 [Typst](https://typst.app) styles a document with set and show rules.
 
-<p align="center">
-  <img src="assets/hero.webp" alt="A reel of apps built with Fynix: Hamlet, Moxie and Orygami.">
-</p>
+https://github.com/user-attachments/assets/2b3a4633-9383-46e3-83c4-a91b9eddb6be
 
 ## Features
 
