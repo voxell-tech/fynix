@@ -25,7 +25,9 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::Children;
 use bevy::ecs::query::Changed;
 use bevy::ecs::schedule::IntoScheduleConfigs;
-use bevy::ecs::system::{Commands, Query, Res, ResMut};
+use bevy::ecs::system::{
+    Commands, NonSendMarker, Query, Res, ResMut,
+};
 use bevy::ecs::world::World;
 use bevy::input::InputSystems;
 use bevy::input::keyboard::Key;
@@ -637,6 +639,9 @@ fn apply(
     chips: Query<&AtomBox>,
     mut clipboard: Option<ResMut<Clipboard>>,
     time: Option<Res<Time<Real>>>,
+    // The system clipboard is read and written on the main thread
+    // alone: AppKit's pasteboard is not safe on any other.
+    _main_thread: NonSendMarker,
 ) {
     for mut field in &mut fields {
         let waiting = field.bypass_change_detection();
@@ -686,5 +691,18 @@ fn apply(
             }
         }
         field.redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::{IntoSystem, System};
+    use bevy::ecs::world::World;
+
+    #[test]
+    fn edits_reach_the_clipboard_on_the_main_thread_alone() {
+        let mut system = IntoSystem::into_system(super::apply);
+        system.initialize(&mut World::new());
+        assert!(!system.is_send());
     }
 }
