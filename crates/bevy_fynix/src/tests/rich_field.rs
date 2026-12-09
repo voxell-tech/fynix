@@ -8,7 +8,9 @@ use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::math::Vec2;
 use bevy::picking::pointer::PointerButton;
 use bevy::text::Font;
-use bevy::ui::{ComputedNode, ScrollPosition, UiGlobalTransform, px};
+use bevy::ui::{
+    ComputedNode, ScrollPosition, UiGlobalTransform, UiScale, px,
+};
 
 use super::Plain;
 use super::layout::laid_out;
@@ -173,4 +175,59 @@ fn blank_lines_before_hidden_text_keep_their_height() {
         .map(|line| line.metrics().line_height)
         .collect::<Vec<_>>();
     assert_eq!(heights, [17.0; 5]);
+}
+
+#[test]
+fn a_chip_holds_still_at_a_fractional_ui_scale() {
+    for zoom in [0.8, 1.1] {
+        let mut app = laid_out();
+        app.add_plugins(bevy::text::TextPlugin);
+        app.world_mut()
+            .resource_mut::<Assets<Font>>()
+            .insert(
+                AssetId::default(),
+                Font::from_bytes(INTER.to_vec()),
+            )
+            .unwrap();
+        app.insert_resource(UiScale(zoom));
+        // A chip whose height is no whole number of pixels at the
+        // zoom.
+        let atom = Atom::new::<Plain>("a", "a", || {
+            frame().width(px(70.0)).height(px(19.0)).boxed()
+        });
+        mount::<Plain>(
+            app.world_mut(),
+            rich_field()
+                .content([
+                    Piece::Text("Look at ".into()),
+                    Piece::Atom(atom),
+                    Piece::Text(" example!".into()),
+                ])
+                .width(px(420.0)),
+        );
+        for _ in 0..5 {
+            app.update();
+        }
+        let mut drawn = Vec::new();
+        for _ in 0..6 {
+            app.update();
+            let mut nodes = app
+                .world_mut()
+                .query::<(&ComputedNode, &UiGlobalTransform)>();
+            let (_, center) = nodes
+                .iter(app.world())
+                .find(|(node, _)| {
+                    (node.size().x * node.inverse_scale_factor()
+                        - 70.0)
+                        .abs()
+                        < 1.0
+                })
+                .unwrap();
+            drawn.push(center.affine().translation.y);
+        }
+        assert!(
+            drawn.iter().all(|y| *y == drawn[0]),
+            "{zoom}: {drawn:?}"
+        );
+    }
 }

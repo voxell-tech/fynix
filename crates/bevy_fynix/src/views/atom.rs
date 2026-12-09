@@ -268,7 +268,8 @@ fn place(
             .slot
             .and_then(|slot| slots.get(slot).ok())
             .map_or(Vec2::ZERO, |(measured, ..)| {
-                measured.size() * measured.inverse_scale_factor()
+                measured.unrounded_size()
+                    * measured.inverse_scale_factor()
             });
         let resized = size.x > 0.0
             && size.y > 0.0
@@ -339,7 +340,8 @@ fn place(
             continue;
         };
         let scale = text.inverse_scale_factor();
-        let size = measured.size() * measured.inverse_scale_factor();
+        let size = measured.unrounded_size()
+            * measured.inverse_scale_factor();
         let placed = layout
             .inline_boxes
             .iter()
