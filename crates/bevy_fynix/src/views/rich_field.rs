@@ -693,3 +693,16 @@ fn apply(
         field.redraw();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::{IntoSystem, System};
+    use bevy::ecs::world::World;
+
+    #[test]
+    fn edits_reach_the_clipboard_on_the_main_thread_alone() {
+        let mut system = IntoSystem::into_system(super::apply);
+        system.initialize(&mut World::new());
+        assert!(!system.is_send());
+    }
+}
