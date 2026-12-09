@@ -100,6 +100,10 @@ impl Backend for Fake {
         }
     }
 
+    fn is_spawned(world: &World, node: usize) -> bool {
+        world.is_alive(node)
+    }
+
     fn reorder(world: &mut World, parent: usize, children: &[usize]) {
         world.nodes[parent]
             .as_mut()

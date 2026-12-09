@@ -499,7 +499,8 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
 
     /// Rebuilds what the world's changes call for, in every `keyed`
     /// and `each` view. Views they build are checked from the next
-    /// update on.
+    /// update on. A view whose container was despawned, even by what
+    /// a rebuild before it set off, is dropped instead.
     pub fn update_structure(
         &mut self,
         world: &mut B::World,
@@ -511,6 +512,12 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
             let Some(mut slot) = self.slots.remove(&id) else {
                 continue;
             };
+            if !B::is_spawned(world, slot.container) {
+                let container = slot.container;
+                self.slots.insert(id, slot);
+                self.unmount(container);
+                continue;
+            }
             slot.structure.update(id, world, theme, self);
             self.slots.insert(id, slot);
         }

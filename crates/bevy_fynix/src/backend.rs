@@ -86,6 +86,10 @@ impl fynix::Backend for Bevy {
         }
     }
 
+    fn is_spawned(world: &World, node: Entity) -> bool {
+        world.get_entity(node).is_ok()
+    }
+
     fn reorder(
         world: &mut World,
         parent: Entity,

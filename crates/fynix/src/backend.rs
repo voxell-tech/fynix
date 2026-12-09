@@ -21,6 +21,12 @@ pub trait Backend: 'static {
     /// Removes `node` and every node under it.
     fn despawn(world: &mut Self::World, node: Self::Node);
 
+    /// Whether `node` is still in the world. A structural view whose
+    /// container is gone is dropped instead of rebuilt.
+    fn is_spawned(_world: &Self::World, _node: Self::Node) -> bool {
+        true
+    }
+
     /// Sets the order of the children of `parent`, which `children`
     /// lists whole.
     fn reorder(
