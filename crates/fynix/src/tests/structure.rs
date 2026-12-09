@@ -1,15 +1,18 @@
 //! `keyed` and `each` against the fake backend.
 
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::format;
 use std::string::{String, ToString};
+use std::sync::Arc;
 use std::vec::Vec;
 
 use super::{
     Fake, Frame, Text, TextCursor, Ui, Warm, World, text, watch, wrap,
 };
 use crate::{
-    AnyView, Cx, Each, Keyed, Styled, View, ViewExt, each, keyed,
+    AnyView, Backend, Cx, Each, Keyed, Styled, View, ViewExt, each,
+    keyed,
 };
 
 impl World {
@@ -368,4 +371,42 @@ fn an_unmounted_each_takes_the_structure_in_its_rows_with_it() {
     ui.mounted.unmount(container);
 
     assert_eq!(ui.mounted.structure_len(), 0);
+}
+
+#[test]
+fn a_keyed_view_despawned_by_an_earlier_rebuild_is_dropped() {
+    let mut ui = Ui::new(Warm);
+    let other = Arc::new(AtomicUsize::new(0));
+    let doomed = other.clone();
+    // Its rebuild despawns another mount's tree, as an observer of
+    // what it rebuilt away would.
+    ui.build(keyed(
+        watch(|world: &World| world.pick),
+        move |&pick| {
+            let doomed = doomed.clone();
+            AnyView::new(move |cx: &mut Cx<'_, Fake, Warm>| {
+                if pick != 0 {
+                    Fake::despawn(
+                        cx.world,
+                        doomed.load(Ordering::Relaxed),
+                    );
+                }
+                cx.build(text(pick.to_string()))
+            })
+        },
+    ));
+    let root =
+        ui.build(AnyView::new(|cx: &mut Cx<'_, Fake, Warm>| {
+            let root = cx.spawn();
+            cx.under(root, |cx| {
+                cx.build(picked());
+            });
+            root
+        }));
+    other.store(root, Ordering::Relaxed);
+
+    ui.world.pick(1);
+    ui.update(Duration::ZERO, false);
+
+    assert_eq!(ui.mounted.structure_len(), 1);
 }
