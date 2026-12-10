@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="assets/logo/fynix-logo-dark.svg#gh-dark-mode-only" alt="Fynix" width="160">
+  <img src="assets/logo/fynix-logo-light.svg#gh-light-mode-only" alt="Fynix" width="160">
+</p>
+
 # Fynix
 
 [![License](https://img.shields.io/badge/license-MIT%2FApache-blue.svg)](https://github.com/voxell-tech/fynix#license)
