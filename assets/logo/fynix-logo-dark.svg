@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-104 -113 161 146">
+  <!-- Fynix: a phoenix made of a colour swatch book. The eye is the rivet the
+     swatches turn on, at 0,0; three flames fan behind the body, 29 degrees apart. -->
+  <mask id="eye" maskUnits="userSpaceOnUse" x="-150" y="-150" width="300" height="300">
+    <path fill="#fff" d="M-150-150h300v300h-300z"/>
+    <path d="M7 0C7 3.87 3.87 7 0 7C-3.87 7 -7 3.87 -7 0C-7 -3.87 -3.87 -7 0 -7C3.87 -7 7 -3.87 7 0Z"/>
+  </mask>
+  <g mask="url(#eye)" transform="rotate(-8)">
+    <path fill="#ffc53d" transform="rotate(87)" d="M1 -21C-30 -21 -63 -3 -107 -34C-98 4 -78 23 -49 23C-13 23 16 17 16 -2C16 -13 11 -21 1 -21Z"/>
+    <path fill="#ff8420" transform="rotate(58)" d="M1 -21C-30 -21 -63 -3 -104 -34C-95 4 -75 23 -46 23C-10 23 16 17 16 -2C16 -13 11 -21 1 -21Z"/>
+    <path fill="#ff5518" transform="rotate(29)" d="M1 -21C-30 -21 -63 -3 -100 -34C-91 4 -71 23 -42 23C-6 23 16 17 16 -2C16 -13 11 -21 1 -21Z"/>
+    <path fill="#ff2d12" d="M55 4C34 0 22.22 -22 -2 -22C-22 -22 -60 -7 -99 -34C-90 6 -68 27 -30 27C8.06 27 20 1 55 4Z"/>
+  </g>
+</svg>
