@@ -8,7 +8,7 @@ use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::observer::On;
 use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{Commands, Query, Res, ResMut};
+use bevy::ecs::system::{Commands, If, Query, Res, ResMut};
 use bevy::math::{Rect, Vec2};
 use bevy::picking::Pickable;
 use bevy::picking::events::{
@@ -226,7 +226,8 @@ pub(super) fn moved<T: DockTokens>(
     mut state: ResMut<DockDrag>,
     tree: Res<DockTree>,
     registry: Res<DockRegistry<T>>,
-    theme: Res<Theme<T>>,
+    // The app may insert its theme late.
+    theme: If<Res<Theme<T>>>,
     scale: Option<Res<UiScale>>,
     bars: Query<(&TabRow, &ChildOf, &Children)>,
     tab_nodes: Query<(), With<DockTab>>,
@@ -261,7 +262,7 @@ pub(super) fn moved<T: DockTokens>(
                 .get(&window)
                 .map_or(window, |kind| kind.name.clone());
             let ghost =
-                spawn_ghost(&mut commands, name, cursor, &theme.0);
+                spawn_ghost(&mut commands, name, cursor, &theme.0.0);
             commands.entity(node).insert(Visibility::Hidden);
             forced.0 = Some(SystemCursorIcon::Grabbing);
             *state = DockDrag::Dragging {
@@ -335,7 +336,7 @@ pub(super) fn moved<T: DockTokens>(
                     *hint = Some(spawn_hint(
                         &mut commands,
                         rect,
-                        &theme.0,
+                        &theme.0.0,
                     ));
                 }
                 (Some(shown), Some((_, rect))) => {

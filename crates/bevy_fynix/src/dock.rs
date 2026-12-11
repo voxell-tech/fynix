@@ -717,6 +717,20 @@ mod tests {
         app.update();
     }
 
+    #[test]
+    fn a_drag_before_the_theme_is_there_does_nothing() {
+        let (mut app, ..) = app();
+        app.world_mut().remove_resource::<crate::Theme<Plain>>();
+        let node = app.world_mut().spawn_empty().id();
+
+        drag_to(&mut app, node, Vec2::ZERO);
+
+        assert!(matches!(
+            app.world().resource::<DockDrag>(),
+            DockDrag::Idle
+        ));
+    }
+
     fn release(app: &mut App, node: Entity, at: Vec2) {
         app.world_mut().trigger(PointerDragEnd {
             entity: node,
