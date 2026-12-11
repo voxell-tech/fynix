@@ -231,3 +231,31 @@ fn a_chip_holds_still_at_a_fractional_ui_scale() {
         );
     }
 }
+
+#[test]
+fn an_empty_field_is_as_high_as_a_line() {
+    let mut app = laid_out();
+    app.add_plugins(bevy::text::TextPlugin);
+    app.world_mut()
+        .resource_mut::<Assets<Font>>()
+        .insert(AssetId::default(), Font::from_bytes(INTER.to_vec()))
+        .unwrap();
+    let root = mount::<Plain>(
+        app.world_mut(),
+        rich_field().placeholder("Ask anything").width(px(420.0)),
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    let empty = height(&app, root);
+
+    app.world_mut()
+        .get_mut::<RichField>(root)
+        .unwrap()
+        .insert_text("x");
+    for _ in 0..3 {
+        app.update();
+    }
+
+    assert_eq!((empty, height(&app, root)), (17.0, 17.0));
+}

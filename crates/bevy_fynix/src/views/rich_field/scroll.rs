@@ -13,7 +13,7 @@ use bevy::ecs::system::Query;
 use bevy::math::Vec2;
 use bevy::text::{FontSize, TextFont};
 use bevy::ui::{
-    ComputedNode, Node, ScrollPosition, UiGlobalTransform, px,
+    ComputedNode, Node, ScrollPosition, UiGlobalTransform, Val, px,
 };
 use parley::{Brush, Layout};
 
@@ -90,25 +90,37 @@ fn is_hidden(text: &ComputedNode) -> bool {
     text.size().x <= 0.0 || text.size().y <= 0.0
 }
 
-/// Gives the box of each field's text the height of the lines its
-/// view shows at most, before the frame is laid out: one with fewer
-/// lines is as high as they are, and one with more scrolls from the
-/// frame it has them.
+/// Gives the box of each field's text its least and most height,
+/// before the frame is laid out: a line, and the lines its view shows
+/// at most. One with fewer lines is as high as they are, and one with
+/// more scrolls from the frame it has them.
+///
+/// An empty field is held to a line. Bevy lays an empty text out in a
+/// font other than the field's, as high as that font's line, or with
+/// no height where the app has no such font.
 pub(super) fn cap(
-    fields: Query<(&RichField, &MaxLines)>,
+    fields: Query<(&RichField, Option<&MaxLines>)>,
     texts: Query<(&TextFont, &ChildOf)>,
     mut bodies: Query<&mut Node>,
 ) {
-    for (field, MaxLines(lines)) in &fields {
+    for (field, lines) in &fields {
         let Ok((font, body)) = texts.get(field.text) else {
             continue;
         };
         let Ok(mut node) = bodies.get_mut(body.parent()) else {
             continue;
         };
-        let height = px(view_height(font, *lines));
-        if node.max_height != height {
-            node.max_height = height;
+        let least = px(view_height(font, 1));
+        let most = match lines {
+            _ if field.is_blank() => least,
+            Some(MaxLines(lines)) => px(view_height(font, *lines)),
+            None => Val::Auto,
+        };
+        if node.min_height != least {
+            node.min_height = least;
+        }
+        if node.max_height != most {
+            node.max_height = most;
         }
     }
 }
