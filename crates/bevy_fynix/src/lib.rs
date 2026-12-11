@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod backend;
+mod click;
 pub mod cursor;
 pub mod dock;
 pub mod icons;
@@ -118,6 +119,7 @@ impl Plugin for CorePlugin {
             app.add_plugins(CursorPlugin);
         }
         app.add_plugins((
+            click::plugin,
             icons::plugin,
             shortcut::plugin,
             scroll::plugin,
