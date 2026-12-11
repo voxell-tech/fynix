@@ -5,7 +5,6 @@ use core::marker::PhantomData;
 use core::time::Duration;
 
 use bevy::camera::visibility::InheritedVisibility;
-use bevy::color::Alpha;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
@@ -110,9 +109,6 @@ where
             .padding(UiRect::axes(px(theme.gap()), px(0.0)))
             .align(AlignItems::Center)
             .radius(theme.menu_item_radius())
-            // The hover colour, clear, so the fill fades in rather
-            // than passing through black.
-            .fill(theme.menu_hover().with_alpha(0.0))
     });
     cx.when::<State<Hovered>>(|cx| {
         cx.set::<Frame>(|frame, theme: &T| {
