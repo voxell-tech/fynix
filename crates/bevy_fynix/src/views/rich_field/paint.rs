@@ -32,6 +32,7 @@ use super::{Mark, MarkKind, RichField};
 use crate::Focused;
 use crate::views::atom::AtomBox;
 use crate::views::overlay::{DrawnLayout, put, set_shown};
+use crate::views::rich::whole_line;
 
 /// The caret is on for this long and off for as long.
 const BLINK: f32 = 0.5;
@@ -275,6 +276,12 @@ pub(super) fn paint(
                         width,
                         field.content.markers(),
                     ));
+                    // An empty text is not laid out in the field's
+                    // font, so its line is not the caret's.
+                    if field.is_empty() {
+                        rect.min.y = 0.0;
+                        rect.max.y = whole_line(size) / scale;
+                    }
                     // After spaces at the end of a line, the caret is
                     // put past the text's box: it stays at its edge.
                     let room =
