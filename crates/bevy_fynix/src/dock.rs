@@ -559,7 +559,6 @@ mod tests {
         assert_eq!(fill(&app, one), Color::srgb(0.2, 0.2, 0.2));
         settle(&mut app);
         assert_eq!(fill(&app, one), Color::srgb(0.2, 0.2, 0.2));
-        // Clear: the hover colour, waiting to fade in.
         assert_eq!(fill(&app, two).alpha(), 0.0);
 
         app.world_mut()

@@ -1,6 +1,6 @@
 //! Blending for Bevy's types, on the core's `Interpolation`.
 
-use bevy::color::{Color, Mix, Oklaba};
+use bevy::color::{Alpha, Color, Mix, Oklaba};
 use bevy::ecs::resource::Resource;
 use fynix::lenz::Lenz;
 use motiongfx_interp::interpolation::Interpolation;
@@ -9,10 +9,15 @@ use motiongfx_interp::interpolation::Interpolation;
 /// the orphan rule keeps from taking the default marker.
 pub struct BevyMarker;
 
-/// Blended in Oklab, whatever space either colour is stored in.
+/// Blended in Oklab, whatever space either colour is stored in, each
+/// colour weighted by its alpha. A fade to or from a clear colour
+/// keeps the other's hue, as a clear colour has none to show.
 impl Interpolation<BevyMarker> for Color {
     fn interp(a: &Self, b: &Self, t: f32) -> Self {
-        Oklaba::from(*a).mix(&Oklaba::from(*b), t).into()
+        let (a, b) = (Oklaba::from(*a), Oklaba::from(*b));
+        let alpha = a.alpha + (b.alpha - a.alpha) * t;
+        let share = if alpha > 0.0 { b.alpha * t / alpha } else { t };
+        a.mix(&b, share).with_alpha(alpha).into()
     }
 }
 
@@ -30,3 +35,21 @@ pub fn blend_f32(from: &f32, to: &f32, t: f32) -> f32 {
 #[derive(Resource, Lenz, Default, Clone, Copy, Debug)]
 #[lenz(crate = fynix::lenz)]
 pub struct ReducedMotion(pub bool);
+
+#[cfg(test)]
+mod tests {
+    use bevy::color::ColorToComponents;
+
+    use super::*;
+
+    #[test]
+    fn a_colour_fading_from_clear_keeps_its_hue() {
+        let cream = Color::srgb(0.9, 0.8, 0.6);
+
+        let half = blend_color(&Color::NONE, &cream, 0.5);
+
+        let off = half.to_srgba().to_vec4()
+            - cream.with_alpha(0.5).to_srgba().to_vec4();
+        assert!(off.abs().max_element() < 1e-4, "{half:?}");
+    }
+}

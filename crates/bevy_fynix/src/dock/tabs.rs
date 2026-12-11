@@ -2,7 +2,7 @@
 
 use bevy::asset::Handle;
 use bevy::camera::visibility::Visibility;
-use bevy::color::{Alpha, Color};
+use bevy::color::Color;
 use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
@@ -201,11 +201,8 @@ fn tab<T: DockTokens>(
         parts.push(close(id));
 
         let padding = cx.theme().tab_padding();
-        // The hover colour, clear, so the fill fades in rather than
-        // passing through black.
-        let rest = cx.theme().hover().with_alpha(0.0);
         let tab = button(row(parts).align(AlignItems::Center))
-            .fill(rest)
+            .fill(Color::NONE)
             .padding(UiRect::horizontal(px(padding)))
             .height(percent(100.0))
             .shrink(0.0)
