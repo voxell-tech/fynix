@@ -1,5 +1,5 @@
-//! The viewport, which draws the shape where the clip has it, and
-//! the timeline that plays and scrubs the clip.
+//! The viewport, which draws the shape where the clip positions it,
+//! and the timeline that plays and scrubs the clip.
 
 use bevy::color::Color;
 use bevy::ecs::change_detection::DetectChangesMut;
@@ -159,7 +159,7 @@ fn at(left: f32, top: f32) -> UiRect {
     }
 }
 
-/// An outline of the shape where one end of its path has it.
+/// An outline of the shape at one end of its path.
 fn end(
     color: Color,
     left: fn(&Shape) -> f32,

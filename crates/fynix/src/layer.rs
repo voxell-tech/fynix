@@ -1,5 +1,5 @@
-//! State rules as they reach one element: props put on top of it
-//! while a state holds, and taken off when it stops.
+//! State rules as they apply to one element: props swapped in over
+//! its own while a state holds, and swapped out when it stops.
 
 use alloc::vec::Vec;
 
@@ -10,18 +10,18 @@ use crate::transition::Curve;
 use crate::view::{Element, Layered};
 use crate::visual::Visual;
 
-/// The props a state rule sets on an element, and the state they wait
-/// on.
+/// The props a state rule sets on an element, and the state they
+/// depend on.
 pub(crate) struct Layer<B: Backend, E> {
     /// Built by the rule from an unset view, so only the props it
-    /// touches are set.
+    /// writes are set.
     pub view: E,
     pub when: When<B>,
     /// The node the state is read on. `None` is the element's own.
     pub on: Option<B::Node>,
     /// Whether the rule was written on the element itself, so it
-    /// beats the call site. One written on an ancestor only
-    /// fills what the call site left unset.
+    /// overrides the call site. One written on an ancestor only
+    /// sets what the call site left unset.
     pub own: bool,
 }
 
@@ -48,7 +48,7 @@ impl<B: Backend, E: Layered> Layer<B, E> {
     }
 }
 
-/// What a mounted element keeps beside its props.
+/// What a mounted element stores alongside its props.
 pub(crate) struct Live<B: Backend, E> {
     /// Weakest first.
     pub layers: Vec<Layer<B, E>>,
@@ -58,18 +58,18 @@ pub(crate) struct Live<B: Backend, E> {
     pub visual_layers: Vec<Layer<B, Visual<B::World>>>,
     /// The [`Visual`] props the call site set.
     pub visual_call: u64,
-    /// The curve its props travel over, if a transition rule reaches
-    /// it.
+    /// The curve its props animate over, if a transition rule
+    /// applies to it.
     pub travel: Option<Curve>,
 }
 
 impl<B: Backend, E> Live<B, E> {
-    /// Whether any state rule reaches the element.
+    /// Whether any state rule applies to the element.
     pub fn is_layered(&self) -> bool {
         !self.layers.is_empty() || !self.visual_layers.is_empty()
     }
 
-    /// Asks the backend to report every node a state rule is read on.
+    /// Makes the backend report every node a state rule is read on.
     pub fn watch(&self, world: &mut B::World, node: B::Node) {
         let whens =
             self.layers.iter().map(|layer| (layer.when, layer.on));
@@ -94,10 +94,10 @@ impl<B: Backend, E> Live<B, E> {
     }
 
     /// Updates the props of `element` in `dirty` with every layer
-    /// whose state holds put on top, each layer taken off again
+    /// whose state holds swapped in, each layer swapped out again
     /// after. Layers for every kind of element go first, so the
-    /// element's own kind wins. Returns whether a prop is still
-    /// travelling.
+    /// element's own kind takes precedence. Returns whether a prop is
+    /// still animating.
     #[allow(clippy::too_many_arguments)]
     pub fn update<T>(
         &mut self,
@@ -161,7 +161,7 @@ impl<B: Backend, E> Live<B, E> {
     }
 
     /// The bits of the props a bound prop in any layer may have
-    /// changed. Every check runs, as each keeps its own memory.
+    /// changed. Every check runs, as each tracks its own last state.
     pub fn changed<T>(&mut self, world: &B::World) -> u64
     where
         E: Element<B, T>,

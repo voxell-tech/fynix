@@ -1,5 +1,5 @@
-//! The core against a fake backend: a flat list of nodes holding some
-//! text at a size, and one number the text can be bound to.
+//! The core against a fake backend: a flat list of nodes, each with
+//! some text at a size, and one number the text can be bound to.
 
 use core::any::TypeId;
 use core::mem;
@@ -51,7 +51,8 @@ struct Node {
     /// The fake backend's one state.
     lit: bool,
     leaving: bool,
-    /// How far the space it takes has collapsed, once it has begun.
+    /// How far the space it occupies has collapsed, once it has
+    /// begun.
     collapsed: Option<f32>,
     /// Out of the layout and unseen, until its space starts to grow.
     held: bool,
@@ -196,7 +197,7 @@ fn text(text: impl Into<Prop<World, String>>) -> Text {
     }
 }
 
-/// A show rule putting the text it matches in a bare node named
+/// A show rule wrapping the text it matches in a bare node named
 /// `name`.
 fn wrap(
     name: &'static str,
@@ -316,7 +317,7 @@ impl<T: 'static> Ui<T> {
         view.build(&mut cx)
     }
 
-    /// Drops what was despawned since the last call, as a backend
+    /// Unmounts what was despawned since the last call, as a backend
     /// does.
     fn unmount_gone(&mut self) {
         for node in mem::take(&mut self.world.gone) {
@@ -324,7 +325,7 @@ impl<T: 'static> Ui<T> {
         }
     }
 
-    /// Whether anything still moves after.
+    /// Whether anything is still animating after.
     fn update(
         &mut self,
         delta: Duration,
@@ -344,7 +345,7 @@ impl<T: 'static> Ui<T> {
         )
     }
 
-    /// A root node with whatever `build` puts under it.
+    /// A root node with whatever `build` builds under it.
     fn under(
         &mut self,
         build: impl FnOnce(&mut Cx<'_, Fake, T>) + 'static,
@@ -522,7 +523,7 @@ fn only_the_prop_that_changed_is_written() {
     assert_eq!(ui.world.writes, 3, "and not for an equal value");
 }
 
-/// A text whose size follows `world.count`, travelling over Warm's
+/// A text whose size follows `world.count`, transitioning over Warm's
 /// curve.
 fn counted() -> AnyView<Fake, Warm> {
     text("x")
@@ -554,7 +555,7 @@ fn an_interrupted_transition_starts_from_where_it_got_to() {
     ui.update(Duration::from_millis(500), false);
     assert_eq!(ui.world.node(node).size, 50.0);
 
-    // Heads back to 0 from 50, not from 100.
+    // Animates back to 0 from 50, not from 100.
     ui.world.set(0);
     ui.update(Duration::ZERO, false);
     ui.update(Duration::from_millis(500), false);
@@ -655,7 +656,8 @@ fn a_composite_part_rule_beats_a_rule_for_the_part_s_kind() {
         panic!("a title and a body");
     };
 
-    // The card's rule reaches its title as if its call site set it.
+    // The card's rule applies to its title as if its call site set
+    // it.
     assert_eq!(ui.world.node(title).size, 30.0);
     assert_eq!(ui.world.node(body).size, 10.0);
 }

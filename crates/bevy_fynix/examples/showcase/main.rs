@@ -64,11 +64,11 @@ use lenz::Lenz;
 /// What a view is built with, in this app.
 type Build<'a> = Cx<'a, Bevy, Monokai>;
 
-/// Inter, cut down to Latin.
+/// Inter, subset to Latin.
 const INTER: &[u8] =
     include_bytes!("../../../../assets/fonts/Inter.ttf");
 
-/// Inter's italic, cut down as Inter is.
+/// Inter's italic, subset as Inter is.
 const INTER_ITALIC: &[u8] =
     include_bytes!("../../../../assets/fonts/Inter-Italic.ttf");
 
@@ -160,7 +160,7 @@ struct Shape {
 #[derive(Resource, Lenz)]
 struct Easing(usize);
 
-/// The tool picked in the menu bar.
+/// The tool selected in the menu bar.
 #[derive(Resource, Lenz)]
 struct Tool(usize);
 
@@ -237,7 +237,7 @@ fn seed_dock(world: &mut World) {
 fn app() -> AnyView<Bevy, Monokai> {
     AnyView::new(|cx: &mut Build| {
         // The app's preamble: every label is 13px unless its call
-        // site or an inner scope says otherwise.
+        // site or an inner scope overrides it.
         cx.set::<Label>(|label, _| label.size(13.0));
         let panel = cx.theme().panel();
         cx.build(

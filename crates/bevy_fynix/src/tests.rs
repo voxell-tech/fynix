@@ -148,7 +148,7 @@ fn a_resource_signal_is_read_only_after_the_resource_changes() {
         })),
     );
     // The first update re-reads once: nothing ran since the resource
-    // was inserted, so the mount could not tell a later write apart.
+    // was inserted, so the mount could not distinguish a later write.
     app.update();
     let settled = READS.load(Ordering::Relaxed);
 
@@ -175,7 +175,7 @@ fn a_change_made_right_after_mounting_is_not_missed() {
     );
 
     // No system has run since the resource was inserted, so the write
-    // lands on the tick the mount saw.
+    // is stamped with the tick the mount recorded.
     app.world_mut().resource_mut::<Count>().0 = 2;
     app.update();
 

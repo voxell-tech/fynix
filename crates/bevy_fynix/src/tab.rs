@@ -15,7 +15,7 @@ use bevy::ui::{Display, Node};
 
 use crate::shortcut::Mods;
 
-/// What a node is to a Tab: whether it takes the focus, and whether
+/// What a node is to a Tab: whether it accepts the focus, and whether
 /// it and what is under it are on screen.
 type Stop<'a> = (
     Option<&'a TabIndex>,
@@ -36,12 +36,13 @@ pub(crate) fn tab(
     stops: Query<Stop>,
     mut focus: ResMut<InputFocus>,
 ) {
-    // Off the focus: the event names whatever it has bubbled to.
+    // From the focus: the event's target is whatever it has bubbled
+    // to.
     let Some(focused) = focus.get() else {
         return;
     };
     let key = &event.input;
-    // The event bubbles, and this answers it once.
+    // The event bubbles, and this handles it once.
     if event.event_target() != focused
         || key.key_code != KeyCode::Tab
         || key.state != ButtonState::Pressed
@@ -74,8 +75,8 @@ pub(crate) fn tab(
         return;
     };
     let step = if mods.shift { found.len() - 1 } else { 1 };
-    // From the focus even when it has been hidden since it took it,
-    // on to the first after it that is on screen.
+    // From the focus even when it has been hidden since it received
+    // it, on to the first after it that is on screen.
     let next = (1..found.len())
         .map(|steps| found[(at + step * steps) % found.len()])
         .find(|&(_, shown)| shown);
@@ -85,7 +86,7 @@ pub(crate) fn tab(
     }
 }
 
-/// The nodes under `node` that take the focus, in tree order, each
+/// The nodes under `node` that accept the focus, in tree order, each
 /// with whether it is on screen: `shown`, and neither it nor anything
 /// over it out of the layout or hidden. A group of its own is
 /// skipped.

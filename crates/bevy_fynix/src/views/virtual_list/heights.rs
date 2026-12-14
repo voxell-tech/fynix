@@ -1,9 +1,10 @@
 //! The heights of a virtual list's rows, summed in blocks.
 
-/// How many rows a block holds when a run of rows is cut into blocks.
+/// How many rows a block contains when a run of rows is split into
+/// blocks.
 const ROWS_PER_BLOCK: usize = 512;
 
-/// The fewest rows a splice leaves its blocks with before it takes a
+/// The fewest rows a splice leaves its blocks with before it merges a
 /// neighbouring block in, so blocks never dwindle.
 const MIN_BLOCK: usize = ROWS_PER_BLOCK / 2;
 
@@ -12,7 +13,7 @@ const MIN_BLOCK: usize = ROWS_PER_BLOCK / 2;
 /// A row's offset is a walk down the tree and along one block, a
 /// measured height updates one path up the tree, and a splice
 /// rebuilds only the blocks it covers, so a list of 100,000 rows
-/// takes a splice or a scroll in its stride.
+/// handles a splice or a scroll cheaply.
 #[derive(Default)]
 pub(super) struct Heights {
     blocks: Vec<Block>,
@@ -58,7 +59,7 @@ impl Heights {
     }
 
     /// Adds rows of `estimate` at the end or removes rows from it,
-    /// to hold `count`.
+    /// to contain `count`.
     pub(super) fn resize(&mut self, count: usize, estimate: f32) {
         let len = self.len;
         self.splice(
@@ -129,7 +130,7 @@ impl Heights {
         self.len = self.len - removed + inserted;
     }
 
-    /// Gives the row `index` its measured height.
+    /// Sets the measured height of the row `index`.
     pub(super) fn set(&mut self, index: usize, height: f32) {
         let (block, row, _) = self.locate(index);
         let (was, known) = &mut self.blocks[block].rows[row];
@@ -143,7 +144,7 @@ impl Heights {
         self.add(block, 0, by);
     }
 
-    /// Leaves every row its height as an estimate only.
+    /// Marks every row's height as an estimate only.
     pub(super) fn forget(&mut self) {
         for block in &mut self.blocks {
             for (_, known) in &mut block.rows {
@@ -152,7 +153,7 @@ impl Heights {
         }
     }
 
-    /// Gives every row not measured the height `estimate`.
+    /// Sets the height of every row not measured to `estimate`.
     pub(super) fn reestimate(&mut self, estimate: f32) {
         for block in &mut self.blocks {
             for (height, known) in &mut block.rows {
@@ -299,8 +300,8 @@ impl Heights {
     }
 }
 
-/// Cuts `rows` into blocks of about [`ROWS_PER_BLOCK`], or one block
-/// while they are few.
+/// Splits `rows` into blocks of about [`ROWS_PER_BLOCK`], or one
+/// block while they are few.
 fn into_blocks(rows: Vec<(f32, bool)>) -> Vec<Block> {
     if rows.is_empty() {
         return Vec::new();
@@ -336,7 +337,7 @@ mod tests {
         (splitmix64(state) % bound as u64) as usize
     }
 
-    /// The same rows kept plainly: each one's height and whether it
+    /// The same rows stored plainly: each one's height and whether it
     /// was measured, and the pixels above each row and the total.
     struct Plain {
         rows: Vec<(f32, bool)>,

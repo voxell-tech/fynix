@@ -8,7 +8,7 @@ use bevy_fynix::tokens::{
     Tone,
 };
 
-/// The examples' theme. Nothing in the views names it: they ask for
+/// The examples' theme. Nothing in the views names it: they require
 /// whatever token traits they need, and this implements them.
 pub struct Monokai;
 
@@ -84,8 +84,8 @@ impl SpacingTokens for Monokai {
     }
 }
 
-/// A curve `millis` long that eases out: quick to answer, gentle to
-/// land.
+/// A curve `millis` long that eases out: fast at the start, slow at
+/// the end.
 fn eased_out(millis: u64) -> Curve {
     Curve {
         duration: Duration::from_millis(millis),

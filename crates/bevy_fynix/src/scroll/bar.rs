@@ -1,7 +1,7 @@
 //! The bars of a scroll area.
 //!
-//! A bar has no `Node`: it is placed after the layout, against the
-//! area and not the content scrolling in it.
+//! A bar has no `Node`: it is positioned after the layout, relative
+//! to the area and not the content scrolling in it.
 
 use core::time::Duration;
 
@@ -57,8 +57,8 @@ pub(super) fn plugin(app: &mut App) {
 pub enum ScrollbarVisibility {
     /// Never. The wheel still scrolls.
     Hidden,
-    /// While the area scrolls or the pointer is by the edge the bar
-    /// runs along, fading away a while after.
+    /// While the area scrolls or the pointer is near the edge the bar
+    /// runs along, fading out after a delay.
     #[default]
     WhenActive,
     /// While there is something to scroll that way.
@@ -71,13 +71,14 @@ pub enum ScrollbarVisibility {
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct OwnScrollbar(pub ScrollbarStyle);
 
-/// How the bars of scroll areas look and where they go.
+/// How the bars of scroll areas look and where they are placed.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarStyle {
     pub visibility: ScrollbarVisibility,
-    /// Drawn over the content, taking no room. Otherwise the area
-    /// keeps room for a bar along each edge it scrolls by, needed or
-    /// not, so the content does not shift when one appears.
+    /// Drawn over the content, occupying no space. Otherwise the
+    /// area reserves space for a bar along each edge it scrolls by,
+    /// needed or not, so the content does not shift when one
+    /// appears.
     pub floating: bool,
     /// A bar's thickness.
     pub width: f32,
@@ -89,10 +90,10 @@ pub struct ScrollbarStyle {
     pub rest: Color,
     /// A bar under the pointer, or dragged.
     pub hot: Color,
-    /// How near its edge the pointer brings a bar back, for
-    /// [`ScrollbarVisibility::WhenActive`].
+    /// How near its edge the pointer has to be to show a bar again,
+    /// for [`ScrollbarVisibility::WhenActive`].
     pub reach: f32,
-    /// How long such a bar stays once nothing keeps it.
+    /// How long such a bar stays visible once it is idle.
     pub linger: Duration,
     /// How long a bar takes to fade in or out.
     pub fade: Duration,
@@ -121,7 +122,7 @@ impl ScrollbarStyle {
         own.map_or(self, |own| &own.0)
     }
 
-    /// The room an area keeps along an edge for a bar.
+    /// The space an area reserves along an edge for a bar.
     fn room(&self) -> f32 {
         let shown = self.visibility != ScrollbarVisibility::Hidden;
         if shown && !self.floating {
@@ -177,7 +178,7 @@ struct ScrollThumb {
     dragged: bool,
     /// How far the area was scrolled when the bar was last placed.
     scrolled: f32,
-    /// How long nothing has kept the bar showing.
+    /// How long the bar has been idle.
     idle: Duration,
     /// How far it has faded in, from 0 to 1.
     shown: f32,
@@ -190,7 +191,7 @@ fn add_thumbs(added: On<Add<ScrollGoal>>, mut commands: Commands) {
                 way,
                 dragged: false,
                 scrolled: 0.0,
-                // Nothing has kept it yet.
+                // It has not been active yet.
                 idle: Duration::MAX,
                 shown: 0.0,
             },
@@ -199,7 +200,7 @@ fn add_thumbs(added: On<Add<ScrollGoal>>, mut commands: Commands) {
     }
 }
 
-/// Keeps room in each area for the bars that take some.
+/// Reserves space in each area for the bars that occupy some.
 fn keep_room(
     style: Res<ScrollbarStyle>,
     mut areas: Query<
@@ -215,8 +216,8 @@ fn keep_room(
     }
 }
 
-/// Where a bar sits along its area, in the pixels of the area's
-/// [`ComputedNode`].
+/// Where a bar is positioned along its area, in the pixels of the
+/// area's [`ComputedNode`].
 #[derive(Debug, PartialEq)]
 struct Bar {
     length: f32,
@@ -239,8 +240,8 @@ impl Bar {
                 Way::Across => node.overflow.x,
                 Way::Down => node.overflow.y,
             };
-        // What the content has to itself, without the room kept for
-        // the other bar.
+        // The size available to the content, without the space
+        // reserved for the other bar.
         let visible = way.of(area.size() - area.scrollbar_size);
         let range = (way.of(area.content_size()) - visible).max(0.0);
         let shown = match style.visibility {
@@ -327,7 +328,8 @@ fn place_thumbs(
             Way::Down => (half.y, half.x),
         };
 
-        // Kept by a scroll, a drag, or a pointer by its edge.
+        // Kept active by a scroll, a drag, or a pointer near its
+        // edge.
         let scrolled = thumb.way.of(area.scroll_position);
         let by_edge = || {
             let inverse = at.affine().inverse();
@@ -372,7 +374,8 @@ fn place_thumbs(
         } else {
             (thumb.shown - step).max(0.0)
         };
-        // Out of the way of what is under it once it has gone.
+        // Hidden once it has faded out, out of the way of what is
+        // under it.
         if thumb.shown <= 0.0 {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
@@ -421,7 +424,7 @@ fn on_thumb_press(
     mut press: On<PointerPress>,
     thumbs: Query<(), With<ScrollThumb>>,
 ) {
-    // Or what is under the bar takes the press too.
+    // Or what is under the bar receives the press too.
     if thumbs.contains(press.entity) {
         press.propagate(false);
     }

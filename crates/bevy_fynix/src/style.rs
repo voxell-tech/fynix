@@ -1,10 +1,10 @@
 //! Styles: rule bundles written as a chain instead of by hand.
 //!
-//! A [`Style`] only collects what `cx.set`, `cx.root` and `cx.when`
-//! would be told, then plays it back when applied. It adds nothing to
-//! what rules can do: colours are read from the theme in closures, a
-//! state's look is a nested style, and a style applies with
-//! [`ScopedExt::rules`](crate::ScopedExt::rules) like any bundle.
+//! A [`Style`] only collects what would be passed to `cx.set`,
+//! `cx.root` and `cx.when`, then replays it when applied. It adds
+//! nothing to what rules can do: colours are read from the theme in
+//! closures, a state's look is a nested style, and a style applies
+//! with [`ScopedExt::rules`](crate::ScopedExt::rules) like any bundle.
 //!
 //! ```ignore
 //! let danger = style::<Theme>()
@@ -18,19 +18,20 @@
 //! ```
 //!
 //! The theme type is named once, on [`style`], as a closure cannot
-//! ask for the token traits of a theme it has not been told.
+//! require the token traits of a theme type that has not been
+//! specified.
 //!
-//! Fills and frame rules reach the root frame alone, so a button's
-//! content keeps its own. Tones reach every [`Label`], [`Rich`] and
-//! [`Icon`] in the view, and element rules every element of their
+//! Fills and frame rules apply to the root frame alone, so a button's
+//! content keeps its own. Tones apply to every [`Label`], [`Rich`]
+//! and [`Icon`] in the view, and element rules every element of their
 //! kind, as a set rule does.
 //!
-//! Later steps win over earlier ones, in one style and in
-//! [`then`](Style::then), as later set rules do. A state's rules beat
-//! the resting ones while it holds, and a state written later beats
-//! an earlier one while both hold, so write `pressed` after
-//! `hovered`. A style that gives `hovered` but no `pressed` shows its
-//! hover look while pressed.
+//! Later steps override earlier ones, in one style and in
+//! [`then`](Style::then), as later set rules do. A state's rules
+//! override the resting ones while it is active, and a state written
+//! later overrides an earlier one while both are active, so write
+//! `pressed` after `hovered`. A style that sets `hovered` but no
+//! `pressed` shows its hover look while pressed.
 
 use bevy::color::Color;
 use bevy::ecs::component::Component;
@@ -112,8 +113,8 @@ impl<T: 'static> Style<T> {
             })
     }
 
-    /// This, with what `look` gives a style holding while the root
-    /// node has the component `S`.
+    /// This, with the style `look` returns from an empty one applying
+    /// while the root node has the component `S`.
     pub fn when<S: Component>(
         self,
         look: impl FnOnce(Self) -> Self,
@@ -124,19 +125,19 @@ impl<T: 'static> Style<T> {
         })
     }
 
-    /// This, with `look` holding while the pointer is over the view.
+    /// This, with `look` applying while the pointer is over the view.
     pub fn hovered(self, look: impl FnOnce(Self) -> Self) -> Self {
         self.when::<Hovered>(look)
     }
 
-    /// This, with `look` holding while a pointer button is down on
+    /// This, with `look` applying while a pointer button is down on
     /// the view. Write it after [`hovered`](Self::hovered).
     pub fn pressed(self, look: impl FnOnce(Self) -> Self) -> Self {
         self.when::<Pressed>(look)
     }
 
-    /// This, with every element in the view travelling to new values
-    /// over the curve `pick` takes from the theme, such as
+    /// This, with every element in the view animating to new values
+    /// over the curve `pick` reads from the theme, such as
     /// `T::interact`.
     pub fn transition(self, pick: fn(&T) -> Curve) -> Self {
         self.step(move |cx| cx.transition(pick))
@@ -153,7 +154,7 @@ impl<T: 'static> Style<T> {
         self.step(bundle)
     }
 
-    /// This, then `next`, which wins where both say.
+    /// This, then `next`, which overrides it where both set a value.
     pub fn then(mut self, next: Self) -> Self {
         self.steps.extend(next.steps);
         self
@@ -204,8 +205,9 @@ mod tests {
         app.world().get::<TextColor>(text).unwrap().0
     }
 
-    /// Puts the pointer on `node`, and a button down on it, as asked,
-    /// and runs the transitions out.
+    /// Sets whether the pointer is over `node` and a button is
+    /// pressed on it, as `over` and `down` specify, and runs the
+    /// transitions to completion.
     fn feel(app: &mut App, node: Entity, over: bool, down: bool) {
         tests::hover(app, node, over);
         tests::press(app, node, down);

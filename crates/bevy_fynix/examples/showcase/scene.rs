@@ -42,9 +42,9 @@ pub fn scene() -> AnyView<Bevy, Monokai> {
         ))
         .justify(JustifyContent::SpaceBetween)
         .align(AlignItems::Center),
-        // A layer that stays keeps its node through a reorder. A new
-        // one opens its space and fades in, and a removed one fades
-        // out and closes it.
+        // A layer that remains keeps its node through a reorder. A
+        // new one expands its space and fades in, and a removed one
+        // fades out and collapses it.
         each(
             resource::<Layers, _>(|layers| layers.ids.clone()),
             |id| *id,
@@ -60,8 +60,8 @@ pub fn scene() -> AnyView<Bevy, Monokai> {
     .boxed()
 }
 
-/// A row that lights its label and icon under the pointer, over the
-/// theme's curve.
+/// A row that highlights its label and icon under the pointer, over
+/// the theme's curve.
 fn lit(view: impl View<Bevy, Monokai>) -> impl View<Bevy, Monokai> {
     view.when::<Hovered, _>(|cx: &mut Build| {
         cx.set::<Label>(|label, _| label.tone(Tone::Accent));

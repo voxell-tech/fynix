@@ -1,10 +1,10 @@
-//! A rich field that holds more lines than it shows: the height it
+//! A rich field with more lines than are visible: the height it
 //! stops growing at, and the scrolling that keeps the caret in view.
 //!
-//! The view is `lines` lines of its text high, whatever lines it
-//! shows, and scrolls by the pixel to keep the caret's line whole in
-//! it. A line with an atom taller than the text is taller, and shows
-//! cut at an edge while the caret is elsewhere.
+//! The view is `lines` lines of its text high, whatever lines are
+//! visible, and scrolls by the pixel to keep the caret's line fully
+//! in view. A line with an atom taller than the text is taller, and
+//! is clipped at an edge while the caret is elsewhere.
 
 use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::component::Component;
@@ -36,7 +36,7 @@ pub(super) struct Seen {
     view: f32,
 }
 
-/// The room each line of `layout` takes, one under the other, as
+/// The space each line of `layout` occupies, one under the other, as
 /// where it starts and ends in the layout's pixels.
 fn rooms<B: Brush>(layout: &Layout<B>) -> Vec<(f32, f32)> {
     line_tops(layout)
@@ -65,8 +65,8 @@ fn view_height(font: &TextFont, lines: usize) -> f32 {
 }
 
 /// Where a view `view` high, scrolled to `at` over `content` that
-/// high, scrolls to for the line from `top` to `bottom` to be whole
-/// in it: as little as it takes, and not past either end.
+/// high, scrolls to for the line from `top` to `bottom` to be fully
+/// in view: by the least distance, and not past either end.
 fn scrolled_to(
     (top, bottom): (f32, f32),
     at: f32,
@@ -84,20 +84,20 @@ fn scrolled_to(
 }
 
 /// Whether a field's text is laid out nowhere, as in a tab not shown:
-/// its view has no height then, and what it shows is left as it was
-/// for when it shows again.
+/// its view has no height then, and its scroll position is left as it
+/// was for when it is visible again.
 fn is_hidden(text: &ComputedNode) -> bool {
     text.size().x <= 0.0 || text.size().y <= 0.0
 }
 
-/// Gives the box of each field's text its least and most height,
-/// before the frame is laid out: a line, and the lines its view shows
-/// at most. One with fewer lines is as high as they are, and one with
-/// more scrolls from the frame it has them.
+/// Sets the minimum and maximum height of the box of each field's
+/// text, before the frame is laid out: a line, and the lines its view
+/// shows at most. One with fewer lines is as high as they are, and
+/// one with more scrolls from the frame it has them.
 ///
-/// An empty field is held to a line. Bevy lays an empty text out in a
-/// font other than the field's, as high as that font's line, or with
-/// no height where the app has no such font.
+/// An empty field is fixed at one line high. Bevy lays an empty text
+/// out in a font other than the field's, as high as that font's line,
+/// or with no height where the app has no such font.
 pub(super) fn cap(
     fields: Query<(&RichField, Option<&MaxLines>)>,
     texts: Query<(&TextFont, &ChildOf)>,
@@ -126,7 +126,7 @@ pub(super) fn cap(
 }
 
 /// Scrolls each field whose caret or view changed so the caret's
-/// line is whole in view.
+/// line is fully in view.
 pub(super) fn reveal(
     mut fields: Query<(&mut RichField, &MaxLines)>,
     texts: Query<(&DrawnLayout, &ComputedNode, &TextFont, &ChildOf)>,
@@ -177,8 +177,8 @@ pub(super) fn reveal(
             * scale;
         let by = to - position.y;
         if by != 0.0 {
-            // An ease in flight would carry on from where it was
-            // headed.
+            // An ease in progress would continue toward its previous
+            // target.
             *goal = ScrollGoal::default();
             goal.scroll_by(
                 &mut position,
@@ -186,9 +186,10 @@ pub(super) fn reveal(
                 Vec2::Y * to,
                 false,
             );
-            // This frame's layout has run, so what it draws scrolls
-            // now as the next layout will, clamped and floored as it
-            // is, or the new lines would show a frame late.
+            // This frame's layout has run, so the rendered children
+            // are shifted now as the next layout will scroll them,
+            // clamped and floored as it is, or the new lines would be
+            // visible a frame late.
             let physical = scale.recip();
             let room = (area.content_size.y - area.size.y).max(0.0);
             let next =

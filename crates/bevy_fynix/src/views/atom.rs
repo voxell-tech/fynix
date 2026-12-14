@@ -1,9 +1,9 @@
 //! Views laid out in the line of a text, the way a word is.
 //!
-//! An atom is an inline box in the text, which takes the size of its
+//! An atom is an inline box in the text, which is sized to its
 //! view, and a slot over the text node's host where its view is
 //! built. The slot is moved to the box each frame, as a text node
-//! cannot hold nodes of its own.
+//! cannot have child nodes of its own.
 
 use core::fmt;
 use std::sync::Arc;
@@ -36,8 +36,8 @@ type Spawn = dyn Fn(&mut World, Entity) -> Entity + Send + Sync;
 
 /// A view in the middle of a text, such as a chip showing a file.
 ///
-/// Its key tells it from the other atoms of the same text, so it
-/// is unique there.
+/// Its key distinguishes it from the other atoms of the same text, so
+/// it is unique there.
 #[derive(Clone)]
 pub struct Atom {
     key: String,
@@ -47,8 +47,8 @@ pub struct Atom {
 
 impl Atom {
     /// An atom showing the view `view` builds, which copies as
-    /// `text`. It builds the view again each time the atom is put in
-    /// a text.
+    /// `text`. It builds the view again each time the atom is
+    /// inserted into a text.
     pub fn new<T: Send + Sync + 'static>(
         key: impl Into<String>,
         text: impl Into<String>,
@@ -60,8 +60,8 @@ impl Atom {
             spawn: Arc::new(move |world, host| {
                 let slot = world
                     .spawn((
-                        // Put somewhere, for the first move to be
-                        // from there.
+                        // Positioned at the origin, so the first
+                        // move starts from there.
                         Node {
                             position_type: PositionType::Absolute,
                             left: px(0.0),
@@ -84,7 +84,7 @@ impl Atom {
         &self.key
     }
 
-    /// What the atom is where text is copied.
+    /// The text the atom is copied as.
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -116,7 +116,7 @@ pub(crate) struct AtomHost(pub Entity);
 /// pixels.
 const GAP: f32 = 3.0;
 
-/// On an inline box under a text node: the atom it holds a place
+/// On an inline box under a text node: the atom it reserves space
 /// for, and the slot its view is in once there is one.
 #[derive(Component)]
 pub(crate) struct AtomBox {
@@ -140,12 +140,11 @@ impl AtomBox {
 }
 
 /// The room the line of `layout` whose baseline is at `baseline`
-/// takes, as where it starts and how high it is, in the layout's
-/// pixels.
+/// occupies, as its top and its height, in the layout's pixels.
 ///
 /// A box as high as its view makes its line that high, and sits on
 /// the baseline, which can be above the bottom of the line. The view
-/// goes in the middle of the room instead, so a line of views never
+/// is centred in the room instead, so a line of views never
 /// reaches into the next.
 fn room<B: Brush>(
     layout: &Layout<B>,
@@ -221,7 +220,7 @@ fn build(
     }
 }
 
-/// Takes the view of an atom away with its box.
+/// Despawns the view of an atom when its box is removed.
 fn release(
     removed: On<Remove<AtomBox>>,
     boxes: Query<&AtomBox>,
@@ -235,8 +234,8 @@ fn release(
     }
 }
 
-/// Gives each box the size of its view and a gap on both sides, and
-/// each view the place of its box, in the middle of its line's room.
+/// Sizes each box to its view plus a gap on both sides, and
+/// positions each view at its box, centred in its line's room.
 ///
 /// A box sized now is laid out in the next frame. A text shown for
 /// the first time is hidden until its lines have room for all its
@@ -281,7 +280,7 @@ fn place(
             waiting.insert(parent.parent());
         }
     }
-    // Whether each text with atoms is seen: one never shown whole
+    // Whether each text with atoms is visible: one never shown whole
     // waits for its atoms' room.
     let mut shown = HashMap::<Entity, bool>::new();
     for (_, _, _, parent) in &boxes {

@@ -1,12 +1,12 @@
 //! Views animating in and out: the states a view's root is in on its
-//! first frame, while it comes in and while it leaves, and the
-//! collapse and expansion of the space it takes.
+//! first frame, while it enters and while it leaves, and the
+//! collapse and expansion of the space it occupies.
 //!
 //! A view a `keyed` or `each` with a presence builds after its first
-//! build comes in in two steps. It is held out of the layout and out
-//! of sight until its natural size has been measured, then its space
+//! build enters in two steps. It is held out of the layout and
+//! hidden until its natural size has been measured, then its space
 //! expands from nothing, and only then is it released and animates in
-//! from its [`Entering`] state. A view it drops leaves in two steps
+//! from its [`Entering`] state. A view it removes leaves in two steps
 //! too: it animates out to its [`Leaving`] state, then its space
 //! collapses.
 
@@ -26,23 +26,23 @@ use bevy::ui::{
 /// rule sets where it animates in from. A view built after the first
 /// build keeps it until its space has expanded.
 ///
-/// Only views with a rule waiting on it get it: the rule asks for it
-/// when it is built.
+/// Only views with a rule depending on it receive it: the rule
+/// requests it when it is built.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Entering;
 
-/// On the root of a view a `keyed` or `each` dropped, while it
+/// On the root of a view a `keyed` or `each` removed, while it
 /// animates out. Only a view whose root element has a transition
 /// does: others are despawned at once.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Leaving;
 
-/// The nodes that took [`Entering`] since the last update, to lose it
-/// after the update writes them once.
+/// The nodes [`Entering`] was inserted on since the last update, to
+/// remove it from after the update writes them once.
 #[derive(Resource, Default, Debug)]
 pub struct Entrances(pub Vec<Entity>);
 
-/// Gives `node` [`Entering`] until the end of the next update.
+/// Inserts [`Entering`] on `node` until the end of the next update.
 pub(crate) fn enter(world: &mut World, node: Entity) {
     if let Ok(mut entity) = world.get_entity_mut(node) {
         entity.insert(Entering);
@@ -50,8 +50,8 @@ pub(crate) fn enter(world: &mut World, node: Entity) {
     }
 }
 
-/// Takes [`Entering`] off every node that has been written with it.
-/// The removal marks them dirty, so they animate in from the next
+/// Removes [`Entering`] from every node that has been written with
+/// it. The removal marks them dirty, so they animate in from the next
 /// update.
 pub(crate) fn settle_entrances(world: &mut World) {
     let entered =
@@ -63,8 +63,8 @@ pub(crate) fn settle_entrances(world: &mut World) {
     }
 }
 
-/// Puts `node` in [`Leaving`], and stops it and every node under it
-/// from being picked.
+/// Inserts [`Leaving`] on `node`, and stops it and every node under
+/// it from being picked.
 pub(crate) fn leave(world: &mut World, node: Entity) {
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;
@@ -73,8 +73,8 @@ pub(crate) fn leave(world: &mut World, node: Entity) {
     ignore_pointer(world, node);
 }
 
-/// Stops `node` and every node under it from being picked, and gives
-/// back what each had been set to.
+/// Stops `node` and every node under it from being picked, and
+/// returns what each had been set to.
 fn ignore_pointer(
     world: &mut World,
     node: Entity,
@@ -94,8 +94,8 @@ fn ignore_pointer(
     was
 }
 
-/// What a node was before a hold or a collapse changed how it takes
-/// space, put back when it is released.
+/// What a node was before a hold or a collapse changed how it
+/// occupies space, restored when it is released.
 #[derive(Clone, Copy, Debug)]
 struct Before {
     position_type: PositionType,
@@ -113,7 +113,8 @@ struct Before {
 }
 
 impl Before {
-    /// What `ui` takes space with, and `visibility`.
+    /// The layout fields of `ui` that set the space it occupies, and
+    /// `visibility`.
     fn of(ui: &Node, visibility: Visibility) -> Self {
         Self {
             position_type: ui.position_type,
@@ -136,7 +137,7 @@ impl Before {
         }
     }
 
-    /// Writes what this takes space with back onto `ui`.
+    /// Writes these layout fields back to `ui`.
     fn put(&self, ui: &mut Node) {
         ui.position_type = self.position_type;
         ui.left = self.inset.left;
@@ -155,8 +156,9 @@ impl Before {
     }
 }
 
-/// Runs `write` on what a held node takes space with once released,
-/// leaving the node itself to the hold. False when it is not held.
+/// Runs `write` on the layout fields a held node is restored to once
+/// released, leaving the node itself unchanged during the hold. False
+/// when it is not held.
 pub(crate) fn write_held(
     entity: &mut EntityWorldMut,
     write: impl FnOnce(&mut Node),
@@ -172,18 +174,18 @@ pub(crate) fn write_held(
 }
 
 /// On the root of a view built after the first build, from the moment
-/// it is built until it is released: out of the layout, so it takes
-/// no space while its natural size is measured, unseen and ignoring
-/// the pointer.
+/// it is built until it is released: out of the layout, so it
+/// occupies no space while its natural size is measured, hidden and
+/// not pickable.
 #[derive(Component, Debug)]
 pub struct Held {
     before: Before,
-    /// What the nodes under it had for a pointer, to give back.
+    /// The `Pickable` each node under it had, to restore.
     unpicked: Vec<(Entity, Option<Pickable>)>,
 }
 
 /// On a node whose space is collapsing or expanding: its natural size
-/// along its parent's main axis, and what takes space around it.
+/// along its parent's main axis, and what occupies space around it.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Collapsing {
     size: f32,
@@ -191,7 +193,7 @@ pub struct Collapsing {
     /// Whether the parent lays its children out in a row.
     row: bool,
     /// Whether the node is its parent's first child, so the gap to
-    /// take back is after it, not before.
+    /// remove is after it, not before.
     first: bool,
     padding: UiRect,
     border: UiRect,
@@ -205,7 +207,7 @@ fn px_of(val: Val) -> f32 {
     }
 }
 
-/// `val` kept `keep` of the way, if it is a length.
+/// `val` scaled by `keep`, if it is a length.
 fn kept(val: Val, keep: f32) -> Val {
     match val {
         Val::Px(length) => px(length * keep),
@@ -213,7 +215,8 @@ fn kept(val: Val, keep: f32) -> Val {
     }
 }
 
-/// How `node` sits in its parent, measured as it is laid out now.
+/// How `node` is laid out in its parent, measured from its current
+/// layout.
 fn measure(world: &World, node: Entity) -> Collapsing {
     let entity = world.entity(node);
     let size = entity
@@ -241,7 +244,7 @@ fn measure(world: &World, node: Entity) -> Collapsing {
         parent.and_then(|parent| world.get::<Children>(parent));
     let first = siblings
         .is_some_and(|children| children.first() == Some(&node));
-    // Nodes that take no space leave no gap beside the node either.
+    // Nodes that occupy no space leave no gap beside the node either.
     let alone = siblings.is_none_or(|children| {
         !children.iter().copied().any(|sibling| {
             sibling != node
@@ -263,7 +266,7 @@ fn measure(world: &World, node: Entity) -> Collapsing {
     }
 }
 
-/// Keeps `node`, just built, out of the layout and out of sight,
+/// Keeps `node`, just built, out of the layout and hidden,
 /// until the layout that runs next has sized it for [`collapse`] to
 /// measure.
 pub(crate) fn hold(world: &mut World, node: Entity) {
@@ -304,10 +307,10 @@ pub(crate) fn hold(world: &mut World, node: Entity) {
         .retain(|&entered| entered != node);
 }
 
-/// Sets the space `node` takes along its parent's main axis,
+/// Sets the space `node` occupies along its parent's main axis,
 /// `progress` of the way from its natural size to nothing, the
 /// parent's gap beside it included. The first call measures it and
-/// clips it, and puts a held node in the layout.
+/// clips it, and restores a held node to the layout.
 pub(crate) fn collapse(
     world: &mut World,
     node: Entity,
@@ -352,9 +355,9 @@ pub(crate) fn collapse(
         return;
     }
     let keep = 1.0 - progress;
-    // A negative margin takes the parent's gap back. bevy_ui lays it
+    // A negative margin removes the parent's gap. bevy_ui lays it
     // out wrongly beside a node under a pixel in size, so the node
-    // keeps that much and the margin takes it back too.
+    // keeps that much and the margin removes it too.
     let natural = collapsing.size * keep;
     let own = if collapsing.gap > 0.0 {
         natural.max(1.0)
@@ -376,7 +379,7 @@ pub(crate) fn collapse(
     ui.overflow = Overflow::clip();
     // With a shrink under 1 a negative margin makes bevy_ui lay the
     // parent out at nothing, so the node shrinks, and its minimum
-    // size, set below, is what keeps it from.
+    // size, set below, prevents that.
     ui.flex_shrink = 1.0;
     let (padding, border, margin) =
         (collapsing.padding, collapsing.border, collapsing.margin);
@@ -417,9 +420,9 @@ pub(crate) fn collapse(
     }
 }
 
-/// Makes `node` whole again: laid out as it was built, seen, picked,
-/// and out of [`Entering`], so what it animates in from starts to
-/// move.
+/// Restores `node`: laid out as it was built, visible, pickable,
+/// and without [`Entering`], so its animation in from that state
+/// starts.
 pub(crate) fn release(world: &mut World, node: Entity) {
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;

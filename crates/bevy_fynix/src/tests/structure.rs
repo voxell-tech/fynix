@@ -1,5 +1,5 @@
 //! `keyed` and `each` in a headless app, and the update order they
-//! need.
+//! require.
 
 use bevy::app::App;
 use bevy::ecs::component::Component;

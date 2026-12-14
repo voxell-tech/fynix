@@ -25,7 +25,7 @@ const OPEN_TURN: f32 = 180.0;
 const SHUT_TURN: f32 = 90.0;
 
 /// A chevron and `header` in a row, over a `body` shown while the
-/// root node holds [`Open`]. The chevron is a [`tint`] button.
+/// root node has [`Open`]. The chevron is a [`tint`] button.
 pub struct Foldable<H, B> {
     pub header: H,
     pub body: B,

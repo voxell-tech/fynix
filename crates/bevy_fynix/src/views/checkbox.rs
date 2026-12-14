@@ -18,7 +18,7 @@ use crate::views::frame::{Frame, FrameProps, frame};
 use crate::{Bevy, Cx, Hovered, Styled, View};
 
 /// A [`Frame`] on [`bevy::ui_widgets::Checkbox`], with a mark in it
-/// shown while the node holds [`Checked`].
+/// shown while the node has [`Checked`].
 pub struct Checkbox {
     pub frame: Frame,
     checked: Prop<bool>,
@@ -26,7 +26,7 @@ pub struct Checkbox {
 }
 
 /// A [`Checkbox`] showing `checked`. It never toggles itself: a
-/// click or key press writes the state asked for, and a bound
+/// click or key press writes the requested state, and a bound
 /// `checked` follows what that writes to the world.
 pub fn checkbox(checked: Binding<bool>) -> Checkbox {
     Checkbox {
@@ -165,11 +165,11 @@ mod tests {
 
     const ACCENT: Color = Color::srgb(0.9, 0.5, 0.1);
 
-    /// The state the app says the box is in.
+    /// The state the app stores for the box.
     #[derive(Resource, Lenz)]
     struct Flag(bool);
 
-    /// The states the box asked for, in order.
+    /// The states the box requested, in order.
     #[derive(Resource, Default)]
     struct Asked(Vec<bool>);
 

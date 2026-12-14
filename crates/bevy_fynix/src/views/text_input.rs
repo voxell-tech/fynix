@@ -69,8 +69,8 @@ pub struct TextInput {
 
 own_when!(TextInput);
 
-/// What an input shows when nobody is editing it, and where an edit
-/// stands.
+/// What an input shows when nobody is editing it, and the state of
+/// an edit.
 #[derive(Component, Default)]
 pub(crate) struct Entry {
     pub(super) text: String,
@@ -96,8 +96,8 @@ pub(super) struct NumberSpec {
 }
 
 impl NumberSpec {
-    /// `value` cleaned of float noise, rounded if whole, and held to
-    /// the range.
+    /// `value` cleaned of float noise, rounded if whole, and clamped
+    /// to the range.
     pub fn clamp(&self, value: f64) -> f64 {
         let value = round9(value);
         let value = if self.integer { value.round() } else { value };
@@ -143,7 +143,7 @@ pub(super) struct TextCommit(pub Handler<String>);
 #[derive(Component)]
 pub(super) struct NumberChange(pub Handler<f64>);
 
-/// Runs `call` with the `C` on `node` taken off it, so `call` can
+/// Runs `call` with the `C` on `node` removed from it, so `call` can
 /// use the whole world.
 pub(super) fn call<C: Component>(
     world: &mut World,
@@ -233,8 +233,8 @@ pub(super) fn show(world: &mut World, node: Entity) {
     }
 }
 
-/// Brings the display of every input whose entry changed up to date,
-/// except the one being edited.
+/// Updates the display of every input whose entry changed, except
+/// the one being edited.
 pub(crate) fn sync_text_inputs(
     changed: Query<Entity, Changed<Entry>>,
     mut commands: Commands,
@@ -248,7 +248,7 @@ pub(crate) fn sync_text_inputs(
     }
 }
 
-/// Gives `node` focus, with the caret at the end of its text.
+/// Focuses `node`, with the caret at the end of its text.
 pub(super) fn focus(world: &mut World, node: Entity) {
     if is_focused(world, node) {
         return;
@@ -313,8 +313,9 @@ fn key(
     });
 }
 
-/// Hands what was typed in `node` to its handler, if it differs from
-/// what was shown (or `always`, for text), and shows what stands.
+/// Passes what was typed in `node` to its handler, if it differs from
+/// what was shown (or `always`, for text), and displays the resulting
+/// value.
 fn commit(world: &mut World, node: Entity, always: bool) {
     let Some(typed) = world
         .get::<EditableText>(node)

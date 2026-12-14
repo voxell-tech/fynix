@@ -1,5 +1,5 @@
 //! The caret and the selection of a rich field, drawn as nodes over
-//! its text, and where the input method puts its candidates.
+//! its text, and where the input method positions its candidates.
 
 use core::ops::Range;
 
@@ -54,7 +54,8 @@ const FRONT: i32 = 1;
 
 fn overlay(z: i32, parent: Entity) -> impl bevy::ecs::bundle::Bundle {
     (
-        // Put somewhere, for the first move to be from there.
+        // Positioned at the origin, for the first move to start
+        // there.
         Node {
             position_type: PositionType::Absolute,
             left: px(0.0),
@@ -75,9 +76,10 @@ pub(super) fn spawn_caret(world: &mut World, body: Entity) -> Entity {
     world.spawn(overlay(FRONT, body)).id()
 }
 
-/// How many shapes a field has ready when it is built. A shape made
-/// while painting is drawn from the next frame, so the shapes a field
-/// shows at first, such as a quote's bars, are made with it.
+/// How many shapes a field has ready when it is built. A shape
+/// spawned while painting is drawn from the next frame, so the shapes
+/// a field shows at first, such as a quote's bars, are spawned with
+/// it.
 const READY: usize = 8;
 
 /// The shapes a field over `body` has ready when it is built.
@@ -100,9 +102,9 @@ pub(super) fn caret_box<B: Brush>(
     markers: impl IntoIterator<Item = usize>,
 ) -> BoundingBox {
     let mut area = cursor.geometry(layout, width);
-    // With nothing before it on its line, the caret is put by the
-    // cluster after it, which for an atom is its marker, after its
-    // box. It goes before the box.
+    // With nothing before it on its line, the caret is positioned by
+    // the cluster after it, which for an atom is its marker, after
+    // its box. It goes before the box.
     let [before, _] = cursor.logical_clusters(layout);
     let atom = markers
         .into_iter()
@@ -283,7 +285,8 @@ pub(super) fn paint(
                         rect.max.y = whole_line(size) / scale;
                     }
                     // After spaces at the end of a line, the caret is
-                    // put past the text's box: it stays at its edge.
+                    // positioned past the text's box: it stays at its
+                    // edge.
                     let room =
                         (text.size().x - rect.width()).max(0.0);
                     let x = rect.min.x.clamp(0.0, room);
@@ -297,7 +300,7 @@ pub(super) fn paint(
                 }
             } else {
                 let fill = field.selection_color;
-                // A line selected to its end reaches as far as the
+                // A line selected to its end extends as far as the
                 // layout could, past the text's box, which clips only
                 // what it scrolls.
                 let wide = text.size().x;
@@ -393,8 +396,8 @@ pub(super) fn paint(
     }
 }
 
-/// Keeps the input method on while a field has the focus, with its
-/// candidates under the caret.
+/// Keeps the input method enabled while a field has the focus, with
+/// its candidates under the caret.
 pub(super) fn ime_window(
     fields: Query<&RichField>,
     focus: Res<InputFocus>,

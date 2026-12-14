@@ -1,10 +1,10 @@
-//! Nodes put over a text where its layout says, such as a caret or an
-//! atom's view.
+//! Nodes positioned over a text where its layout places them, such as
+//! a caret or an atom's view.
 //!
-//! Bevy lays a text out after the rest of the UI, so a node put by
-//! its layout is moved after the frame's layout has run, and would be
-//! drawn where it was until the next frame. What the frame draws of
-//! it is moved too.
+//! Bevy lays a text out after the rest of the UI, so a node
+//! positioned by its layout is moved after the frame's layout has
+//! run, and would be drawn where it was until the next frame. The
+//! `UiGlobalTransform` the frame renders it with is moved too.
 
 use bevy::camera::visibility::{InheritedVisibility, Visibility};
 use bevy::ecs::change_detection::{
@@ -21,19 +21,19 @@ use bevy::text::{
 use bevy::ui::{ComputedNode, Node, UiGlobalTransform, Val, px};
 use parley::{AlignmentOptions, Brush, Layout};
 
-/// On a text that has things put over it: its layout, its lines
-/// broken as Bevy drew them.
+/// On a text that has nodes positioned over it: its layout, its lines
+/// broken as Bevy rendered them.
 ///
-/// Bevy breaks the lines of the layout it keeps at other widths as it
-/// measures the text, and breaks them at the node's width again only
-/// when the text or the node changes. What it keeps can then be
-/// broken otherwise than what it drew, and what is put over it would
-/// be lines off.
+/// Bevy breaks the lines of the layout it stores at other widths as
+/// it measures the text, and breaks them at the node's width again
+/// only when the text or the node changes. What it stores can then be
+/// broken differently from what it rendered, and nodes positioned
+/// over it would be off by whole lines.
 #[derive(Component, Default)]
 pub(crate) struct DrawnLayout(pub Layout<TextBrush>);
 
-/// Breaks the lines of each kept layout as Bevy drew them, once Bevy
-/// has laid its text out.
+/// Breaks the lines of each [`DrawnLayout`] as Bevy rendered them,
+/// once Bevy has laid its text out.
 pub(crate) fn keep_drawn(
     mut texts: Query<(
         Ref<ComputedTextBlock>,
@@ -62,21 +62,21 @@ pub(crate) fn keep_drawn(
 }
 
 /// Where each line of `layout` starts, in its pixels: the top of the
-/// room the line takes, which the line after starts below. Its glyphs
-/// and boxes can reach past it, so this is not its box.
+/// space the line occupies, which the line after starts below. Its
+/// glyphs and boxes can extend past it, so this is not its box.
 pub(crate) fn line_tops<B: Brush>(layout: &Layout<B>) -> Vec<f32> {
     let mut tops = Vec::with_capacity(layout.len());
     let mut y = 0.0_f64;
     for line in layout.lines() {
-        // As the layout puts its lines, at whole pixels.
+        // As the layout positions its lines, at whole pixels.
         tops.push(y.round() as f32);
         y += f64::from(line.metrics().line_height);
     }
     tops
 }
 
-/// Puts `node` over `rect`, in logical pixels from where its
-/// position starts. It has no node under it.
+/// Positions `node` over `rect`, in logical pixels from where its
+/// position starts. It has no children.
 pub(crate) fn put(
     node: &mut Node,
     computed: &mut ComputedNode,
@@ -108,10 +108,10 @@ pub(crate) fn put(
     node.height = height;
 }
 
-/// Puts the corner of `node` at `at`, in logical pixels from where
-/// its position starts, keeping its size. It gives how far the frame
-/// draws it from where it was, in physical pixels of the window, for
-/// the nodes under it to move as far, or `None` when it did not move.
+/// Positions the corner of `node` at `at`, in logical pixels from
+/// where its position starts, keeping its size. Returns how far its
+/// rendered position moved, in physical pixels of the window, for its
+/// descendants to move as far, or `None` when it did not move.
 pub(crate) fn put_corner(
     node: &mut Node,
     computed: &ComputedNode,
@@ -129,8 +129,8 @@ pub(crate) fn put_corner(
             shift(transform, (at - Vec2::new(x, y)) * scale);
             Some(transform.affine().translation - before)
         }
-        // Never laid out where it was put, so it has no place to move
-        // from.
+        // Never positioned in pixels before, so it has no position to
+        // move from.
         _ => None,
     };
     node.left = left;
@@ -138,15 +138,15 @@ pub(crate) fn put_corner(
     moved
 }
 
-/// Moves what the frame draws of `transform`'s node by `by`, physical
-/// pixels in the node's own space.
+/// Moves the rendered position of `transform`'s node by `by`,
+/// physical pixels in the node's own space.
 fn shift(transform: &mut UiGlobalTransform, by: Vec2) {
     let mut affine = transform.affine();
     affine.translation += affine.matrix2 * by;
     *transform = affine.into();
 }
 
-/// Moves what the frame draws of each node under `kids`, and of the
+/// Moves the rendered position of each node under `kids`, and of the
 /// nodes under them, by `by`, physical pixels of the window.
 pub(crate) fn shift_under<F: QueryFilter>(
     kids: &Children,
@@ -167,9 +167,10 @@ pub(crate) fn shift_under<F: QueryFilter>(
     }
 }
 
-/// Shows `node` or hides it, under a parent seen as `parent` is. Bevy
-/// works out what is seen before a text is laid out, so what this
-/// frame draws is told too.
+/// Shows `node` or hides it, under a parent whose inherited
+/// visibility is `parent`. Bevy computes visibility before a text is
+/// laid out, so the `InheritedVisibility` this frame renders with is
+/// set too.
 pub(crate) fn set_shown(
     visibility: &mut Mut<Visibility>,
     seen: &mut Mut<InheritedVisibility>,
@@ -197,9 +198,9 @@ pub(crate) type Under = (
     Option<&'static Children>,
 );
 
-/// Moves what the frame draws of each node under `kids`, and of the
-/// nodes under them, by `by`, physical pixels of the window, and has
-/// it seen as their parent is, `seen`.
+/// Moves the rendered position of each node under `kids`, and of the
+/// nodes under them, by `by`, physical pixels of the window, and sets
+/// their inherited visibility from their parent's, `seen`.
 pub(crate) fn follow<F: QueryFilter>(
     kids: &Children,
     by: Vec2,

@@ -1,6 +1,6 @@
-//! A field that draws a little Markdown as it is typed: `#` headings,
-//! `>` quotes, `*italic*` or `_italic_`, `**bold**` and `` `code` ``,
-//! their signs hidden until the caret comes to them.
+//! A field that renders a subset of Markdown as it is typed: `#`
+//! headings, `>` quotes, `*italic*` or `_italic_`, `**bold**` and
+//! `` `code` ``, their signs hidden until the caret reaches them.
 
 use core::ops::Range;
 
@@ -92,7 +92,7 @@ fn marks(text: &str) -> Vec<Mark> {
     marks
 }
 
-/// Marks each `` `code` `` on `line`, and gives where each is.
+/// Marks each `` `code` `` on `line`, and returns the range of each.
 fn code(
     text: &str,
     line: Range<usize>,
@@ -125,8 +125,8 @@ fn code(
 }
 
 /// Marks each run of `*` or `_` on `line`, outside `code`, that a
-/// like run closes: one for italic, two for bold, three for both. A
-/// `_` inside a word, as in `snake_case`, is a letter.
+/// matching run closes: one for italic, two for bold, three for both.
+/// A `_` inside a word, as in `snake_case`, is a letter.
 fn emphasis(
     text: &str,
     line: Range<usize>,
@@ -146,8 +146,8 @@ fn emphasis(
     // Each open run: its sign, where it starts, and how long it is.
     let mut open = Vec::<(u8, usize, usize)>::new();
     let mut at = line.start;
-    // The code spans are in order, so the one that may hold `at` only
-    // moves forward.
+    // The code spans are in order, so the one that may contain `at`
+    // only moves forward.
     let mut span = 0;
     while at < line.end {
         let sign = bytes[at];

@@ -1,5 +1,5 @@
-//! One prop of a mounted element: what is written on the node, where
-//! it is heading, and how the backend writes it.
+//! One prop of a mounted element: what is written on the node, its
+//! target value, and how the backend writes it.
 
 use crate::backend::Backend;
 use crate::mounted::Tick;
@@ -7,13 +7,14 @@ use crate::transition::{Run, Tween};
 
 /// How one prop of an element is written onto its node. A type with
 /// no value, named by the prop's `#[lenz(tag = ..)]`, so anything
-/// that names the prop by its path knows how to write it.
+/// that names the prop by its path can resolve how to write it.
 pub trait Patch<B: Backend, P> {
     fn patch(world: &mut B::World, node: B::Node, value: &P);
 }
 
 /// What `#[elem(with = ..)]` runs: `make(value, theme)`. A function
-/// so a closure written in the attribute learns its argument types.
+/// so a closure written in the attribute has its argument types
+/// inferred.
 pub fn with_theme<P, T, Q>(
     make: impl FnOnce(P, &T) -> Q,
     value: P,
@@ -22,7 +23,7 @@ pub fn with_theme<P, T, Q>(
     make(value, theme)
 }
 
-/// One prop's value as written, as last asked for, and its travel
+/// One prop's value as written, as last requested, and its animation
 /// between the two.
 pub struct Slot<P> {
     shown: Option<P>,
@@ -46,9 +47,9 @@ impl<P: Clone + PartialEq> Slot<P> {
         self.shown.as_ref()
     }
 
-    /// Heads for `target`: over `tween` from what is written now, or
-    /// at once when there is no tween, nothing written yet, or motion
-    /// is reduced.
+    /// Sets the target to `target`: animated over `tween` from what
+    /// is written now, or immediately when there is no tween, nothing
+    /// written yet, or motion is reduced.
     pub fn aim(
         &mut self,
         target: P,
@@ -70,9 +71,9 @@ impl<P: Clone + PartialEq> Slot<P> {
         self.target = Some(target);
     }
 
-    /// Moves on by `tick`, and calls `write` with the value to show
+    /// Advances by `tick`, and calls `write` with the value to show
     /// if it differs from what is written. Returns whether it is
-    /// still travelling.
+    /// still animating.
     pub fn step(
         &mut self,
         tick: Tick,

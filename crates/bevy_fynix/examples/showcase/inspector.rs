@@ -30,9 +30,9 @@ pub fn inspector() -> AnyView<Bevy, Monokai> {
             ["Shape", "Scene"],
             bind_resource(Page::cursor()._0()),
         ),
-        // Each page is built when it is shown. The last one fades
-        // out and closes its space, then the next opens and fades
-        // in.
+        // Each page is built when it is shown. The previous one
+        // fades out and collapses its space, then the next expands
+        // its space and fades in.
         keyed(
             resource::<Page, _>(|page| page.0),
             |page| match page {
@@ -66,8 +66,8 @@ fn number(
     number_field(value).range(0.0, most).width(px(90.0))
 }
 
-/// The shape's fields. The ones the clip moves turn accent while they
-/// hold keyframes, which the button below toggles.
+/// The shape's fields. The ones the clip animates turn accent while
+/// they have keyframes, which the button below toggles.
 fn shape_page() -> impl View<Bevy, Monokai> {
     page(column((
         field_row(

@@ -1,5 +1,4 @@
-//! The rules in force, stored once each and counted by whoever still
-//! needs them.
+//! The rules in force, stored once each and reference-counted.
 
 use core::any::TypeId;
 
@@ -9,9 +8,9 @@ use typarena::type_pool::{PoolKey, TypePool};
 
 use crate::backend::Backend;
 
-/// Whether a rule fills what the call site left unset, replaces the
+/// Whether a rule sets what the call site left unset, replaces the
 /// view, does what a set rule does within every element of a kind,
-/// or names the curve values travel over.
+/// or sets the curve values animate over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RuleKind {
     Set,
@@ -20,7 +19,7 @@ pub(crate) enum RuleKind {
     Transition,
 }
 
-/// A state a node can be in, which rules can be made to hold under.
+/// A state a node can be in, which rules can be made conditional on.
 pub trait Condition<B: Backend> {
     /// Whether `node` is in the state now.
     fn holds(world: &B::World, node: B::Node) -> bool;
@@ -57,8 +56,8 @@ impl<B: Backend> Clone for When<B> {
 impl<B: Backend> Copy for When<B> {}
 
 /// One rule in a scope stack: the kind of view it restyles, where it
-/// is stored, how deep the scope that set it was, and what it waits
-/// on.
+/// is stored, how deep the scope that set it was, and the state it
+/// depends on.
 pub(crate) struct ScopeEntry<B: Backend> {
     pub view: TypeId,
     pub kind: RuleKind,
@@ -69,12 +68,12 @@ pub(crate) struct ScopeEntry<B: Backend> {
     /// The first node spawned after the rule was set, once there is
     /// one: the root of the view it was set for.
     pub root: Option<B::Node>,
-    /// Whether the rule reaches that root alone.
+    /// Whether the rule applies to that root only.
     pub root_only: bool,
     /// Whether the rule is a composite's default, weaker than any
     /// rule that is not.
     pub default: bool,
-    /// The state the rule holds under, read on `root`.
+    /// The state the rule applies under, read on `root`.
     pub when: Option<When<B>>,
 }
 
@@ -87,7 +86,7 @@ impl<B: Backend> Clone for ScopeEntry<B> {
 impl<B: Backend> Copy for ScopeEntry<B> {}
 
 impl<B: Backend> ScopeEntry<B> {
-    /// Whether the rule reaches a view resolved now.
+    /// Whether the rule applies to a view resolved now.
     pub fn reaches(&self) -> bool {
         !self.root_only || self.root.is_none()
     }
@@ -102,8 +101,8 @@ impl<B: Backend> ScopeEntry<B> {
     }
 }
 
-/// Every rule any live scope or capture can still reach. A rule is
-/// kept while its count says something refers to it.
+/// Every rule any live scope or capture can still reference. A rule
+/// is kept while its reference count is above zero.
 #[derive(Default)]
 pub struct RuleArena {
     pool: TypePool,
@@ -144,8 +143,8 @@ impl RuleArena {
         }
     }
 
-    /// Drops a reference to the rule at `key`, and the rule with the
-    /// last one.
+    /// Releases a reference to the rule at `key`, and removes the
+    /// rule with the last one.
     pub(crate) fn release(&mut self, key: PoolKey) {
         let Some(count) = self.counts.get_mut(&key) else {
             return;

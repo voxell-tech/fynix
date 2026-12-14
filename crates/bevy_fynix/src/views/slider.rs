@@ -20,8 +20,8 @@ use crate::tokens::{SpacingTokens, SurfaceTokens};
 use crate::views::frame::{Frame, FrameProps, frame};
 use crate::{Bevy, Cx, Styled, View};
 
-/// A [`Frame`] that is a track, with a groove along it filled as far
-/// as a thumb that stands at the value.
+/// A [`Frame`] that is a track, with a groove along it filled up to
+/// a thumb positioned at the value.
 pub struct Slider {
     pub frame: Frame,
     value: Prop<f32>,
@@ -30,9 +30,9 @@ pub struct Slider {
 }
 
 /// A [`Slider`] showing `value`, from 0 to 1 unless
-/// [`range`](Slider::range) says otherwise. It never moves itself: a
+/// [`range`](Slider::range) overrides it. It never moves itself: a
 /// press on the track or a drag along it writes the value under the
-/// pointer, and a bound `value` follows what that writes to the
+/// pointer, and a bound `value` tracks what that writes to the
 /// world. The thumb is under the pointer for as long as it is held.
 pub fn slider(value: Binding<f32>) -> Slider {
     Slider {
@@ -77,8 +77,8 @@ fn along(x: f32, left: f32, wide: f32, thumb: f32) -> f32 {
     ((x - left - thumb / 2.0) / travel).clamp(0.0, 1.0)
 }
 
-/// Asks the slider `node` for the value under a pointer at `x`, in
-/// the window's logical pixels.
+/// Calls the `on_change` of the slider `node` with the value under a
+/// pointer at `x`, in the window's logical pixels.
 fn slide_to(
     node: Entity,
     x: f32,
@@ -161,8 +161,8 @@ where
         let (well, accent, edge) =
             (theme.groove(), theme.accent(), theme.edge());
         let (least, most) = self.range;
-        // Signed, so a range that falls from left to right fills
-        // the same way a press on it reads.
+        // Signed, so a range that decreases from left to right fills
+        // the same way a press on it maps to a value.
         let span = most - least;
         cx.scope(|cx| {
             cx.defaults(|cx| cx.root(defaults));

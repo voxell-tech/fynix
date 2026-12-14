@@ -35,7 +35,7 @@ pub(super) fn placements(gap: f32) -> Vec<PopoverPlacement> {
 }
 
 /// A row per registered window not in the tree yet, each adding its
-/// window to `leaf` and shutting the list of the button at `root`.
+/// window to `leaf` and closing the list of the button at `root`.
 pub(super) fn rows<T: DockTokens>(
     world: &World,
     leaf: NodeId,

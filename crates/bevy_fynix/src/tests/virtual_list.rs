@@ -1,5 +1,5 @@
 //! The virtual list against real bevy_ui layout, headless: which rows
-//! it builds, where they show, and what a change keeps still.
+//! it builds, where they show, and what a change leaves in place.
 
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -33,7 +33,8 @@ use crate::{
 const ESTIMATE: f32 = 20.0;
 const VIEW: f32 = 500.0;
 const OVERSCAN: f32 = 1000.0;
-/// Frames enough for any scroll to land and the rows to be measured.
+/// Frames enough for any scroll to complete and the rows to be
+/// measured.
 const SETTLED: usize = 6;
 
 #[derive(Resource)]
@@ -99,7 +100,7 @@ fn grown(world: &World, index: usize) -> f32 {
     }
 }
 
-/// A row of the height `height` gives its index, re-read every
+/// A row of the height `height` returns for its index, re-read every
 /// frame, that records which row it shows.
 fn row(height: Height) -> impl Fn(RowSlot) -> AnyView<Bevy, Plain> {
     move |slot| {
@@ -326,7 +327,7 @@ fn near(got: Option<f32>, want: f32) -> bool {
     got.is_some_and(|got| (got - want).abs() <= 1.0)
 }
 
-/// Whether a `scroll_to(index)` has landed: the row at the top of
+/// Whether a `scroll_to(index)` has completed: the row at the top of
 /// the view, or the last row at the bottom where the list cannot
 /// scroll that far.
 fn landed(
@@ -355,8 +356,8 @@ fn landed(
     }
 }
 
-/// A `scroll_to(index)` asked for now lands by the second frame and
-/// stays landed.
+/// A `scroll_to(index)` requested now completes by the second frame
+/// and stays at its target.
 fn lands(
     app: &mut App,
     area: Entity,
@@ -505,8 +506,8 @@ fn the_first_row_holds_still_when_a_row_above_grows() {
     );
 }
 
-/// Where a wheel flung three notches lands, and the row it leaves at
-/// the top, when a row above grows by 80 px while it is easing, or
+/// Where a wheel fling of three notches ends, and the row it leaves
+/// at the top, when a row above grows by 80 px while it is easing, or
 /// does not.
 fn wheeled_as_a_row_above_grows(grows: bool) -> (f32, usize) {
     let mut app = laid_out();
@@ -1094,7 +1095,8 @@ fn spans(list: &VirtualList) -> Vec<f32> {
         .collect()
 }
 
-/// Every row sits where a list of `heights` would put it.
+/// Every row is positioned where a list of `heights` would position
+/// it.
 fn assert_stacked(list: &VirtualList, heights: &[f32], when: &str) {
     assert_eq!(list.count(), heights.len(), "{when}: the count");
     let mut top = 0.0;
@@ -1297,7 +1299,7 @@ fn a_slot_refilled_at_its_own_index_shows_the_new_row() {
 #[derive(Resource)]
 struct Sideways(bool);
 
-/// A cell that stays put as the row's sideways content moves.
+/// A cell that stays fixed as the row's sideways content moves.
 #[derive(Component)]
 struct Pinned;
 
@@ -1308,7 +1310,7 @@ struct Wide(Vec<f32>);
 /// A list [`Across`] wide, 300 px at first, whose rows are a pinned
 /// cell 40 px wide and a sideways cell of content [`Wide`], 100 px
 /// but for row 7 at 900 and row 9 at 500, scrolling sideways while
-/// [`Sideways`] holds.
+/// [`Sideways`] is true.
 fn sideways_list(app: &mut App) -> Entity {
     let mut wide = vec![100.0; 10_000];
     (wide[7], wide[9]) = (900.0, 500.0);

@@ -1,5 +1,5 @@
 //! Views built under rules of their own: a block of rules, the same
-//! block waiting on a state, and a transition.
+//! block depending on a state, and a transition.
 
 use core::marker::PhantomData;
 
@@ -15,15 +15,15 @@ pub struct Rules<V, F> {
     rules: F,
 }
 
-/// A view whose `rules` hold while its root is in the state `C`.
+/// A view whose `rules` apply while its root is in the state `C`.
 pub struct When<V, F, C> {
     view: V,
     rules: F,
     state: PhantomData<fn() -> C>,
 }
 
-/// A view whose elements travel to new values over a curve `pick`
-/// takes from the theme.
+/// A view whose elements transition to new values over a curve `pick`
+/// selects from the theme.
 pub struct Transition<V, P> {
     view: V,
     pick: P,
@@ -78,12 +78,12 @@ where
 /// What any view can be built under.
 pub trait ScopedExt: Sized {
     /// This view, built in a scope where `rules` ran first. Rules
-    /// marked [`root`](Cx::root) reach its root node alone.
+    /// marked [`root`](Cx::root) apply to its root node alone.
     fn rules<F>(self, rules: F) -> Rules<Self, F> {
         Rules { view: self, rules }
     }
 
-    /// This view, with `rules` holding while its root node is in the
+    /// This view, with `rules` applying while its root node is in the
     /// state `C`. See [`Cx::when`].
     fn when_in<C, F>(self, rules: F) -> When<Self, F, C> {
         When {
@@ -93,8 +93,8 @@ pub trait ScopedExt: Sized {
         }
     }
 
-    /// This view, with every element in it travelling to new values
-    /// over the curve `pick` takes from the theme, such as
+    /// This view, with every element in it transitioning to new
+    /// values over the curve `pick` selects from the theme, such as
     /// `T::interact`.
     fn transition<P>(self, pick: P) -> Transition<Self, P> {
         Transition { view: self, pick }

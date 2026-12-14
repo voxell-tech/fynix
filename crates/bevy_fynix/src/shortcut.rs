@@ -2,7 +2,8 @@
 //!
 //! A command is a named thing the user can run. A [`Keymap`] binds
 //! [`Chord`]s to commands, and one observer runs the command a key
-//! press is bound to, for a press no focused node kept to itself.
+//! press is bound to, for a press whose propagation no focused node
+//! stopped.
 
 use core::fmt;
 
@@ -44,7 +45,7 @@ pub const MENU: ScopeId = ScopeId("menu");
 /// How a scope ranks against the others. Earlier outranks later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Layer {
-    /// A drag or other gesture under way.
+    /// A drag or other gesture in progress.
     Gesture,
     /// A popup, menu or dialog that is open.
     Modal,
@@ -67,7 +68,7 @@ pub struct ScopeSpec {
     pub id: ScopeId,
     pub label: &'static str,
     pub layer: Layer,
-    /// Whether it is in force, for a scope no node stands for.
+    /// Whether it is in force, for a scope no node represents.
     pub active: Option<fn(&World) -> bool>,
 }
 
@@ -241,7 +242,7 @@ impl fmt::Display for Chord {
             }
         }
         let key = format!("{:?}", self.key);
-        // `KeyW` and `Digit1` read as the key's own face.
+        // `KeyW` and `Digit1` are displayed as the key's own label.
         let face = key
             .strip_prefix("Key")
             .or_else(|| key.strip_prefix("Digit"))
@@ -262,13 +263,13 @@ pub struct Binding {
 #[derive(Resource, Default)]
 pub struct Keymap {
     defaults: Vec<Binding>,
-    /// The chords of each command the user rebound, which stand in
-    /// for its defaults even when there are none.
+    /// The chords of each command the user rebound, which replace
+    /// its defaults even when there are none.
     overrides: Vec<(CommandId, Vec<Chord>)>,
 }
 
 /// One chord bound to several commands of one scope, of which only
-/// the first can answer.
+/// the first can run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
     pub chord: Chord,
@@ -308,7 +309,7 @@ impl Keymap {
         self.overrides.push((command, chords));
     }
 
-    /// Puts `command` back on the chords it was registered with.
+    /// Restores `command` to the chords it was registered with.
     pub fn reset(&mut self, command: CommandId) {
         self.overrides.retain(|(id, _)| *id != command);
     }
@@ -417,7 +418,7 @@ fn track_hovered(
                 .min_by(|(_, a), (_, b)| a.depth.total_cmp(&b.depth))
         })
         .map(|(&node, _)| node);
-    // Off the window, the pointer is still where it left.
+    // Off the window, the pointer's last position is kept.
     let Some(top) = top else {
         return;
     };
@@ -431,7 +432,7 @@ fn track_hovered(
     }
 }
 
-/// The first chord bound to `id`, as the platform writes it.
+/// The first chord bound to `id`, formatted for the platform.
 pub fn shortcut_text(world: &World, id: CommandId) -> Option<String> {
     let chord = world.get_resource::<Keymap>()?.chords(id).next()?;
     Some(chord.to_string())
@@ -458,9 +459,9 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(blur_on_outside_press);
 }
 
-/// Runs the command a key press is bound to, for a press that reached
-/// the window: one the focused node, or anything over it, did not
-/// keep to itself.
+/// Runs the command a key press is bound to, for a press that
+/// propagated to the window: one whose propagation the focused node,
+/// or any of its ancestors, did not stop.
 fn dispatch(
     event: On<FocusedInput<KeyboardInput>>,
     windows: Query<(), With<Window>>,
@@ -482,9 +483,9 @@ fn dispatch(
         key: key.key_code,
         mods,
     };
-    // A bare key in a text field is that field's to type. The field
-    // is read off the focus: the event names whatever it has bubbled
-    // to.
+    // A bare key in a text field is typed into that field. The field
+    // is read from the focus: the event's target is whatever it has
+    // bubbled to.
     let plain = !(mods.primary || mods.ctrl || mods.alt || mods.meta);
     let in_field =
         focus.get().is_some_and(|held| typing.contains(held));
@@ -502,10 +503,10 @@ fn dispatch(
     });
 }
 
-/// The scopes in force, the first to answer first. A gesture under
-/// way answers alone, and failing one, whatever is open over
-/// everything else. Otherwise the panels under the pointer do,
-/// innermost first, and then whatever belongs to no place.
+/// The scopes in force, in the order they are tried. A gesture in
+/// progress is tried alone, and failing one, whatever is open over
+/// everything else. Otherwise the panels under the pointer are,
+/// innermost first, and then the global scope.
 fn in_force(world: &World) -> Vec<(ScopeId, Option<Entity>)> {
     let list = world.resource::<CommandList>();
     let gestures = list
@@ -549,7 +550,7 @@ fn in_force(world: &World) -> Vec<(ScopeId, Option<Entity>)> {
 }
 
 /// The commands `chord` is bound to in the scopes in force, in the
-/// order they answer.
+/// order they are tried.
 fn bound(
     world: &World,
     chord: Chord,
@@ -572,8 +573,8 @@ fn bound(
         .collect()
 }
 
-/// Drops the focus on a press that lands away from the node holding
-/// it, as nothing else does.
+/// Clears the focus on a press outside the node holding it, as
+/// nothing else does.
 fn blur_on_outside_press(
     press: On<PointerPress>,
     parents: Query<&ChildOf>,
@@ -586,7 +587,7 @@ fn blur_on_outside_press(
     let Some(held) = focus.get() else {
         return;
     };
-    // A popup holds the focus to stay open, and shuts itself.
+    // A popup holds the focus to stay open, and closes itself.
     let in_popup = core::iter::once(held)
         .chain(parents.iter_ancestors(held))
         .any(|node| popups.contains(node));
@@ -730,8 +731,8 @@ mod tests {
         );
         assert_eq!(ran(&app), 1);
 
-        // A second command of the scope, on the key the first went
-        // to.
+        // A second command of the scope, on the key bound to the
+        // first.
         app.add_command(
             CommandSpec {
                 id: CommandId("test.other"),

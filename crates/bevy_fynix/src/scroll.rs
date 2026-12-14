@@ -1,7 +1,7 @@
 //! Wheel scrolling that eases, and a finger dragging an area along.
 //!
 //! A wheel turns in notches, each a jump of many pixels, so a notch
-//! sets where the area is headed and it eases there. A trackpad
+//! sets the area's target position and it eases there. A trackpad
 //! already reports small steps with momentum of its own, and those
 //! are followed as they come.
 //!
@@ -34,7 +34,8 @@ use bevy::ui_widgets::Button;
 use crate::transition::ReducedMotion;
 
 pub(crate) fn plugin(app: &mut App) {
-    // Kept as the input plugin set it, if it is there first.
+    // Kept as the input plugin set it, if that plugin inserted it
+    // first.
     app.add_plugins(bar::plugin)
         .init_resource::<ScrollMotion>()
         .init_resource::<MouseScrollPixelsPerLine>()
@@ -46,10 +47,10 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(Update, ease);
 }
 
-/// How fast a scroll area closes on where a wheel sent it.
+/// How fast a scroll area converges on the position a wheel set.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ScrollMotion {
-    /// The time it takes to close most of the way.
+    /// The time it takes to cover most of the distance.
     pub follow: Duration,
 }
 
@@ -74,15 +75,15 @@ pub fn wheel(
     }
 }
 
-/// A node the wheel scrolls, and where it is easing to, if anywhere.
+/// A node the wheel scrolls, and its easing target, if any.
 #[derive(Component, Clone, Copy, Debug, Default)]
 #[require(ScrollPosition)]
 pub struct ScrollGoal(Option<Heading>);
 
-/// Where a notched wheel is easing to. An axis the wheel sent to
-/// the end stays headed for the end as the content grows, so a
-/// wheel flung to the bottom of a list that is still filling lands
-/// at the bottom and not where the bottom was.
+/// The target a notched wheel is easing to. An axis the wheel
+/// scrolled to the end keeps the end as its target as the content
+/// grows, so a wheel fling to the bottom of a list that is still
+/// filling ends at the bottom and not where the bottom was.
 #[derive(Clone, Copy, Debug)]
 struct Heading {
     to: Vec2,
@@ -90,11 +91,11 @@ struct Heading {
 }
 
 impl Heading {
-    /// Where the ease measures what is left from, and where it is
-    /// headed now that the content overflows by `overflow`. An axis
-    /// headed for its end measures from the end as it was and heads
-    /// for the end as it is, so content that grows on the way never
-    /// widens the gap.
+    /// The position the ease measures the remaining distance from,
+    /// and its target now that the content overflows by `overflow`.
+    /// An axis targeting its end measures from the end as it was and
+    /// targets the end as it is, so content that grows during the
+    /// ease never widens the gap.
     fn ends_for(&self, overflow: Vec2) -> (Vec2, Vec2) {
         let from =
             Vec2::select(self.to_end, self.to, self.to.min(overflow));
@@ -104,8 +105,8 @@ impl Heading {
 
 impl ScrollGoal {
     /// Scrolls on by `delta`, no further than `max`: eased from
-    /// where it is already headed when `notched`, so quick notches
-    /// add up, and at once otherwise.
+    /// the current target when `notched`, so quick notches
+    /// accumulate, and immediately otherwise.
     pub fn scroll_by(
         &mut self,
         position: &mut ScrollPosition,
@@ -128,11 +129,11 @@ impl ScrollGoal {
         }
     }
 
-    /// Scrolls by `delta` at once, and moves where an ease in flight
-    /// is headed by as much, so content that shifted under the view
-    /// is still eased to the place the wheel sent it. A view that
-    /// moves its content to keep a row still calls this instead of
-    /// setting the position.
+    /// Scrolls by `delta` immediately, and shifts the target of an
+    /// ease in progress by the same amount, so content that shifted
+    /// under the view is still eased to the position the wheel set. A
+    /// view that moves its content to keep a row fixed calls this
+    /// instead of setting the position.
     pub(crate) fn shift(
         &mut self,
         position: &mut ScrollPosition,
@@ -144,14 +145,15 @@ impl ScrollGoal {
         }
     }
 
-    /// Where the area ends up: where it is headed, or where it is.
+    /// The area's final position: its target, or its current
+    /// position.
     fn settled(&self, position: &ScrollPosition) -> Vec2 {
         self.0.map_or(**position, |goal| goal.to)
     }
 }
 
-/// How far the content of a node overflows what it has to itself,
-/// which leaves out any room kept for bars.
+/// How far the content of a node overflows its visible area, which
+/// excludes any space reserved for bars.
 pub(crate) fn overflow(computed: &ComputedNode) -> Vec2 {
     let visible = computed.size() - computed.scrollbar_size;
     ((computed.content_size() - visible)
@@ -188,8 +190,8 @@ fn on_scroll(
             0.0
         },
     );
-    // A wheel this area has no use for, turned the other way or
-    // past its end, is left to an area around it.
+    // A wheel event that does not move this area, turned the other
+    // way or past its end, propagates to an enclosing area.
     let before = goal.settled(&position);
     goal.scroll_by(&mut position, delta, overflow(computed), notched);
     if goal.settled(&position) != before {

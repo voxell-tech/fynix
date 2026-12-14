@@ -63,7 +63,7 @@ pub use visual::Visual;
 #[derive(Resource)]
 pub struct Theme<T>(pub T);
 
-/// Keeps every mounted view's bound props in step with the world.
+/// Keeps every mounted view's bound props in sync with the world.
 /// The app inserts [`Theme<T>`] itself, and may do so late, once the
 /// theme has loaded: until then nothing is updated, and nothing may
 /// be mounted. An app may add one per theme it builds views with.

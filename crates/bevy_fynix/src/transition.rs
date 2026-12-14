@@ -6,7 +6,7 @@ use fynix::lenz::Lenz;
 use motiongfx_interp::interpolation::Interpolation;
 
 /// Marks the interpolations this crate adds for Bevy's types, which
-/// the orphan rule keeps from taking the default marker.
+/// the orphan rule prevents from using the default marker.
 pub struct BevyMarker;
 
 /// Blended in Oklab, whatever space either colour is stored in, each

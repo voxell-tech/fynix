@@ -1,4 +1,4 @@
-//! What a rich field holds: text, with atoms between it.
+//! The content of a rich field: text, with atoms between it.
 
 use core::ops::Range;
 use std::borrow::Cow;
@@ -6,21 +6,21 @@ use std::borrow::Cow;
 use super::mark::{self, Mark};
 use crate::views::{Atom, LineColor, Span};
 
-/// What stands for an atom in the text that is laid out. It is a
-/// character of its own, so the caret steps over it as over any
-/// other, and it has no width: shaping hides it. The atom's inline
-/// box is before it, so the caret after it is after the box.
+/// The character that represents an atom in the text that is laid
+/// out. It is a character of its own, so the caret moves over it as
+/// over any other, and it has no width: shaping hides it. The atom's
+/// inline box is before it, so the caret after it is after the box.
 pub(super) const MARKER: char = '\u{200B}';
 
-/// A piece of what a rich field holds.
+/// A piece of a rich field's content.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Text(String),
     Atom(Atom),
 }
 
-/// The text of a rich field with the atoms taken out, and where each
-/// one stood in it.
+/// The text of a rich field with the atoms removed, and where each
+/// one was in it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plain {
     pub text: String,
@@ -31,12 +31,12 @@ pub struct Plain {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlainAtom {
     pub key: String,
-    /// The byte of [`Plain::text`] the atom stood before. Atoms side
-    /// by side share it.
+    /// The byte of [`Plain::text`] the atom was before. Adjacent
+    /// atoms share it.
     pub at: usize,
 }
 
-/// Where the caret of a rich field can be put.
+/// Where the caret of a rich field can be placed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caret {
     Start,
@@ -45,13 +45,13 @@ pub enum Caret {
     Before(String),
     /// After the atom with this key.
     After(String),
-    /// At a byte of [`Plain::text`], before the atoms that stood
-    /// there. A byte past the end is the end, and one inside a
-    /// character is the start of it.
+    /// At a byte of [`Plain::text`], before the atoms that were
+    /// there. A byte past the end resolves to the end, and one inside
+    /// a character resolves to the start of it.
     Offset(usize),
 }
 
-/// `text` without the characters that stand for atoms, so none can be
+/// `text` without the characters that represent atoms, so none can be
 /// typed or pasted.
 pub(super) fn without_markers(text: &str) -> Cow<'_, str> {
     if text.contains(MARKER) {
@@ -62,7 +62,7 @@ pub(super) fn without_markers(text: &str) -> Cow<'_, str> {
 }
 
 /// The pieces of a field, as one text with a [`MARKER`] where each
-/// atom stands. Every index is a byte of that text.
+/// atom is. Every index is a byte of that text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Content {
     text: String,
@@ -108,7 +108,7 @@ impl Content {
         self.atoms.iter().map(|(at, _)| *at)
     }
 
-    /// Replaces `range` with `text`. Atoms inside it are gone.
+    /// Replaces `range` with `text`. Atoms inside it are removed.
     pub fn splice(&mut self, range: Range<usize>, text: &str) {
         self.put(range, text, None);
     }
@@ -139,8 +139,8 @@ impl Content {
         }
     }
 
-    /// The pieces in order, with no empty text and no two texts side
-    /// by side.
+    /// The pieces in order, with no empty text and no two adjacent
+    /// texts.
     pub fn pieces(&self) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut from = 0;
@@ -157,7 +157,7 @@ impl Content {
         pieces
     }
 
-    /// Removes every atom with `key`, and says where each one's
+    /// Removes every atom with `key`, and returns where each one's
     /// marker was.
     pub fn remove_atoms(&mut self, key: &str) -> Vec<usize> {
         let gone = self
@@ -166,8 +166,8 @@ impl Content {
             .filter(|(_, atom)| atom.key() == key)
             .map(|(at, _)| *at)
             .collect::<Vec<usize>>();
-        // Last first, so the markers still to go stay where they
-        // were.
+        // Last first, so the indices of the markers still to remove
+        // stay unchanged.
         for at in gone.iter().rev() {
             self.put(*at..at + MARKER.len_utf8(), "", None);
         }
@@ -175,7 +175,7 @@ impl Content {
     }
 
     /// The index of `caret` in the text with the markers, or `None`
-    /// for the side of an atom there is none of.
+    /// for the side of an atom that does not exist.
     pub fn index_of(&self, caret: &Caret) -> Option<usize> {
         let marker = |key: &str| {
             self.atoms
@@ -211,7 +211,7 @@ impl Content {
         }
     }
 
-    /// `range` as text without its atoms, and where each stood.
+    /// `range` as text without its atoms, and where each was.
     pub fn plain(&self, range: Range<usize>) -> Plain {
         self.flatten(range, |plain, atom| {
             plain.atoms.push(PlainAtom {
@@ -251,10 +251,10 @@ impl Content {
 
     /// The spans to lay out: the text, cut where each atom's marker
     /// is, with the atom's box before the marker. The caret after the
-    /// marker is then after the box. A `preedit` is put at the byte
-    /// `at`, underlined, before the box when `at` is a marker's. The
-    /// text is cut too where each of `marks` starts and ends, in the
-    /// look the marks give it.
+    /// marker is then after the box. A `preedit` is inserted at the
+    /// byte `at`, underlined, before the box when `at` is a marker's.
+    /// The text is cut too where each of `marks` starts and ends, in
+    /// the look the marks set.
     pub fn spans(
         &self,
         preedit: Option<(usize, &str)>,
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(index(Caret::After("b".into())), Some(10));
         assert_eq!(index(Caret::After("x".into())), None);
         assert_eq!(index(Caret::End), Some(12));
-        // Before the atom standing at byte 2 of "abcdef".
+        // Before the atom at byte 2 of "abcdef".
         assert_eq!(index(Caret::Offset(2)), Some(2));
         assert_eq!(index(Caret::Offset(3)), Some(6));
         assert_eq!(index(Caret::Offset(99)), Some(12));

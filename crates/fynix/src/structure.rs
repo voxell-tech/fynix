@@ -1,5 +1,5 @@
-//! Views that build and drop parts of the tree after the first build:
-//! [`keyed`] and [`each`].
+//! Views that build and remove parts of the tree after the first
+//! build: [`keyed`] and [`each`].
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -13,15 +13,15 @@ use crate::rules::{RuleArena, ScopeEntry};
 use crate::transition::Curve;
 use crate::view::{AnyView, View};
 
-/// How a structural view builds one part of what it holds.
+/// How a structural view builds one part of its content.
 type BuildFn<B, T, K> =
     dyn Fn(&K) -> AnyView<B, T> + Send + Sync + 'static;
 
-/// Picks from the theme `T` the curve a structural view's parts come
-/// in and leave over.
+/// Selects from the theme `T` the curve a structural view's parts
+/// enter and leave over.
 type Presence<T> = fn(&T) -> Curve;
 
-/// The curve `presence` picks from `theme`, if there is one.
+/// The curve `presence` selects from `theme`, if there is one.
 fn curve_of<T>(
     presence: Option<Presence<T>>,
     theme: &T,
@@ -45,7 +45,7 @@ fn build_in<B: Backend, T: 'static>(
     built
 }
 
-/// Builds the container a structural view holds its parts in:
+/// Builds the container a structural view builds its parts under:
 /// `within`, or a bare node, whose layout is the backend's default.
 fn container<B: Backend, T: 'static>(
     cx: &mut Cx<'_, B, T>,
@@ -69,7 +69,7 @@ pub struct Keyed<B: Backend, T, K> {
 impl<B: Backend, T, K> Keyed<B, T, K> {
     /// This, with its view built under the root of `container`, a
     /// view with nothing under it, instead of under a bare node:
-    /// for giving the container a layout.
+    /// for setting the container's layout.
     pub fn within(
         mut self,
         container: impl View<B, T> + 'static,
@@ -81,8 +81,8 @@ impl<B: Backend, T, K> Keyed<B, T, K> {
 }
 
 impl<B: Backend, T, K> Keyed<B, T, K> {
-    /// This, swapping its views over the curve `pick` takes from the
-    /// theme, such as `T::expand`, instead of at once.
+    /// This, swapping its views over the curve `pick` selects from
+    /// the theme, such as `T::expand`, instead of at once.
     pub fn presence(mut self, pick: fn(&T) -> Curve) -> Self {
         self.presence = Some(pick);
         self
@@ -94,10 +94,10 @@ impl<B: Backend, T, K> Keyed<B, T, K> {
 ///
 /// The old view is dropped and the new one built under the same
 /// container node, so the view keeps its place among its siblings.
-/// Rules in force where the `keyed` sits are in force in every build.
+/// Rules in force where the `keyed` is built apply in every build.
 ///
 /// The swap is at once, whatever the views' transitions, unless
-/// [`Keyed::presence`] picks a curve. Then it is a sequence: the old
+/// [`Keyed::presence`] sets a curve. Then it is a sequence: the old
 /// view animates out and its space collapses, then the new view's
 /// space expands, then it animates in. See [`Backend::hold`].
 /// [`Tick::reduced_motion`](crate::Tick::reduced_motion) skips every
@@ -131,8 +131,8 @@ where
         // Under the container, for the show-set rules it holds.
         let capture = cx.under(container, Cx::capture);
         let last = self.key.get(cx.world);
-        // The first check fires on any source, and the build covers
-        // it.
+        // The first check returns true for any source, and the build
+        // already reflects it.
         self.key.changed(cx.world);
         let view = (self.build)(&last);
         let child = build_in(cx, container, id, view);
@@ -217,7 +217,7 @@ pub struct Each<B: Backend, T, I, K> {
 impl<B: Backend, T, I, K> Each<B, T, I, K> {
     /// This, with its items built under the root of `container`, a
     /// view with nothing under it, instead of under a bare node: for
-    /// giving the container a layout.
+    /// setting the container's layout.
     pub fn within(
         mut self,
         container: impl View<B, T> + 'static,
@@ -229,9 +229,8 @@ impl<B: Backend, T, I, K> Each<B, T, I, K> {
 }
 
 impl<B: Backend, T, I, K> Each<B, T, I, K> {
-    /// This, bringing rows in and taking them out over the curve
-    /// `pick` takes from the theme, such as `T::expand`, instead of
-    /// at once.
+    /// This, animating rows in and out over the curve `pick` selects
+    /// from the theme, such as `T::expand`, instead of at once.
     pub fn presence(mut self, pick: fn(&T) -> Curve) -> Self {
         self.presence = Some(pick);
         self
@@ -241,21 +240,22 @@ impl<B: Backend, T, I, K> Each<B, T, I, K> {
 /// One view of `build(&item)` per item, matched by `key` when the
 /// list changes.
 ///
-/// A key that leaves the list has its node dropped. A new key is
-/// built, under the rules in force where the `each` sits. A key that
-/// stays keeps its node, so its state, focus and transitions survive,
-/// and the container's children are reordered to match the list.
+/// A key removed from the list has its node removed. A new key is
+/// built, under the rules in force where the `each` is built. A key
+/// that stays keeps its node, so its state, focus and transitions
+/// survive, and the container's children are reordered to match the
+/// list.
 ///
-/// Rows come and go at once, whatever their transitions, unless
-/// [`Each::presence`] picks a curve. Then a removed row animates out
-/// and its space collapses, and a new row expands its space and then
-/// animates in, after the rows removed in the same update are gone.
-/// The first build is not animated, and
+/// Rows are added and removed at once, whatever their transitions,
+/// unless [`Each::presence`] sets a curve. Then a removed row
+/// animates out and its space collapses, and a new row expands its
+/// space and then animates in, after the rows removed in the same
+/// update are gone. The first build is not animated, and
 /// [`Tick::reduced_motion`](crate::Tick::reduced_motion) skips every
 /// step.
 ///
 /// A kept item is not built again when its data changes. Whatever
-/// should follow the data has to be a bound prop.
+/// should track the data has to be a bound prop.
 pub fn each<B, T, I, K>(
     items: Signal<B::World, Vec<I>>,
     key: fn(&I) -> K,
@@ -339,8 +339,8 @@ struct EachEntry<B: Backend, T, I, K> {
     capture: Vec<ScopeEntry<B>>,
 }
 
-/// `live` in its order, with each node of `before` that `leaving`
-/// holds for put back after the node it followed there.
+/// `live` in its order, with each node of `before` for which
+/// `leaving` returns true inserted after the node it followed there.
 fn keep_leaving<N: Copy + PartialEq>(
     before: &[N],
     mut live: Vec<N>,

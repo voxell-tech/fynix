@@ -1,5 +1,5 @@
 //! Interaction states as components on a node, and the state rules
-//! that wait on them.
+//! that depend on them.
 
 use core::any::TypeId;
 use core::marker::PhantomData;
@@ -30,7 +30,7 @@ pub struct Pressed;
 
 /// The node is being dragged. Nothing sets it here: the app that
 /// handles the drag inserts it at the start and removes it at the
-/// end, for state rules to wait on.
+/// end, for state rules to depend on.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Dragging;
 
@@ -48,7 +48,7 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
 
 /// The copy of Bevy's own hover component onto [`Hovered`]. Bevy
 /// counts a hovered descendant as hovering its ancestors, so moving
-/// between a node and its children never lets go of it.
+/// between a node and its children never removes [`Hovered`] from it.
 fn sync_hover(
     insert: On<Insert<PickingHovered>>,
     picked: Query<&PickingHovered>,
@@ -98,7 +98,7 @@ struct Watched<S: Component>(PhantomData<fn() -> S>);
 
 /// Queues the node whenever the state component `S` is inserted on
 /// or removed from it, once however many rules read it. The states
-/// this crate sets itself are kept up to date from picking too.
+/// this crate sets itself are also updated from picking.
 fn watch_state<S: Component>(world: &mut World, node: Entity) {
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;
@@ -133,7 +133,7 @@ fn watch_state<S: Component>(world: &mut World, node: Entity) {
     }
 }
 
-/// The state of a node holding the component `S`, for rules to wait
+/// The state of a node with the component `S`, for rules to depend
 /// on. See [`StateExt::when`].
 pub struct State<S>(PhantomData<fn() -> S>);
 
@@ -151,9 +151,9 @@ impl<S: Component> Condition<Bevy> for State<S> {
 
 /// What any view can be given state rules with.
 pub trait StateExt: Sized {
-    /// This view, with the rules `rules` sets holding while its root
-    /// node holds the component `S`: on the root they beat its call
-    /// site, and on a view under it they fill what its call site left
+    /// This view, with the rules `rules` sets applying while its root
+    /// node has the component `S`: on the root they override its call
+    /// site, and on a view under it they set what its call site left
     /// unset. See [`Cx::when`].
     ///
     /// ```ignore
@@ -170,7 +170,7 @@ pub trait StateExt: Sized {
     }
 
     /// This view, animating in from what `away` sets and out to it
-    /// again: `away` holds while it is [`Entering`] and while it is
+    /// again: `away` applies while it is [`Entering`] and while it is
     /// [`Leaving`](crate::Leaving). It needs a transition to move,
     /// and, to leave at all, a `keyed` or `each` with a presence to
     /// drop it.
@@ -209,13 +209,13 @@ pub fn own<V: Styled, T: 'static>(
 }
 
 /// An element `E` built as `view`, with `rule` restyling it while its
-/// node holds the component `S`, under the theme `T`. See the `when`
+/// node has the component `S`, under the theme `T`. See the `when`
 /// of [`Label`](crate::views::Label), [`Frame`](crate::views::Frame)
 /// and [`Icon`](crate::views::Icon).
 ///
-/// It has a `when` of its own, taking a rule for `E` again, so rules
-/// chain: `label(x).when::<A, _>(a).when::<B, _>(b)`. The one written
-/// later wins while both hold.
+/// It has a `when` of its own, accepting a rule for `E` again, so
+/// rules chain: `label(x).when::<A, _>(a).when::<B, _>(b)`. The one
+/// written later takes precedence while both apply.
 pub struct OwnWhen<E, V, S, R, T> {
     view: V,
     rule: R,
@@ -232,7 +232,7 @@ impl<E, V, S, R, T> OwnWhen<E, V, S, R, T> {
     }
 
     /// This, with `rule` restyling the element too while its node
-    /// holds the component `S2`.
+    /// has the component `S2`.
     pub fn when<S2, R2>(self, rule: R2) -> OwnWhen<E, Self, S2, R2, T>
     where
         R2: Fn(E, &T) -> E + Send + Sync + 'static,
@@ -257,13 +257,13 @@ where
     }
 }
 
-/// An inherent `when` for an element, taking one rule for the element
-/// itself instead of a block.
+/// An inherent `when` for an element, accepting one rule for the
+/// element itself instead of a block.
 macro_rules! own_when {
     ($element:ty) => {
         impl $element {
             /// This element, with `rule` restyling it while its node
-            /// holds the component `S`. It beats the call site.
+            /// has the component `S`. It overrides the call site.
             pub fn when<S, T>(
                 self,
                 rule: impl Fn(Self, &T) -> Self + Send + Sync + 'static,

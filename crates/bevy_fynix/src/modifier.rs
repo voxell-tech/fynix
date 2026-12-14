@@ -1,6 +1,6 @@
-//! Generic wrappers any [`Bevy`] view takes. Each builds the inner
-//! view and then edits the [`Node`] it returned, so on a composite it
-//! applies to the root node.
+//! Generic wrappers available on any [`Bevy`] view. Each builds the
+//! inner view and then edits the [`Node`] it returned, so on a
+//! composite it applies to the root node.
 //!
 //! An edit is made once at build. A live prop of the inner frame on
 //! the same field rewrites it when that prop changes.
@@ -67,8 +67,8 @@ impl<T, V: View<Bevy, T>> View<Bevy, T> for Grown<V> {
     }
 }
 
-/// The modifiers any view takes, for a view with no such prop of its
-/// own. They are named apart from a frame's props (`padding`,
+/// The modifiers available on any view, for a view with no such prop
+/// of its own. They are named apart from a frame's props (`padding`,
 /// `width`, `height`, `grow`), which are the better choice where
 /// there is a frame.
 pub trait ModifierExt: Sized {

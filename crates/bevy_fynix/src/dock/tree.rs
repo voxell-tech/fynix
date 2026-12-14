@@ -96,8 +96,8 @@ impl DockLeaf {
         }
     }
 
-    /// This leaf with one tab per window id. The tabs get their ids
-    /// when the leaf is inserted into a [`DockTree`].
+    /// This leaf with one tab per window id. The tabs are assigned
+    /// their ids when the leaf is inserted into a [`DockTree`].
     pub fn with_windows(mut self, windows: Vec<String>) -> Self {
         self.windows = windows
             .into_iter()
@@ -137,8 +137,8 @@ impl DockLeaf {
 #[derive(Clone, Debug)]
 pub struct DockSplit {
     pub axis: SplitAxis,
-    /// The share of the split given to `a`, kept in `(0.0, 1.0)` by
-    /// [`DockTree::set_fraction`].
+    /// The share of the split assigned to `a`, kept in `(0.0, 1.0)`
+    /// by [`DockTree::set_fraction`].
     pub fraction: f32,
     pub a: NodeId,
     pub b: NodeId,
@@ -279,8 +279,8 @@ impl DockTree {
         self.leaf(leaf)?.active
     }
 
-    /// The layout without what changes often, for telling whether
-    /// the views need building again.
+    /// The layout without what changes often, for determining whether
+    /// the views need rebuilding.
     pub fn shape(&self) -> Option<Shape> {
         self.shape_of(self.root?)
     }
@@ -509,14 +509,14 @@ impl DockTree {
         }
     }
 
-    /// Sets a split's fraction, kept within `(0.05, 0.95)`.
+    /// Sets a split's fraction, clamped to `(0.05, 0.95)`.
     pub fn set_fraction(&mut self, split: NodeId, fraction: f32) {
         if let Some(DockNode::Split(s)) = self.nodes.get_mut(&split) {
             s.fraction = kept_fraction(fraction);
         }
     }
 
-    /// Makes `tab` the active tab of `leaf`, if `leaf` holds it.
+    /// Makes `tab` the active tab of `leaf`, if `leaf` contains it.
     pub fn set_active(&mut self, leaf: NodeId, tab: TabId) {
         if let Some(DockNode::Leaf(l)) = self.nodes.get_mut(&leaf)
             && l.windows.iter().any(|t| t.id == tab)
@@ -570,7 +570,7 @@ impl DockTree {
             let new_id = entry.id;
             match index {
                 Some(idx) => {
-                    // Taking the tab out shifted every later slot of
+                    // Removing the tab shifted every later slot of
                     // its own leaf left.
                     let idx = if from == to && idx > source_index {
                         idx - 1
@@ -614,8 +614,8 @@ impl DockTree {
     }
 
     /// Removes the empty leaves that are neither the root nor
-    /// persistent. The sibling of a removed leaf takes the place of
-    /// their split.
+    /// persistent. The sibling of a removed leaf replaces their
+    /// split.
     pub fn simplify(&mut self) {
         loop {
             let root = self.root;
@@ -655,12 +655,12 @@ impl DockTree {
     }
 }
 
-/// An area id unique to the leaf `split` makes.
+/// An area id unique to the leaf `split` creates.
 fn fresh_area_id(window_id: &str, leaf_id: NodeId) -> String {
     format!("split.{window_id}.{}", leaf_id.0)
 }
 
-/// `fraction` within the bounds a split's fraction is kept to.
+/// `fraction` clamped to the bounds of a split's fraction.
 pub(crate) fn kept_fraction(fraction: f32) -> f32 {
     fraction.clamp(0.05, 0.95)
 }

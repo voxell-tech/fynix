@@ -148,8 +148,9 @@ pub(crate) fn shut(world: &mut World, root: Entity) {
 }
 
 /// The list of the button at `root`: the rows `rows` returns, built
-/// against the root where `positions` say while it is open, and
-/// dropped when it shuts. The root holds [`Parts`], and `button` is a
+/// against the root at the placements `positions` lists while it is
+/// open, and despawned when it shuts. The root has [`Parts`], and
+/// `button` is a
 /// [`MenuButton`].
 pub(crate) fn list<T>(
     root: Entity,
@@ -292,7 +293,7 @@ where
         let button = cx.under(root, |cx| {
             let button = cx.scope(|cx| {
                 cx.defaults(|cx| cx.root(control_defaults));
-                // Words too long for the control are cut at its
+                // Words too long for the control are clipped at its
                 // edge, so that the chevron keeps its place.
                 let words = row((label(shown).wrap(false),))
                     .grow(1.0)
@@ -363,7 +364,7 @@ pub enum MenuEntry {
     /// it is bound to.
     Noted(String, String),
     /// A heading over the rows after it. It is not chosen, and does
-    /// not count in the index the handler gets.
+    /// not count in the index the handler receives.
     Section(String),
 }
 
@@ -571,7 +572,7 @@ where
 }
 
 /// Opens and shuts the dropdown a [`MenuEvent`] bubbles up to, by
-/// [`Open`] on it.
+/// inserting or removing [`Open`] on it.
 pub(crate) fn on_menu_event(
     mut event: On<MenuEvent>,
     dropdowns: Query<(&Parts, Has<Open>)>,
@@ -623,7 +624,7 @@ mod tests {
     use crate::tests::{self, Plain};
     use crate::{bind_resource, mount};
 
-    /// The index the dropdown was last asked to show.
+    /// The index the dropdown was last set to show.
     #[derive(Resource, Lenz)]
     struct Chosen(usize);
 
@@ -645,7 +646,7 @@ mod tests {
     }
 
     /// The button of the dropdown at `root`, and `root` again for
-    /// what is asked of its list.
+    /// queries on its list.
     fn parts(app: &App, root: Entity) -> (Entity, Entity) {
         (app.world().get::<Parts>(root).unwrap().button, root)
     }
@@ -682,7 +683,7 @@ mod tests {
     fn shown(app: &App, root: Entity) -> String {
         let (button, _) = parts(app, root);
         let content = kids(app, button)[0];
-        // The words are in a box of their own, which cuts them.
+        // The words are in a box of their own, which clips them.
         let words = kids(app, content)[0];
         text(app, kids(app, words)[0]).to_string()
     }
@@ -948,8 +949,8 @@ mod tests {
         assert!(shut(&app, popup));
     }
 
-    /// As `DefaultPlugins` has it, a press moves the focus to what is
-    /// pressed.
+    /// As `DefaultPlugins` configures it, a press moves the focus to
+    /// what is pressed.
     fn focusing_app() -> App {
         let mut app = app();
         app.add_plugins((InputFocusPlugin, PointerFocusPlugin));

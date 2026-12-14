@@ -1,5 +1,5 @@
 //! How ranges of a rich field's text are drawn: in a look of their
-//! own, hidden until the caret comes to them, or with a bar or a fill
+//! own, hidden until the caret reaches them, or with a bar or a fill
 //! along their lines.
 
 use core::ops::Range;
@@ -10,7 +10,7 @@ use bevy::color::Color;
 use crate::views::Look;
 
 /// How a range of a [`RichField`](super::RichField)'s text is drawn.
-/// The range is in bytes of the text the marks were asked for.
+/// The range is in bytes of the text the marks were requested for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
     pub range: Range<usize>,
@@ -22,11 +22,11 @@ pub enum MarkKind {
     /// Drawn in this look, over the field's own and the looks of the
     /// marks before it.
     Look(Look),
-    /// Not drawn and taking no room, unless the field has the focus
-    /// and its selection touches `shown_in`, the range of what the
-    /// mark belongs to, such as all of `**bold**` for its `**`. The
-    /// text stays in the field and is edited as any other: the caret
-    /// that comes to it shows it.
+    /// Not drawn and occupying no space, unless the field has the
+    /// focus and its selection touches `shown_in`, the range of what
+    /// the mark belongs to, such as all of `**bold**` for its `**`.
+    /// The text stays in the field and is edited as any other: the
+    /// caret that reaches it shows it.
     Hidden { shown_in: Range<usize> },
     /// A bar along each line the range is laid out on, `x` from the
     /// left of the text, where a negative `x` is left of it.
@@ -36,7 +36,7 @@ pub enum MarkKind {
     Fill(Color),
 }
 
-/// What a field asks for the marks of its text.
+/// The function a field calls for the marks of its text.
 pub(super) type Marking =
     Arc<dyn Fn(&str) -> Vec<Mark> + Send + Sync>;
 
@@ -44,7 +44,7 @@ pub(super) type Marking =
 /// size 0, and the text would lose its bytes.
 const HIDDEN_SIZE: f32 = 0.01;
 
-/// The marks `marking` gives for `text`, without those whose range
+/// The marks `marking` returns for `text`, without those whose range
 /// is not one of `text`.
 pub(super) fn marks_of(marking: &Marking, text: &str) -> Vec<Mark> {
     let mut marks = marking(text);

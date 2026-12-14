@@ -1,4 +1,4 @@
-//! Elements whose props can change after they are built, kept in step
+//! Elements whose props can change after they are built, kept in sync
 //! with the world.
 
 use alloc::boxed::Box;
@@ -26,7 +26,7 @@ pub(crate) type Group = u32;
 pub(crate) trait Structure<B: Backend, T>:
     Send + Sync
 {
-    /// Rebuilds what the world's changes call for.
+    /// Rebuilds what the world's changes require.
     fn update(
         &mut self,
         id: Group,
@@ -35,7 +35,7 @@ pub(crate) trait Structure<B: Backend, T>:
         mounted: &mut Mounted<B, T>,
     );
 
-    /// Lets go of the rules it captured.
+    /// Releases the rules it captured.
     fn release(&mut self, rules: &mut RuleArena);
 
     /// The groups it built views in besides its own: an `each` has
@@ -57,13 +57,13 @@ pub struct Tick {
     /// Time since the last update, what transitions advance by.
     pub delta: Duration,
     /// Whether every transition finishes at once, and every step of
-    /// a view coming in or leaving, its fade and the growing or
+    /// a view animating in or out, its fade and the growing or
     /// shrinking of its space, is skipped.
     pub reduced_motion: bool,
 }
 
-/// Brings every mounted element of one kind up to date: whether any
-/// prop of one still travels.
+/// Updates every mounted element of one kind, and returns whether
+/// any prop of one is still transitioning.
 type UpdateFn<B, T> = fn(
     &mut TypeTable<<B as Backend>::Node>,
     &mut <B as Backend>::World,
@@ -86,8 +86,8 @@ struct Hooks<B: Backend> {
 }
 
 /// A dropped view's root, kept while it animates out: first its
-/// elements travel to their leaving state, then the space it takes
-/// collapses, then it is despawned.
+/// elements transition to their leaving state, then the space it
+/// occupies collapses, then it is despawned.
 struct Leaving {
     curve: Curve,
     elapsed: Duration,
@@ -97,9 +97,9 @@ struct Leaving {
     from: f32,
 }
 
-/// A built view's root, kept while it comes in: it waits for the
+/// A built view's root, kept while it animates in: it waits for the
 /// views that left in its place, then its space expands, then it is
-/// released and its elements travel from their entering state.
+/// released and its elements transition from their entering state.
 struct Arriving<N> {
     curve: Curve,
     elapsed: Duration,
@@ -147,10 +147,10 @@ pub struct Mounted<B: Backend, T> {
     readers: HashMap<B::Node, Vec<B::Node>>,
     /// The roots of dropped views still animating out.
     leaving: HashMap<B::Node, Leaving>,
-    /// The roots of built views still coming in.
+    /// The roots of built views still animating in.
     arriving: HashMap<B::Node, Arriving<B::Node>>,
-    /// What each node does whenever a bound value changes, in the
-    /// order it was asked to.
+    /// What each node runs whenever a bound value changes, in the
+    /// order they were registered.
     effects: HashMap<B::Node, Vec<EffectFn<B>>>,
     /// Structural views by id, parents before the views they build.
     slots: BTreeMap<Group, Slot<B, T>>,
@@ -181,7 +181,7 @@ impl<B: Backend, T> Default for Mounted<B, T> {
 }
 
 impl<B: Backend, T: 'static> Mounted<B, T> {
-    /// Keeps `element` in step with the world as the one on `node`.
+    /// Keeps `element` in sync with the world as the one on `node`.
     pub(crate) fn mount<E: Element<B, T>>(
         &mut self,
         world: &mut B::World,
@@ -247,14 +247,14 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         }
     }
 
-    /// How many effects are kept.
+    /// How many effects are stored.
     pub fn effects_len(&self) -> usize {
         self.effects.values().map(Vec::len).sum()
     }
 
     /// Makes the element on `node`, and every element with a state
     /// rule read on `node`, re-read at the next update, whatever
-    /// their checks say.
+    /// their checks return.
     pub fn mark_dirty(&mut self, node: B::Node) {
         if let Some(hooks) = self.hooks.get(&node) {
             (hooks.mark)(&mut self.table, node);
@@ -290,7 +290,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         }
     }
 
-    /// Takes out the view whose root is `node`: animated out over
+    /// Removes the view whose root is `node`: animated out over
     /// `curve` when there is one, despawned at once otherwise.
     /// Whether it is animating out.
     pub(crate) fn leave(
@@ -300,15 +300,15 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         curve: Option<Curve>,
     ) -> bool {
         let arriving = self.arriving.remove(&node);
-        // A view still held was never seen.
+        // A view still held was never visible.
         let seen = arriving.as_ref().is_none_or(|a| a.expanding);
         let Some(curve) = curve.filter(|_| seen) else {
             B::despawn(world, node);
             return false;
         };
         B::leave(world, node);
-        // A view that left while coming in is already invisible, and
-        // gives back the space it had got.
+        // A view that left while animating in is already invisible,
+        // and collapses from the space it had expanded to.
         let from = arriving.map(|arriving| {
             1.0 - (arriving.curve.ease)(fraction(
                 arriving.elapsed,
@@ -332,7 +332,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         self.leaving.contains_key(&node)
     }
 
-    /// Brings in the view whose root is `node`, just built, over
+    /// Animates in the view whose root is `node`, just built, over
     /// `curve`: held out of the layout until the views in `after`,
     /// which left in its place, are gone, then its space expands.
     /// Without a curve it is left whole.
@@ -359,12 +359,12 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         );
     }
 
-    /// Whether `node` is the root of a view still coming in.
+    /// Whether `node` is the root of a view still animating in.
     pub fn is_entering(&self, node: B::Node) -> bool {
         self.arriving.contains_key(&node)
     }
 
-    /// Moves every leaving view on by `tick`.
+    /// Advances every leaving view by `tick`.
     fn update_leaving(&mut self, world: &mut B::World, tick: Tick) {
         self.leaving.retain(|&node, leaving| {
             let duration = leaving.curve.duration;
@@ -377,7 +377,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
                 if leaving.elapsed < duration {
                     return true;
                 }
-                // What is left of the tick goes to the collapse.
+                // The remainder of the tick advances the collapse.
                 leaving.collapsing = true;
                 leaving.elapsed -= duration;
                 B::collapse(world, node, 0.0);
@@ -398,7 +398,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         });
     }
 
-    /// Moves every view coming in on by `tick`.
+    /// Advances every view animating in by `tick`.
     fn update_arriving(&mut self, world: &mut B::World, tick: Tick) {
         let leaving = &self.leaving;
         self.arriving.retain(|&node, arriving| {
@@ -444,7 +444,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
     }
 
     /// Registers `structure` as the one with `container`, under the
-    /// group `id` that `new_group` gave.
+    /// group `id` that `new_group` returned.
     pub(crate) fn register(
         &mut self,
         id: Group,
@@ -485,7 +485,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         }
     }
 
-    /// Lets go of what `slot` holds, and adds the groups it built
+    /// Releases what `slot` holds, and adds the groups it built
     /// views in to `dead`, for those to be dropped too.
     fn forget(
         &mut self,
@@ -497,10 +497,10 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         slot.structure.groups(dead);
     }
 
-    /// Rebuilds what the world's changes call for, in every `keyed`
+    /// Rebuilds what the world's changes require, in every `keyed`
     /// and `each` view. Views they build are checked from the next
     /// update on. A view whose container was despawned, even by what
-    /// a rebuild before it set off, is dropped instead.
+    /// a rebuild before it triggered, is dropped instead.
     pub fn update_structure(
         &mut self,
         world: &mut B::World,
@@ -524,9 +524,9 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
     }
 
     /// Writes what changed to every mounted element that reports a
-    /// change or is marked dirty, and keeps every transition under
-    /// way advancing. Returns whether anything still moves: a prop
-    /// travelling, or a view coming in or leaving. While nothing
+    /// change or is marked dirty, and advances every transition in
+    /// progress. Returns whether anything still moves: a prop
+    /// transitioning, or a view animating in or out. While nothing
     /// does, a backend need not update again until the world changes.
     pub fn update_elements(
         &mut self,
@@ -567,12 +567,13 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
 struct Mount<B: Backend, T, E: Element<B, T>> {
     element: E,
     live: Live<B, E>,
-    /// Each prop's value as written, and where it is heading.
+    /// Each prop's value as written, and the value it is
+    /// transitioning to.
     shown: E::Shown,
-    /// Whether any prop is still travelling.
+    /// Whether any prop is still transitioning.
     moving: bool,
     /// Whether to re-read at the next update whatever the checks
-    /// say.
+    /// return.
     dirty: bool,
     marker: PhantomData<fn() -> (B, T)>,
 }

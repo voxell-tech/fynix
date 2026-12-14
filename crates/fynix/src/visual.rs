@@ -5,8 +5,8 @@ use crate::prop::Prop;
 use crate::view::{Layered, Settable, Styled};
 
 /// What rules for every kind of element set: `cx.set::<Visual<W>>`
-/// reaches each element that exposes these props, whatever its kind.
-/// A rule for the element's own kind beats it.
+/// applies to each element that exposes these props, whatever its
+/// kind. A rule for the element's own kind takes precedence over it.
 pub struct Visual<W> {
     /// 1.0, fully opaque, when unset.
     pub opacity: Prop<W, f32>,
@@ -75,8 +75,8 @@ impl<W> Visual<W> {
     }
 }
 
-/// An element's own [`Visual`] props, lent out so rules for every
-/// kind of element can reach them.
+/// An element's own [`Visual`] props, borrowed so rules for every
+/// kind of element can access them.
 pub struct VisualMut<'a, W> {
     pub opacity: &'a mut Prop<W, f32>,
     pub scale: &'a mut Prop<W, f32>,
@@ -99,7 +99,7 @@ impl<W> VisualMut<'_, W> {
         }
     }
 
-    /// Takes each prop left unset from `below`.
+    /// Sets each prop left unset to its value in `below`.
     pub fn fill(&mut self, below: Visual<W>) {
         let Visual { opacity, scale } = below;
         let unset = |prop: &mut Prop<W, f32>, below| {

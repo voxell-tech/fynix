@@ -64,7 +64,7 @@ fn follows(follow: &FollowLog) -> bool {
     follow.0
 }
 
-/// Takes the log to its bottom when it starts to follow or comes
+/// Scrolls the log to its bottom when it starts to follow or comes
 /// into view, so that it follows from there. A hidden tab is not laid
 /// out, so the list cannot follow while it is behind another.
 pub fn follow_from_bottom(

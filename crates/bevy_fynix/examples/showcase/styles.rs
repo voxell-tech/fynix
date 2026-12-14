@@ -53,8 +53,8 @@ fn rich_text() -> impl View<Bevy, Monokai> {
 }
 
 /// A look of its own: a hover fill and a press fill from the theme, a
-/// press that shrinks it a little, and a label that goes critical
-/// under the finger.
+/// press that shrinks it a little, and a label that turns critical
+/// while pressed.
 fn chunky() -> Style<Monokai> {
     style::<Monokai>()
         .fill(|theme| theme.panel())
@@ -101,7 +101,7 @@ fn looks() -> impl View<Bevy, Monokai> {
     .gap(8.0)
 }
 
-/// Hovering lights every label in the button that did not choose its
+/// Hovering highlights every label in the button that did not set its
 /// own tone, and pressing darkens the frame over its hover fill.
 fn parts() -> impl View<Bevy, Monokai> {
     row((
@@ -128,7 +128,7 @@ fn parts() -> impl View<Bevy, Monokai> {
 }
 
 /// Rules set in a scope end with it, and an explicit value still
-/// beats them.
+/// takes precedence over them.
 fn scoped() -> AnyView<Bevy, Monokai> {
     AnyView::new(|cx: &mut Build| {
         let root = cx
