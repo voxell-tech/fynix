@@ -1,4 +1,4 @@
-//! Wheel scrolling that eases.
+//! Wheel scrolling that eases, and a finger dragging an area along.
 //!
 //! A wheel turns in notches, each a jump of many pixels, so a notch
 //! sets where the area is headed and it eases there. A trackpad
@@ -15,13 +15,21 @@ pub use bar::{OwnScrollbar, ScrollbarStyle, ScrollbarVisibility};
 use bevy::app::{App, Update};
 use bevy::ecs::component::Component;
 use bevy::ecs::observer::On;
+use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{Query, Res};
+use bevy::ecs::system::{Commands, Query, Res, ResMut};
 use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit};
 use bevy::math::{BVec2, Vec2};
-use bevy::picking::events::PointerScroll;
+use bevy::picking::events::{
+    PointerCancel, PointerDrag, PointerDragEnd, PointerScroll,
+};
+use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::time::Time;
-use bevy::ui::{ComputedNode, Node, OverflowAxis, ScrollPosition};
+use bevy::ui::{
+    ComputedNode, Node, OverflowAxis, Pressed, ScrollPosition,
+    UiScale,
+};
+use bevy::ui_widgets::Button;
 
 use crate::transition::ReducedMotion;
 
@@ -31,6 +39,10 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<ScrollMotion>()
         .init_resource::<MouseScrollPixelsPerLine>()
         .add_observer(on_scroll)
+        .init_resource::<TouchDrags>()
+        .add_observer(on_touch_drag)
+        .add_observer(on_touch_drag_end)
+        .add_observer(on_touch_cancel)
         .add_systems(Update, ease);
 }
 
@@ -185,6 +197,96 @@ fn on_scroll(
     }
 }
 
+/// How far a finger goes (points) before it is dragging and not
+/// tapping: a tap shakes by a few points as the finger lands and
+/// lifts.
+const TOUCH_SLOP: f32 = 10.0;
+
+/// The touch pointers whose drag has passed [`TOUCH_SLOP`], until the
+/// drag ends or is cancelled.
+#[derive(Resource, Default)]
+struct TouchDrags(Vec<PointerId>);
+
+/// A finger dragging over a scroll area scrolls it, as a wheel would.
+/// A button under it is released without activating: a press that
+/// became a drag is not a tap.
+fn on_touch_drag(
+    mut drag: On<PointerDrag>,
+    mut commands: Commands,
+    mut dragging: ResMut<TouchDrags>,
+    ui_scale: Option<Res<UiScale>>,
+    pressed: Query<(), (With<Button>, With<Pressed>)>,
+    mut areas: Query<(
+        &Node,
+        &ComputedNode,
+        &mut ScrollPosition,
+        &mut ScrollGoal,
+    )>,
+) {
+    let id = drag.pointer.id;
+    if !id.is_touch() || drag.button != PointerButton::Primary {
+        return;
+    }
+    if !dragging.0.contains(&id) {
+        if drag.distance.length() <= TOUCH_SLOP {
+            return;
+        }
+        dragging.0.push(id);
+    }
+    if pressed.contains(drag.entity) {
+        // Bevy's marker suppresses the activation, fynix's the
+        // pressed look.
+        commands
+            .entity(drag.entity)
+            .remove::<(Pressed, crate::state::Pressed)>();
+    }
+    let Ok((node, computed, mut position, mut goal)) =
+        areas.get_mut(drag.entity)
+    else {
+        return;
+    };
+    // The pointer moves in logical pixels, the scroll position in UI
+    // units.
+    let scale = ui_scale.map_or(1.0, |scale| scale.0);
+    let scrolls = |axis| axis == OverflowAxis::Scroll;
+    let delta = Vec2::new(
+        if scrolls(node.overflow.x) {
+            -drag.delta.x
+        } else {
+            0.0
+        },
+        if scrolls(node.overflow.y) {
+            -drag.delta.y
+        } else {
+            0.0
+        },
+    ) / scale;
+    // The finger takes over from a wheel ease in progress, at the
+    // position shown.
+    goal.0 = None;
+    // A delta this area cannot scroll, reversed or past its end,
+    // propagates to an enclosing area.
+    let before = goal.settled(&position);
+    goal.scroll_by(&mut position, delta, overflow(computed), false);
+    if goal.settled(&position) != before {
+        drag.propagate(false);
+    }
+}
+
+fn on_touch_drag_end(
+    end: On<PointerDragEnd>,
+    mut dragging: ResMut<TouchDrags>,
+) {
+    dragging.0.retain(|id| *id != end.pointer.id);
+}
+
+fn on_touch_cancel(
+    cancel: On<PointerCancel>,
+    mut dragging: ResMut<TouchDrags>,
+) {
+    dragging.0.retain(|id| *id != cancel.pointer.id);
+}
+
 pub(crate) fn ease(
     time: Res<Time>,
     motion: Res<ScrollMotion>,
@@ -219,7 +321,11 @@ pub(crate) fn ease(
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::NormalizedRenderTarget;
     use bevy::ecs::entity::Entity;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerId};
+    use bevy::ui::Overflow;
 
     use super::*;
     use crate::tests;
@@ -308,6 +414,62 @@ mod tests {
             app.update();
         }
         assert_eq!(at(&app, area), 900.0 + 5.0 * 50.0);
+    }
+
+    /// Drags `pointer` over `area` by `delta`, `distance` from where
+    /// it went down, as picking reports it.
+    fn drag(
+        app: &mut App,
+        area: Entity,
+        pointer: PointerId,
+        distance: f32,
+        delta: f32,
+    ) {
+        let location = Location {
+            target: NormalizedRenderTarget::None {
+                width: 800,
+                height: 600,
+            },
+            position: Vec2::ZERO,
+        };
+        app.world_mut().trigger(PointerDrag {
+            entity: area,
+            pointer: Pointer::new(pointer, location),
+            button: PointerButton::Primary,
+            distance: Vec2::Y * distance,
+            delta: Vec2::Y * delta,
+        });
+    }
+
+    #[test]
+    fn a_finger_dragged_up_scrolls_the_area_down() {
+        let mut app = tests::app();
+        let area = area(&mut app, flung(0.0));
+        app.world_mut().get_mut::<Node>(area).unwrap().overflow =
+            Overflow::scroll_y();
+
+        drag(&mut app, area, PointerId::Touch(0), -5.0, -5.0);
+        assert_eq!(at(&app, area), 0.0, "a tap's shake");
+        drag(&mut app, area, PointerId::Mouse, -40.0, -30.0);
+        assert_eq!(at(&app, area), 0.0, "a mouse drags no area");
+        drag(&mut app, area, PointerId::Touch(0), -40.0, -30.0);
+        assert_eq!(at(&app, area), 30.0);
+        drag(&mut app, area, PointerId::Touch(0), -5.0, 35.0);
+        assert_eq!(at(&app, area), 0.0, "back within the slop");
+    }
+
+    #[test]
+    fn a_finger_takes_over_from_a_wheel_ease_where_it_is_shown() {
+        let mut app = tests::app();
+        let area = area(&mut app, flung(400.0));
+        app.world_mut().get_mut::<Node>(area).unwrap().overflow =
+            Overflow::scroll_y();
+        app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y =
+            100.0;
+
+        drag(&mut app, area, PointerId::Touch(0), -20.0, -20.0);
+
+        assert_eq!(at(&app, area), 120.0);
     }
 
     #[test]

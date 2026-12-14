@@ -53,6 +53,8 @@ pub struct Dropdown {
     selected: Prop<usize>,
     placeholder: String,
     chevron: Handle<Image>,
+    leading: Option<Handle<Image>>,
+    faces: Option<Vec<String>>,
     on_select: Select,
 }
 
@@ -71,11 +73,29 @@ pub fn dropdown<S: Into<String>>(
         selected: selected.value,
         placeholder: String::new(),
         chevron,
+        leading: None,
+        faces: None,
         on_select: selected.write,
     }
 }
 
 impl Dropdown {
+    /// This, with `image` before the chosen option, as the icon of
+    /// what is chosen (a mic before the mics).
+    pub fn leading(mut self, image: Handle<Image>) -> Self {
+        self.leading = Some(image);
+        self
+    }
+
+    /// This, showing `faces[k]` on the control for option `k`, where
+    /// the list's words are longer than the control has room for
+    /// ("Default (MacBook Pro Microphone)" in the list, the device on
+    /// the control). An option with no face shows its own words.
+    pub fn faces(mut self, faces: Vec<String>) -> Self {
+        self.faces = Some(faces);
+        self
+    }
+
     /// What the control shows while `selected` is past the last
     /// option, as for a dropdown that is a menu of actions with no
     /// choice to keep. Nothing when unset.
@@ -228,14 +248,18 @@ where
             selected,
             placeholder,
             chevron,
+            leading,
+            faces,
             on_select,
         } = self;
         let root = cx.build(frame());
         let shown = {
             let options = options.clone();
+            let faces = faces.unwrap_or_default();
             selected.map(move |at| {
                 options
                     .get(at)
+                    .map(|option| faces.get(at).unwrap_or(option))
                     .cloned()
                     .unwrap_or_else(|| placeholder.clone())
             })
@@ -261,6 +285,10 @@ where
                 if open.is_some() { 0.0 } else { SHUT_TURN }
             }))
             .transition(T::interact);
+        let leading = leading.map(|image| {
+            let size = cx.theme().small_size() + 2.0;
+            row((icon(image).size(size),)).shrink(0.0)
+        });
         let button = cx.under(root, |cx| {
             let button = cx.scope(|cx| {
                 cx.defaults(|cx| cx.root(control_defaults));
@@ -270,9 +298,16 @@ where
                     .grow(1.0)
                     .min_width(px(0.0))
                     .overflow(Overflow::clip());
+                let gap = if leading.is_some() { 8.0 } else { 0.0 };
+                let mut parts = leading
+                    .into_iter()
+                    .map(|leading| leading.boxed())
+                    .collect::<Vec<AnyView<Bevy, T>>>();
+                parts.push(words.boxed());
+                parts.push(row((end,)).shrink(0.0).boxed());
+                let face = row(parts).gap(gap);
                 let mut button = button(
-                    row((words, row((end,)).shrink(0.0)))
-                        .grow(1.0)
+                    face.grow(1.0)
                         .min_width(px(0.0))
                         .align(AlignItems::Center),
                 );

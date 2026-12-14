@@ -36,6 +36,12 @@ pub const POPUP: ScopeId = ScopeId("popup");
 /// The command that dismisses the popup opened last.
 pub const DISMISS: CommandId = CommandId("popup.dismiss");
 
+/// On a popup's root, the backdrop that fills the window behind it
+/// and dismisses it when pressed: what an app's own input (a canvas
+/// under the UI) should treat as UI while the popup is open.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct PopupBackdrop;
+
 /// On a popup's root: what dismisses it, and its place among the
 /// popups opened.
 #[derive(Component, Clone, Copy)]
@@ -174,6 +180,7 @@ where
             overlay(())
                 .with((
                     Pickable::default(),
+                    PopupBackdrop,
                     Scope(POPUP),
                     Dismisses {
                         run: on_dismiss,

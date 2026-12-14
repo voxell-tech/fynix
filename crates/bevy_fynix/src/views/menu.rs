@@ -105,8 +105,11 @@ where
     cx.set::<Frame>(|frame, theme: &T| {
         frame
             .width(percent(100.0))
-            .min_height(px(theme.row()))
-            .padding(UiRect::axes(px(theme.gap()), px(0.0)))
+            .min_height(px(theme.menu_row()))
+            .padding(UiRect::axes(
+                px(theme.menu_item_padding()),
+                px(0.0),
+            ))
             .align(AlignItems::Center)
             .radius(theme.menu_item_radius())
     });

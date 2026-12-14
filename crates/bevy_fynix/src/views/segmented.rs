@@ -1,19 +1,20 @@
 //! A row of mutually exclusive options.
 
+use bevy::color::{Alpha, Color};
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::Children;
 use bevy::ecs::world::World;
-use bevy::ui::{BorderRadius, Overflow, Val, percent, px};
+use bevy::ui::{Overflow, UiRect, percent, px};
 
 use crate::prop::{Binding, Prop, Write};
+use crate::style::style;
 use crate::tokens::{
     MotionTokens, SpacingTokens, SurfaceTokens, TextTokens, Tone,
 };
-use crate::views::button::segment;
 use crate::views::frame::{Frame, FrameProps};
-use crate::views::{BehaviorExt, Icon, Label, button, label};
-use crate::{Bevy, Cx, ScopedExt, StateExt, Styled, View};
+use crate::views::{BehaviorExt, button, label};
+use crate::{Bevy, Cx, ScopedExt, Styled, View};
 
 /// A [`Frame`] holding one button per option, the one at the index
 /// `active` names filled with the theme's accent.
@@ -57,28 +58,47 @@ struct Segments {
 #[derive(Component)]
 struct Active;
 
-/// What a segment looks like while it is the active one.
-fn lit<T>(cx: &mut Cx<'_, Bevy, T>)
-where
-    T: SurfaceTokens + 'static,
-{
-    cx.root(|cx| {
-        cx.set::<Frame>(|frame, theme: &T| {
-            frame.fill(theme.accent())
-        });
-    });
-    cx.set::<Label>(|label, _| label.bold(true).tone(Tone::OnAccent));
-    cx.set::<Icon>(|icon, _| icon.tone(Tone::OnAccent));
-}
+/// The room between the track and the segments inside it.
+const TRACK_INSET: f32 = 3.0;
 
-/// Rounded on the sides of a row's own ends, square between.
-fn corners(index: usize, count: usize, radius: Val) -> BorderRadius {
-    match (index == 0, index + 1 == count) {
-        (true, true) => BorderRadius::all(radius),
-        (true, false) => BorderRadius::left(radius),
-        (false, true) => BorderRadius::right(radius),
-        (false, false) => BorderRadius::ZERO,
-    }
+/// A segment: rounded all round and inset from the track's edge. At
+/// rest it is clear on the track with dim text, highlighted under the
+/// pointer. The active one is a soft wash of the accent with a fine
+/// accent edge and bold accent text, written last so it overrides the
+/// hovered and pressed looks.
+fn segment_look<T>(cx: &mut Cx<'_, Bevy, T>)
+where
+    T: SurfaceTokens + SpacingTokens + MotionTokens + 'static,
+{
+    style::<T>()
+        .frame(|frame, theme| {
+            frame
+                .height(px(
+                    (theme.row() - 2.0 * TRACK_INSET).max(20.0)
+                ))
+                .radius((theme.radius() - TRACK_INSET).max(2.0))
+                .grow(1.0)
+                .border(1.0)
+                .border_color(Color::NONE)
+        })
+        .fill(|_| Color::NONE)
+        .tone(Tone::Dim)
+        .hovered(|look| {
+            look.fill(|theme| theme.hover()).tone(Tone::Body)
+        })
+        .pressed(|look| {
+            look.fill(|theme| theme.pressed()).tone(Tone::Body)
+        })
+        .when::<Active>(|look| {
+            look.frame(|frame, theme| {
+                frame.border_color(theme.accent().with_alpha(0.4))
+            })
+            .fill(|theme| theme.accent().with_alpha(0.16))
+            .tone(Tone::Accent)
+            .label(|label, _| label.bold(true))
+        })
+        .transition(T::interact)
+        .apply(cx);
 }
 
 fn select(world: &mut World, root: Entity, index: usize) {
@@ -106,16 +126,19 @@ where
         + 'static,
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
-        let count = self.options.len();
-        let radius = px(cx.theme().radius());
         cx.scope(|cx| {
             cx.defaults(|cx| {
                 cx.root(|cx| {
+                    // A sunken track the segments sit in.
                     cx.set::<Frame>(|frame, theme: &T| {
                         frame
                             .width(percent(100.0))
-                            .gap(1.0)
+                            .gap(2.0)
+                            .padding(UiRect::all(px(TRACK_INSET)))
                             .radius(theme.radius())
+                            .fill(theme.fill())
+                            .border(1.0)
+                            .border_color(theme.hairline())
                             .overflow(Overflow::clip())
                     });
                 });
@@ -130,9 +153,7 @@ where
                     self.options.into_iter().enumerate()
                 {
                     let segment = button(label(text))
-                        .corners(corners(index, count, radius))
-                        .rules(segment(false))
-                        .when::<Active, _>(lit)
+                        .rules(segment_look)
                         .on_activate(move |world| {
                             select(world, root, index);
                         });
@@ -192,7 +213,6 @@ mod tests {
     use crate::tests::{self, Plain};
     use crate::{mount, resource};
 
-    const REST: Color = Color::srgb(0.2, 0.2, 0.2);
     const ACCENT: Color = Color::srgb(0.9, 0.5, 0.1);
     const ON_ACCENT: Color = Color::srgb(0.1, 0.1, 0.1);
 
@@ -248,8 +268,20 @@ mod tests {
         app.world().get::<TextFont>(label).unwrap().weight
     }
 
+    /// The theme [`app`] runs with, for the colour of each tone.
+    fn theme() -> Plain {
+        Plain {
+            duration: Duration::ZERO,
+            accent: Some(ACCENT),
+            on_accent: Some(ON_ACCENT),
+            ..Plain::default()
+        }
+    }
+
     #[test]
-    fn the_active_label_is_drawn_on_accent_and_follows_the_choice() {
+    fn the_active_label_is_drawn_in_accent_and_follows_the_choice() {
+        let (dim, accent) =
+            (theme().tone(Tone::Dim), theme().tone(Tone::Accent));
         let mut app = app();
         let root = mount::<Plain>(app.world_mut(), row_of_three());
         let nodes = segments(&app, root);
@@ -262,18 +294,12 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            inks(&app),
-            [Color::WHITE, ON_ACCENT, Color::WHITE]
-        );
+        assert_eq!(inks(&app), [dim, accent, dim]);
 
         app.world_mut().resource_mut::<Which>().0 = 0;
         app.update();
 
-        assert_eq!(
-            inks(&app),
-            [ON_ACCENT, Color::WHITE, Color::WHITE]
-        );
+        assert_eq!(inks(&app), [accent, dim, dim]);
     }
 
     #[test]
@@ -303,8 +329,40 @@ mod tests {
         app.update();
 
         assert_eq!(segments(&app, root), before, "same nodes");
-        assert_eq!(fills(&app, root), [REST, REST, ACCENT]);
+        // Clear at rest on the track; the active one a wash of the
+        // accent.
+        let fills = fills(&app, root);
+        assert_eq!(fills[0].alpha(), 0.0);
+        assert_eq!(fills[1].alpha(), 0.0);
+        assert_eq!(fills[2], ACCENT.with_alpha(0.16));
         assert_eq!(weight(&app, before[1]), FontWeight::NORMAL);
         assert_eq!(weight(&app, before[2]), FontWeight::BOLD);
+    }
+
+    #[test]
+    fn hover_lights_a_resting_segment_and_leaves_the_active_one() {
+        let mut app = app();
+        let root = mount::<Plain>(app.world_mut(), row_of_three());
+        let nodes = segments(&app, root);
+        let look = |app: &App, node: Entity| {
+            let label = segments(app, node)[0];
+            (
+                app.world().get::<BackgroundColor>(node).unwrap().0,
+                app.world().get::<TextColor>(label).unwrap().0,
+            )
+        };
+
+        tests::hover(&mut app, nodes[0], true);
+        tests::hover(&mut app, nodes[1], true);
+        app.update();
+
+        assert_eq!(
+            look(&app, nodes[0]),
+            (theme().hover(), theme().tone(Tone::Body))
+        );
+        assert_eq!(
+            look(&app, nodes[1]),
+            (ACCENT.with_alpha(0.16), theme().tone(Tone::Accent))
+        );
     }
 }

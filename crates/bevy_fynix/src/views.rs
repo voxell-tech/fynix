@@ -29,6 +29,7 @@ mod virtual_list;
 pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
 pub use behavior::{BehaviorExt, OnActivate, Seeded, Tagged, Toned};
+pub(crate) use button::plugin as button_plugin;
 pub use button::{
     Button, TintedIcon, button, danger, ghost, icon_button, menu_bar,
     primary, segment, tint, tint_to, tinted_icon,
@@ -59,7 +60,9 @@ pub(crate) use menu::{
 };
 pub use number_field::{Number, NumberField, number_field};
 pub(crate) use popup::plugin as popup_plugin;
-pub use popup::{DISMISS, POPUP, Popup, corners, popup};
+pub use popup::{
+    DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
+};
 pub use rich::{
     ItalicFaces, LineColor, Look, Rich, RichAtoms, RichProps, Span,
     Spans, rich,
