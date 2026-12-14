@@ -325,11 +325,11 @@ pub(crate) fn collapse(
         }
     };
     let held = world.get::<Held>(node).map(|held| held.before);
-    // A floating node (a tooltip, a menu, a popover: placed
-    // absolutely, or by a `Popover`) takes no space in its parent's
-    // flow, so there is none to give back or take: shrinking it would
-    // only squeeze what it shows to a sliver as it goes. A held one
-    // is put back as it was.
+    // A floating node (a tooltip, a menu, a popover: absolutely
+    // positioned, or by a `Popover`) is out of its parent's flow, so
+    // collapsing it frees no space and only squeezes its content as
+    // it leaves. A held one is restored to its saved position and
+    // visibility.
     let position =
         held.map(|before| before.position_type).or_else(|| {
             world.get::<Node>(node).map(|ui| ui.position_type)
@@ -644,7 +644,7 @@ mod tests {
                 before.margin,
                 before.overflow
             ),
-            "no space to give back"
+            "out of flow, so not collapsed"
         );
     }
 

@@ -277,7 +277,7 @@ mod tests {
         app.world().get::<TextFont>(label).unwrap().weight
     }
 
-    /// The theme [`app`] runs with, for the inks it gives tones.
+    /// The theme [`app`] runs with, for the colour of each tone.
     fn theme() -> Plain {
         Plain {
             duration: Duration::ZERO,
