@@ -14,7 +14,7 @@ use super::tree::{DockTree, NodeId};
 use super::{DockRegistry, DockTokens};
 use crate::tokens::Tone;
 use crate::views::{
-    BehaviorExt, FrameProps, icon, label, menu_item, row, shut,
+    BehaviorExt, FrameProps, close, icon, label, menu_item, row,
 };
 use crate::{AnyView, Bevy, ViewExt};
 
@@ -66,7 +66,7 @@ pub(super) fn rows<T: DockTokens>(
         // keeps it open.
         return vec![
             menu_item(label("Nothing left to add").tone(Tone::Dim))
-                .on_activate(move |world| shut(world, root))
+                .on_activate(move |world| close(world, root))
                 .boxed(),
         ];
     }
@@ -92,7 +92,7 @@ fn choice_row<T: DockTokens>(
             world
                 .resource_mut::<DockTree>()
                 .add_tab(leaf, id.clone());
-            shut(world, root);
+            close(world, root);
         })
         .boxed()
 }

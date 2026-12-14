@@ -43,7 +43,7 @@ impl<T: 'static> DerefMut for Mounts<T> {
 /// them share.
 #[derive(Resource)]
 pub(crate) struct Pending<T> {
-    gone: Vec<Entity>,
+    despawned: Vec<Entity>,
     dirty: Vec<Entity>,
     theme: PhantomData<fn() -> T>,
 }
@@ -51,7 +51,7 @@ pub(crate) struct Pending<T> {
 impl<T> Default for Pending<T> {
     fn default() -> Self {
         Self {
-            gone: Vec::new(),
+            despawned: Vec::new(),
             dirty: Vec::new(),
             theme: PhantomData,
         }
@@ -68,26 +68,26 @@ pub(crate) struct Receivers(pub(crate) Vec<Receive>);
 /// The [`Receive`] of the theme `T`.
 pub(crate) fn receive<T: Send + Sync + 'static>(
     world: &mut World,
-    gone: &[Entity],
+    despawned: &[Entity],
     dirty: &[Entity],
 ) {
     let mut pending = world.resource_mut::<Pending<T>>();
-    pending.gone.extend_from_slice(gone);
+    pending.despawned.extend_from_slice(despawned);
     pending.dirty.extend_from_slice(dirty);
 }
 
 /// Moves the shared queues into every theme's [`Pending`].
 fn fan_out(world: &mut World) {
-    let gone =
+    let despawned =
         core::mem::take(&mut world.resource_mut::<Unmounted>().0);
     let dirty =
         core::mem::take(&mut world.resource_mut::<DirtyNodes>().0);
-    if gone.is_empty() && dirty.is_empty() {
+    if despawned.is_empty() && dirty.is_empty() {
         return;
     }
     let receivers = world.resource::<Receivers>().0.clone();
     for receive in receivers {
-        receive(world, &gone, &dirty);
+        receive(world, &despawned, &dirty);
     }
 }
 
@@ -97,9 +97,10 @@ fn drain_unmounted<T: Send + Sync + 'static>(
     mounts: &mut Mounts<T>,
 ) {
     fan_out(world);
-    let gone =
-        core::mem::take(&mut world.resource_mut::<Pending<T>>().gone);
-    for node in gone {
+    let despawned = core::mem::take(
+        &mut world.resource_mut::<Pending<T>>().despawned,
+    );
+    for node in despawned {
         mounts.unmount(node);
     }
 }

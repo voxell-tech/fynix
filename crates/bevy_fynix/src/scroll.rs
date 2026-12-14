@@ -51,46 +51,46 @@ pub(crate) fn plugin(app: &mut App) {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ScrollMotion {
     /// The time it takes to cover most of the distance.
-    pub follow: Duration,
+    pub time_constant: Duration,
 }
 
 impl Default for ScrollMotion {
     fn default() -> Self {
         Self {
-            follow: Duration::from_millis(60),
+            time_constant: Duration::from_millis(60),
         }
     }
 }
 
 /// How far a wheel event turned, in pixels, and whether it came in
 /// notches, each `per_line` pixels.
-pub fn wheel(
+pub fn wheel_delta(
     scroll: &PointerScroll,
     per_line: MouseScrollPixelsPerLine,
 ) -> (Vec2, bool) {
-    let turned = Vec2::new(scroll.x, scroll.y);
+    let delta = Vec2::new(scroll.x, scroll.y);
     match scroll.unit {
-        MouseScrollUnit::Line => (turned * per_line, true),
-        MouseScrollUnit::Pixel => (turned, false),
+        MouseScrollUnit::Line => (delta * per_line, true),
+        MouseScrollUnit::Pixel => (delta, false),
     }
 }
 
 /// A node the wheel scrolls, and its easing target, if any.
 #[derive(Component, Clone, Copy, Debug, Default)]
 #[require(ScrollPosition)]
-pub struct ScrollGoal(Option<Heading>);
+pub struct ScrollGoal(Option<EaseTarget>);
 
 /// The target a notched wheel is easing to. An axis the wheel
 /// scrolled to the end keeps the end as its target as the content
 /// grows, so a wheel fling to the bottom of a list that is still
 /// filling ends at the bottom and not where the bottom was.
 #[derive(Clone, Copy, Debug)]
-struct Heading {
+struct EaseTarget {
     to: Vec2,
     to_end: BVec2,
 }
 
-impl Heading {
+impl EaseTarget {
     /// The position the ease measures the remaining distance from,
     /// and its target now that the content overflows by `overflow`.
     /// An axis targeting its end measures from the end as it was and
@@ -114,12 +114,12 @@ impl ScrollGoal {
         max: Vec2,
         notched: bool,
     ) {
-        let to =
-            (self.settled(position) + delta).clamp(Vec2::ZERO, max);
+        let to = (self.target_position(position) + delta)
+            .clamp(Vec2::ZERO, max);
         if notched {
             let was = self.0.map_or(BVec2::FALSE, |goal| goal.to_end);
             let reaches = delta.cmpgt(Vec2::ZERO) & to.cmpge(max);
-            self.0 = Some(Heading {
+            self.0 = Some(EaseTarget {
                 to,
                 to_end: reaches | (was & delta.cmpeq(Vec2::ZERO)),
             });
@@ -147,7 +147,7 @@ impl ScrollGoal {
 
     /// The area's final position: its target, or its current
     /// position.
-    fn settled(&self, position: &ScrollPosition) -> Vec2 {
+    fn target_position(&self, position: &ScrollPosition) -> Vec2 {
         self.0.map_or(**position, |goal| goal.to)
     }
 }
@@ -176,32 +176,32 @@ fn on_scroll(
     else {
         return;
     };
-    let (turned, notched) = wheel(&scroll, *per_line);
+    let (raw_delta, notched) = wheel_delta(&scroll, *per_line);
     let scrolls = |axis| axis == OverflowAxis::Scroll;
     let delta = Vec2::new(
         if scrolls(node.overflow.x) {
-            -turned.x
+            -raw_delta.x
         } else {
             0.0
         },
         if scrolls(node.overflow.y) {
-            -turned.y
+            -raw_delta.y
         } else {
             0.0
         },
     );
     // A wheel event that does not move this area, turned the other
     // way or past its end, propagates to an enclosing area.
-    let before = goal.settled(&position);
+    let before = goal.target_position(&position);
     goal.scroll_by(&mut position, delta, overflow(computed), notched);
-    if goal.settled(&position) != before {
+    if goal.target_position(&position) != before {
         scroll.propagate(false);
     }
 }
 
-/// How far a finger goes (points) before it is dragging and not
-/// tapping: a tap shakes by a few points as the finger lands and
-/// lifts.
+/// How far a touch moves, in logical pixels, before it is a drag and
+/// not a tap: a tap moves by a few pixels between touch down and
+/// touch up.
 const TOUCH_SLOP: f32 = 10.0;
 
 /// The touch pointers whose drag has passed [`TOUCH_SLOP`], until the
@@ -263,14 +263,14 @@ fn on_touch_drag(
             0.0
         },
     ) / scale;
-    // The finger takes over from a wheel ease in progress, at the
-    // position shown.
+    // A touch drag cancels a wheel ease in progress and scrolls from
+    // the current position.
     goal.0 = None;
     // A delta this area cannot scroll, reversed or past its end,
     // propagates to an enclosing area.
-    let before = goal.settled(&position);
+    let before = goal.target_position(&position);
     goal.scroll_by(&mut position, delta, overflow(computed), false);
-    if goal.settled(&position) != before {
+    if goal.target_position(&position) != before {
         drag.propagate(false);
     }
 }
@@ -299,24 +299,25 @@ pub(crate) fn ease(
         &mut ScrollGoal,
     )>,
 ) {
-    let follow = motion.follow.as_secs_f32();
-    let share = if reduced.0 || follow <= 0.0 {
+    let time_constant = motion.time_constant.as_secs_f32();
+    let step_fraction = if reduced.0 || time_constant <= 0.0 {
         1.0
     } else {
-        1.0 - (-time.delta_secs() / follow).exp()
+        1.0 - (-time.delta_secs() / time_constant).exp()
     };
     for (computed, mut position, mut goal) in &mut areas {
-        let Some(heading) = &mut goal.0 else {
+        let Some(target) = &mut goal.0 else {
             continue;
         };
-        let (from, to) = heading.ends_for(overflow(computed));
-        let left = from - **position;
-        if left.abs().max_element() < 0.5 || share >= 1.0 {
+        let (from, to) = target.ends_for(overflow(computed));
+        let remaining = from - **position;
+        if remaining.abs().max_element() < 0.5 || step_fraction >= 1.0
+        {
             **position = to;
             goal.0 = None;
         } else {
-            **position += to - from + left * share;
-            heading.to = Vec2::select(heading.to_end, to, heading.to);
+            **position += to - from + remaining * step_fraction;
+            target.to = Vec2::select(target.to_end, to, target.to);
         }
     }
 }
@@ -334,7 +335,7 @@ mod tests {
 
     /// A wheel turned `by` in notches over content 1,000 px tall in
     /// an area 100 px square.
-    fn flung(by: f32) -> (ScrollPosition, ScrollGoal) {
+    fn wheel_scrolled(by: f32) -> (ScrollPosition, ScrollGoal) {
         let mut position = ScrollPosition::default();
         let mut goal = ScrollGoal::default();
         goal.scroll_by(
@@ -373,9 +374,9 @@ mod tests {
     }
 
     #[test]
-    fn an_ease_lands_as_far_on_as_its_content_shifted() {
+    fn an_ease_ends_offset_by_the_content_shift() {
         let mut app = tests::app();
-        let (mut position, mut goal) = flung(100.0);
+        let (mut position, mut goal) = wheel_scrolled(100.0);
         goal.shift(&mut position, Vec2::Y * 40.0);
         let area = area(&mut app, (position, goal));
 
@@ -386,10 +387,10 @@ mod tests {
     }
 
     #[test]
-    fn an_ease_short_of_the_end_lands_where_the_wheel_sent_it() {
+    fn an_ease_short_of_the_end_ends_at_the_wheel_target() {
         let mut app = tests::app();
-        let still = area(&mut app, flung(100.0));
-        let growing = area(&mut app, flung(100.0));
+        let still = area(&mut app, wheel_scrolled(100.0));
+        let growing = area(&mut app, wheel_scrolled(100.0));
 
         for frame in 1..=60 {
             grow(&mut app, growing, 50.0);
@@ -406,7 +407,7 @@ mod tests {
     #[test]
     fn a_fling_to_the_end_reaches_the_end_of_content_that_grows() {
         let mut app = tests::app();
-        let area = area(&mut app, flung(2_000.0));
+        let area = area(&mut app, wheel_scrolled(2_000.0));
 
         for _ in 0..5 {
             grow(&mut app, area, 50.0);
@@ -446,7 +447,7 @@ mod tests {
     #[test]
     fn a_finger_dragged_up_scrolls_the_area_down() {
         let mut app = tests::app();
-        let area = area(&mut app, flung(0.0));
+        let area = area(&mut app, wheel_scrolled(0.0));
         app.world_mut().get_mut::<Node>(area).unwrap().overflow =
             Overflow::scroll_y();
 
@@ -461,9 +462,9 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_takes_over_from_a_wheel_ease_where_it_is_shown() {
+    fn a_touch_drag_cancels_a_wheel_ease_at_the_current_position() {
         let mut app = tests::app();
-        let area = area(&mut app, flung(400.0));
+        let area = area(&mut app, wheel_scrolled(400.0));
         app.world_mut().get_mut::<Node>(area).unwrap().overflow =
             Overflow::scroll_y();
         app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y =

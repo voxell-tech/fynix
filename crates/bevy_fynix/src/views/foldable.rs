@@ -20,9 +20,9 @@ pub struct Open;
 
 /// How far the up-pointing chevron turns while the body is shown, in
 /// degrees, so it points down.
-const OPEN_TURN: f32 = 180.0;
+const OPEN_ROTATION: f32 = 180.0;
 /// How far it turns while the body is folded, so it points right.
-const SHUT_TURN: f32 = 90.0;
+const CLOSED_ROTATION: f32 = 90.0;
 
 /// A chevron and `header` in a row, over a `body` shown while the
 /// root node has [`Open`]. The chevron is a [`tint`] button.
@@ -77,13 +77,17 @@ where
             cx.world.entity_mut(root).insert(Open);
         }
         cx.under(root, |cx| {
-            let turn = component::<Open, _>(root, |open| {
-                if open.is_some() { OPEN_TURN } else { SHUT_TURN }
+            let rotation = component::<Open, _>(root, |open| {
+                if open.is_some() {
+                    OPEN_ROTATION
+                } else {
+                    CLOSED_ROTATION
+                }
             });
             let chevron = button(
                 icon(icons::CHEVRON)
                     .size(cx.theme().small_size())
-                    .rotation(turn)
+                    .rotation(rotation)
                     .transition(T::interact),
             )
             .rules(tint)

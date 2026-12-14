@@ -60,12 +60,13 @@ where
             })
         });
         cx.build(
-            row((label.wide(percent(40.0)), self.value.grown(1.0)))
-                .gap(8.0)
-                .align(AlignItems::Center)
-                .padding(UiRect::left(
-                    px(self.depth as f32 * INDENT),
-                )),
+            row((
+                label.with_width(percent(40.0)),
+                self.value.grown(1.0),
+            ))
+            .gap(8.0)
+            .align(AlignItems::Center)
+            .padding(UiRect::left(px(self.depth as f32 * INDENT))),
         )
     }
 }

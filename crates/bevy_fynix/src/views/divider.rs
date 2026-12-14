@@ -58,17 +58,18 @@ where
     T: SurfaceTokens + SpacingTokens + Send + Sync + 'static,
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
-        let thickness =
-            self.thickness.unwrap_or_else(|| cx.theme().divider());
-        let grip = cx.theme().divider_grip().max(thickness);
-        let reach = px((thickness - grip) / 2.0);
+        let thickness = self
+            .thickness
+            .unwrap_or_else(|| cx.theme().divider_thickness());
+        let grip = cx.theme().divider_hit_thickness().max(thickness);
+        let strip_offset = px((thickness - grip) / 2.0);
         let (width, height, cursor, strip) = match self.axis {
             Axis::Horizontal => (
                 percent(100.0),
                 px(thickness),
                 SystemCursorIcon::NsResize,
                 Node {
-                    top: reach,
+                    top: strip_offset,
                     width: percent(100.0),
                     height: px(grip),
                     ..Node::default()
@@ -79,7 +80,7 @@ where
                 percent(100.0),
                 SystemCursorIcon::EwResize,
                 Node {
-                    left: reach,
+                    left: strip_offset,
                     width: px(grip),
                     height: percent(100.0),
                     ..Node::default()
@@ -151,7 +152,7 @@ mod tests {
         app.world().get::<BackgroundColor>(node).unwrap().0
     }
 
-    fn settle(app: &mut App) {
+    fn finish_transitions(app: &mut App) {
         for _ in 0..6 {
             app.update();
         }
@@ -169,34 +170,37 @@ mod tests {
             app.world_mut(),
             divider(Axis::Vertical).thickness(6.0).rules(revealed),
         );
-        settle(&mut app);
+        finish_transitions(&mut app);
         assert_eq!(fill(&app, node), Color::NONE);
 
         tests::hover(&mut app, node, true);
-        settle(&mut app);
+        finish_transitions(&mut app);
         assert_eq!(fill(&app, node), accent);
         tests::hover(&mut app, node, false);
-        settle(&mut app);
+        finish_transitions(&mut app);
         assert_eq!(fill(&app, node), Color::NONE);
 
         app.world_mut().entity_mut(node).insert(Dragging);
-        settle(&mut app);
+        finish_transitions(&mut app);
         assert_eq!(fill(&app, node), accent, "kept while dragged");
         app.world_mut().entity_mut(node).remove::<Dragging>();
-        settle(&mut app);
+        finish_transitions(&mut app);
         assert_eq!(fill(&app, node), Color::NONE);
     }
 
     #[test]
-    fn a_wider_strip_centred_on_the_line_grabs_it() {
+    fn a_wider_strip_centred_on_the_line_is_its_hit_area() {
         let mut app = tests::app();
         let node =
             mount::<Plain>(app.world_mut(), divider(Axis::Vertical));
         let theme = Plain::default();
-        let (line, grip) = (theme.divider(), theme.divider_grip());
+        let (line, grip) = (
+            theme.divider_thickness(),
+            theme.divider_hit_thickness(),
+        );
         assert!(grip >= line * 2.0);
 
-        let strip = tests::kids(&app, node)[0];
+        let strip = tests::children(&app, node)[0];
         let ui = app.world().get::<Node>(strip).unwrap();
         assert_eq!(ui.width, px(grip));
         assert_eq!(ui.left, px((line - grip) / 2.0));

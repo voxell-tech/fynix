@@ -18,7 +18,7 @@ use bevy::ui::{
 
 use super::tree::{
     DockAreaStyle, DockNode, DockTree, NodeId, Shape, SplitAxis,
-    TabId, kept_fraction,
+    TabId, clamp_fraction,
 };
 use super::{DockTokens, logical, logical_rect, tabs};
 use crate::cursor::{EntityCursor, OverrideCursor};
@@ -120,7 +120,7 @@ fn pane<T: DockTokens>(
     first: bool,
     horizontal: bool,
 ) -> AnyView<Bevy, T> {
-    let share = resource::<DockTree, _>(move |tree| {
+    let size = resource::<DockTree, _>(move |tree| {
         let fraction = tree
             .get(split)
             .and_then(DockNode::as_split)
@@ -133,9 +133,9 @@ fn pane<T: DockTokens>(
         .min_width(px(0.0))
         .min_height(px(0.0));
     if horizontal {
-        pane.width(share).height(percent(100.0)).boxed()
+        pane.width(size).height(percent(100.0)).boxed()
     } else {
-        pane.width(percent(100.0)).height(share).boxed()
+        pane.width(percent(100.0)).height(size).boxed()
     }
 }
 
@@ -151,7 +151,7 @@ fn area<T: DockTokens>(
                 .unwrap_or_default()
         }),
         |tab| tab.id,
-        move |tab| content(leaf, tab.id, tab.window_id.clone()),
+        move |tab| tab_pane(leaf, tab.id, tab.window_id.clone()),
     )
     .within(
         column(())
@@ -163,9 +163,9 @@ fn area<T: DockTokens>(
     );
     match style {
         DockAreaStyle::TabBar => {
-            shell(leaf, (tabs::bar(leaf), contents))
+            area_container(leaf, (tabs::bar(leaf), contents))
         }
-        DockAreaStyle::Headless => shell(leaf, (contents,)),
+        DockAreaStyle::Headless => area_container(leaf, (contents,)),
     }
 }
 
@@ -173,12 +173,12 @@ fn area<T: DockTokens>(
 /// are the dock's gap apart, counting the split's handle between
 /// them.
 pub(super) fn inset<T: DockTokens>(theme: &T) -> f32 {
-    ((theme.dock_gap() - theme.divider()) / 2.0).max(0.0)
+    ((theme.dock_gap() - theme.divider_thickness()) / 2.0).max(0.0)
 }
 
 /// The root of an area around `children`: a bordered card set in by
 /// [`inset`].
-fn shell<T: DockTokens, C: ViewSeq<Bevy, T> + 'static>(
+fn area_container<T: DockTokens, C: ViewSeq<Bevy, T> + 'static>(
     leaf: NodeId,
     children: C,
 ) -> AnyView<Bevy, T> {
@@ -187,7 +187,7 @@ fn shell<T: DockTokens, C: ViewSeq<Bevy, T> + 'static>(
         let inset = inset(theme);
         let radius = theme.dock_radius();
         let border = theme.dock_border();
-        let edge = theme.dock_edge();
+        let border_color = theme.dock_edge();
         cx.build(
             column(children)
                 .gap(0.0)
@@ -198,7 +198,7 @@ fn shell<T: DockTokens, C: ViewSeq<Bevy, T> + 'static>(
                 .overflow(Overflow::clip())
                 .radius(radius)
                 .border(border)
-                .border_color(edge)
+                .border_color(border_color)
                 .tagged(DockArea { leaf }),
         )
     })
@@ -206,7 +206,7 @@ fn shell<T: DockTokens, C: ViewSeq<Bevy, T> + 'static>(
 
 /// The pane of one tab's window. Switching tabs toggles its display
 /// and retains what the window built.
-fn content<T: DockTokens>(
+fn tab_pane<T: DockTokens>(
     leaf: NodeId,
     tab: TabId,
     window: String,
@@ -256,9 +256,9 @@ fn fraction_at(
     if free <= 0.0 {
         return None;
     }
-    let least = (MIN_PANE / free).min(0.5);
+    let min_fraction = (MIN_PANE / free).min(0.5);
     let fraction = (cursor - start - handle / 2.0) / free;
-    Some(fraction.clamp(least, 1.0 - least))
+    Some(fraction.clamp(min_fraction, 1.0 - min_fraction))
 }
 
 /// The handle `node` is, or the handle whose grab strip it is.
@@ -279,7 +279,7 @@ pub(super) fn grab_handle(
     start: On<PointerDragStart>,
     handles: Query<&EntityCursor, With<SplitHandle>>,
     parents: Query<&ChildOf>,
-    mut forced: ResMut<OverrideCursor>,
+    mut override_cursor: ResMut<OverrideCursor>,
     mut commands: Commands,
 ) {
     let found = handle_of(
@@ -290,7 +290,7 @@ pub(super) fn grab_handle(
     if let Some((handle, cursor)) = found
         .and_then(|handle| Some((handle, handles.get(handle).ok()?)))
     {
-        forced.0 = Some(cursor.0);
+        override_cursor.0 = Some(cursor.0);
         commands.entity(handle).insert(Dragging);
     }
 }
@@ -301,7 +301,7 @@ pub(super) fn release_handle(
     end: On<PointerDragEnd>,
     handles: Query<(), With<SplitHandle>>,
     parents: Query<&ChildOf>,
-    mut forced: ResMut<OverrideCursor>,
+    mut override_cursor: ResMut<OverrideCursor>,
     mut commands: Commands,
 ) {
     if let Some(handle) = handle_of(
@@ -309,7 +309,7 @@ pub(super) fn release_handle(
         |node| handles.contains(node),
         &parents,
     ) {
-        forced.0 = None;
+        override_cursor.0 = None;
         commands.entity(handle).remove::<Dragging>();
     }
 }
@@ -338,7 +338,7 @@ pub(super) fn drag_handle(
     let Ok(children) = siblings.get(parent.parent()) else {
         return;
     };
-    let Some(at) = children.iter().position(|&kid| kid == handle)
+    let Some(at) = children.iter().position(|&child| child == handle)
     else {
         return;
     };
@@ -384,7 +384,7 @@ pub(super) fn drag_handle(
         .get(split.split)
         .and_then(DockNode::as_split)
         .map(|split| split.fraction);
-    if current != Some(kept_fraction(fraction)) {
+    if current != Some(clamp_fraction(fraction)) {
         tree.set_fraction(split.split, fraction);
     }
 }

@@ -107,7 +107,7 @@ where
     cx.set::<Frame>(|frame, theme: &T| {
         frame
             .width(percent(100.0))
-            .min_height(px(theme.menu_row()))
+            .min_height(px(theme.menu_row_min_height()))
             .padding(UiRect::axes(
                 px(theme.menu_item_padding()),
                 px(0.0),
@@ -217,7 +217,7 @@ where
     S: ViewSeq<Bevy, T> + 'static,
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
-        let min_width = px(cx.theme().menu_width());
+        let min_width = px(cx.theme().menu_min_width());
         // Past the padding of the menu the row is in, and as far
         // again clear of its edge.
         let gap = cx.theme().menu_padding() * 2.0;
@@ -249,7 +249,7 @@ where
                     let node = cx.build(menu_popup(
                         rows,
                         min_width,
-                        beside(gap),
+                        side_placements(gap),
                         MenuFocusState::Closed,
                     ));
                     // A strip over the gap on either side, so the
@@ -301,7 +301,7 @@ where
 
 /// Right of the anchor, then left of it, lined up with its top, then
 /// its bottom, `gap` away from it.
-fn beside(gap: f32) -> Vec<PopoverPlacement> {
+fn side_placements(gap: f32) -> Vec<PopoverPlacement> {
     use PopoverAlign::{End, Start};
     use PopoverSide::{Left, Right};
 
@@ -354,15 +354,15 @@ pub(crate) struct FocusOn(pub(crate) NavAction);
 /// Focuses a row of each popup marked [`FocusOn`], which is what
 /// keeps it open. Navigation skips hidden rows, so a popup held
 /// hidden as it enters waits until it is visible.
-pub(crate) fn focus_first(
+pub(crate) fn focus_initial_row(
     popups: Query<(Entity, &FocusOn, &InheritedVisibility)>,
     mut states: Query<&mut MenuFocusState>,
     navigation: TabNavigation,
     mut focus: ResMut<InputFocus>,
     mut commands: Commands,
 ) {
-    for (popup, on, shown) in &popups {
-        if !shown.get() {
+    for (popup, on, visible) in &popups {
+        if !visible.get() {
             continue;
         }
         commands.entity(popup).remove::<FocusOn>();
@@ -395,7 +395,9 @@ pub(crate) fn close_on_outside_press(
     }
     let within = |node: Entity, ancestor: Entity| {
         node == ancestor
-            || parents.iter_ancestors(node).any(|up| up == ancestor)
+            || parents
+                .iter_ancestors(node)
+                .any(|node_ancestor| node_ancestor == ancestor)
     };
     for (popup, state) in &popups {
         if matches!(state, MenuFocusState::Closed) {
@@ -405,12 +407,12 @@ pub(crate) fn close_on_outside_press(
         // the node it is anchored to.
         let owner = parents
             .iter_ancestors(popup)
-            .find(|&up| !slots.contains(up))
+            .find(|&ancestor| !slots.contains(ancestor))
             .unwrap_or(popup);
         if within(press.entity, owner) {
             continue;
         }
-        if focus.get().is_some_and(|held| within(held, popup)) {
+        if focus.get().is_some_and(|focused| within(focused, popup)) {
             focus.clear();
         }
         commands.entity(popup).insert(MenuFocusState::Closed);
@@ -448,15 +450,15 @@ pub(crate) fn close_on_escape(
 
 /// On a node built for a source node, despawned once the source is.
 #[derive(Component)]
-pub(crate) struct Floating(pub Entity);
+pub(crate) struct DespawnWithSource(pub Entity);
 
-/// Despawns every [`Floating`] node whose source is gone.
+/// Despawns every [`DespawnWithSource`] node whose source is gone.
 pub(crate) fn despawn_orphans(
-    floating: Query<(Entity, &Floating)>,
+    floating: Query<(Entity, &DespawnWithSource)>,
     nodes: Query<(), With<Node>>,
     mut commands: Commands,
 ) {
-    for (node, Floating(source)) in &floating {
+    for (node, DespawnWithSource(source)) in &floating {
         if !nodes.contains(*source) {
             commands.entity(node).despawn();
         }
@@ -479,7 +481,7 @@ where
         let node = cx.build(
             row(())
                 .position(PositionType::Absolute)
-                .with(Floating(source)),
+                .with(DespawnWithSource(source)),
         );
         cx.effect(
             node,

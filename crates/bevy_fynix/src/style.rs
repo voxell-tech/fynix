@@ -113,34 +113,41 @@ impl<T: 'static> Style<T> {
             })
     }
 
-    /// This, with the style `look` returns from an empty one applying
-    /// while the root node has the component `S`.
+    /// This, with the style `state_style` returns from an empty one
+    /// applying while the root node has the component `S`.
     pub fn when<S: Component>(
         self,
-        look: impl FnOnce(Self) -> Self,
+        state_style: impl FnOnce(Self) -> Self,
     ) -> Self {
-        let inner = look(style());
+        let inner = state_style(style());
         self.step(|cx| {
             cx.when::<State<S>>(|cx| inner.apply(cx));
         })
     }
 
-    /// This, with `look` applying while the pointer is over the view.
-    pub fn hovered(self, look: impl FnOnce(Self) -> Self) -> Self {
-        self.when::<Hovered>(look)
+    /// This, with `hover_style` applying while the pointer is over
+    /// the view.
+    pub fn hovered(
+        self,
+        hover_style: impl FnOnce(Self) -> Self,
+    ) -> Self {
+        self.when::<Hovered>(hover_style)
     }
 
-    /// This, with `look` applying while a pointer button is down on
-    /// the view. Write it after [`hovered`](Self::hovered).
-    pub fn pressed(self, look: impl FnOnce(Self) -> Self) -> Self {
-        self.when::<Pressed>(look)
+    /// This, with `press_style` applying while a pointer button is
+    /// down on the view. Write it after [`hovered`](Self::hovered).
+    pub fn pressed(
+        self,
+        press_style: impl FnOnce(Self) -> Self,
+    ) -> Self {
+        self.when::<Pressed>(press_style)
     }
 
     /// This, with every element in the view animating to new values
-    /// over the curve `pick` reads from the theme, such as
+    /// over the curve `curve` reads from the theme, such as
     /// `T::interact`.
-    pub fn transition(self, pick: fn(&T) -> Curve) -> Self {
-        self.step(move |cx| cx.transition(pick))
+    pub fn transition(self, curve: fn(&T) -> Curve) -> Self {
+        self.step(move |cx| cx.transition(curve))
     }
 
     /// This, running the bundle `bundle`, such as
@@ -200,17 +207,22 @@ mod tests {
         app.world().get::<BackgroundColor>(node).unwrap().0
     }
 
-    fn ink(app: &App, node: Entity) -> Color {
-        let text = tests::kids(app, node)[0];
+    fn text_color(app: &App, node: Entity) -> Color {
+        let text = tests::children(app, node)[0];
         app.world().get::<TextColor>(text).unwrap().0
     }
 
     /// Sets whether the pointer is over `node` and a button is
-    /// pressed on it, as `over` and `down` specify, and runs the
-    /// transitions to completion.
-    fn feel(app: &mut App, node: Entity, over: bool, down: bool) {
-        tests::hover(app, node, over);
-        tests::press(app, node, down);
+    /// pressed on it, as `hovered` and `pressed` specify, and runs
+    /// the transitions to completion.
+    fn set_pointer_state(
+        app: &mut App,
+        node: Entity,
+        hovered: bool,
+        pressed: bool,
+    ) {
+        tests::hover(app, node, hovered);
+        tests::press(app, node, pressed);
         app.update();
         app.update();
     }
@@ -231,32 +243,32 @@ mod tests {
             button(label("x")).rules(custom().bundle()),
         );
 
-        feel(&mut app, node, true, false);
+        set_pointer_state(&mut app, node, true, false);
         assert_eq!(fill(&app, node), GREEN);
-        assert_eq!(ink(&app, node), Color::WHITE);
+        assert_eq!(text_color(&app, node), Color::WHITE);
 
-        feel(&mut app, node, true, true);
+        set_pointer_state(&mut app, node, true, true);
         assert_eq!(fill(&app, node), BLUE, "pressed beats hovered");
         assert_eq!(
-            ink(&app, node),
+            text_color(&app, node),
             Plain::default().tone(Tone::Accent)
         );
 
-        feel(&mut app, node, true, false);
+        set_pointer_state(&mut app, node, true, false);
         assert_eq!(fill(&app, node), GREEN);
-        feel(&mut app, node, false, false);
+        set_pointer_state(&mut app, node, false, false);
         assert_eq!(fill(&app, node), REST);
     }
 
     #[test]
-    fn a_style_reaches_the_root_frame_and_not_the_content() {
+    fn a_style_applies_to_the_root_frame_and_not_the_content() {
         let mut app = tests::app();
         let node = mount::<Plain>(
             app.world_mut(),
             button(row((label("x"),)))
                 .rules(style::<Plain>().fill(|_| RED).bundle()),
         );
-        let content = tests::kids(&app, node)[0];
+        let content = tests::children(&app, node)[0];
 
         assert_eq!(fill(&app, node), RED);
         assert_eq!(fill(&app, content), Color::NONE);
@@ -274,18 +286,18 @@ mod tests {
                     .bundle(),
             ),
         );
-        let row = tests::kids(&app, node)[0];
-        let text = tests::kids(&app, row)[0];
+        let row = tests::children(&app, node)[0];
+        let text = tests::children(&app, row)[0];
         let colour =
             |app: &App| app.world().get::<TextColor>(text).unwrap().0;
         assert_eq!(colour(&app), Plain::default().tone(Tone::Dim));
 
-        feel(&mut app, node, true, false);
+        set_pointer_state(&mut app, node, true, false);
         assert_eq!(colour(&app), Plain::default().tone(Tone::Accent));
     }
 
     #[test]
-    fn then_lets_the_next_style_win() {
+    fn then_lets_the_next_style_override() {
         let mut app = tests::app();
         let node = mount::<Plain>(
             app.world_mut(),
@@ -303,7 +315,7 @@ mod tests {
         );
         assert_eq!(fill(&app, node), GREEN);
 
-        feel(&mut app, node, true, false);
+        set_pointer_state(&mut app, node, true, false);
         assert_eq!(fill(&app, node), BLUE);
     }
 
@@ -320,7 +332,7 @@ mod tests {
             ),
         );
 
-        feel(&mut app, node, true, true);
+        set_pointer_state(&mut app, node, true, true);
 
         assert_eq!(
             fill(&app, node),

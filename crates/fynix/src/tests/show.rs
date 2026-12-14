@@ -23,7 +23,7 @@ impl Ui<Warm> {
 }
 
 #[test]
-fn a_show_rule_is_handed_the_element_with_its_set_rules_applied() {
+fn a_show_rule_receives_the_element_with_its_set_rules_applied() {
     let mut ui = Ui::new(Warm);
     let nodes = ui.under(|cx| {
         cx.set::<Text>(|text, _| text.size(20.0).text("ruled"));
@@ -106,7 +106,7 @@ fn a_new_text_in_a_replacement_is_replaced_too() {
 }
 
 #[test]
-fn a_filtered_rule_leaves_what_it_does_not_take_to_older_rules() {
+fn a_filtered_rule_passes_what_it_rejects_to_older_rules() {
     let mut ui = Ui::new(Warm);
     let [ruled, inline] = ui.under(|cx| {
         cx.set::<Text>(|t, _| t.size(20.0));
@@ -158,7 +158,7 @@ fn a_rule_set_in_a_replacement_ends_with_it() {
 }
 
 #[test]
-fn a_show_set_rule_holds_within_every_element_of_its_kind() {
+fn a_show_set_rule_applies_within_every_element_of_its_kind() {
     let mut ui = Ui::new(Warm);
     let [framed, after] = ui.under(|cx| {
         cx.show_set::<Frame, Text>(|t, _| t.size(30.0));

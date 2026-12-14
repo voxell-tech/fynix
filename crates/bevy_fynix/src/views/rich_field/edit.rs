@@ -69,7 +69,7 @@ pub(super) enum Edit {
 }
 
 /// What replaces a range of the text.
-enum With {
+enum Replacement {
     Text(String),
     Atom(Atom),
 }
@@ -110,7 +110,7 @@ impl RichField {
             ),
             Edit::Collapse => selection.collapse(),
             Edit::Press { at, taps, extend } => {
-                match (taps, self.beside(at, boxes, layout)) {
+                match (taps, self.atom_cursor_at(at, boxes, layout)) {
                     (1, Some((cursor, _))) if extend => {
                         selection.extend(cursor)
                     }
@@ -129,30 +129,33 @@ impl RichField {
                     _ => select_all(layout, len),
                 }
             }
-            Edit::Drag(at) => match self.beside(at, boxes, layout) {
+            Edit::Drag(at) => match self
+                .atom_cursor_at(at, boxes, layout)
+            {
                 Some((cursor, _)) => selection.extend(cursor),
                 None => selection.extend_to_point(layout, at.x, at.y),
             },
             Edit::Insert(text) => {
                 return !text.is_empty()
-                    && self.replace(range, With::Text(text));
+                    && self.replace(range, Replacement::Text(text));
             }
             Edit::InsertAtom(atom) => {
-                return self.replace(range, With::Atom(atom));
+                return self.replace(range, Replacement::Atom(atom));
             }
             Edit::RemoveAtom(key) => {
-                let gone = self.content.remove_atoms(&key);
-                if gone.is_empty() {
+                let removed = self.content.remove_atoms(&key);
+                if removed.is_empty() {
                     return false;
                 }
                 // The caret stays by what it was by, and the
                 // selection is dropped.
                 let focus = focus.index().min(len);
-                let shift = gone
+                let shift = removed
                     .iter()
                     .filter(|marker| **marker < focus)
                     .count();
-                self.at = Some(focus - shift * MARKER.len_utf8());
+                self.requested_caret =
+                    Some(focus - shift * MARKER.len_utf8());
                 self.changed();
                 return true;
             }
@@ -175,8 +178,10 @@ impl RichField {
                     });
                 return copied
                     && is_cut
-                    && self
-                        .replace(range, With::Text(String::new()));
+                    && self.replace(
+                        range,
+                        Replacement::Text(String::new()),
+                    );
             }
             Edit::Paste => {
                 let Some(clipboard) = clipboard else {
@@ -185,9 +190,12 @@ impl RichField {
                 let mut read = clipboard.fetch_text();
                 return match read.poll_result() {
                     Some(Ok(text)) => {
-                        let text = pasted(&text);
+                        let text = normalize_line_breaks(&text);
                         !text.is_empty()
-                            && self.replace(range, With::Text(text))
+                            && self.replace(
+                                range,
+                                Replacement::Text(text),
+                            )
                     }
                     Some(Err(_)) => false,
                     // Read later, before the edits after it.
@@ -199,17 +207,20 @@ impl RichField {
             }
             Edit::Erase(erase) => {
                 let span = if selection.is_collapsed() {
-                    self.erased(erase, focus, layout)
+                    self.erase_range(erase, focus, layout)
                 } else {
                     range
                 };
                 let span = span.start.min(len)..span.end.min(len);
                 return !span.is_empty()
-                    && self.replace(span, With::Text(String::new()));
+                    && self.replace(
+                        span,
+                        Replacement::Text(String::new()),
+                    );
             }
         };
         self.selection = moved;
-        self.at = None;
+        self.requested_caret = None;
         false
     }
 
@@ -218,7 +229,7 @@ impl RichField {
         &self,
         layout: &Layout<B>,
     ) -> Selection {
-        match self.at {
+        match self.requested_caret {
             Some(at) => Selection::from_byte_index(
                 layout,
                 at.min(self.content.len()),
@@ -232,15 +243,15 @@ impl RichField {
     /// side of it that `at` is nearer, and the atom's marker. The
     /// layout positions the caret by the cluster, and a box has none
     /// of its own. The boxes are in the order of the atoms.
-    fn beside<B: Brush>(
+    fn atom_cursor_at<B: Brush>(
         &self,
         at: Vec2,
         boxes: &[Rect],
         layout: &Layout<B>,
     ) -> Option<(Cursor, usize)> {
-        let held = boxes.iter().position(|rect| rect.contains(at))?;
-        let (marker, _) = self.content.atoms().get(held)?;
-        let index = if at.x < boxes[held].center().x {
+        let hit = boxes.iter().position(|rect| rect.contains(at))?;
+        let (marker, _) = self.content.atoms().get(hit)?;
+        let index = if at.x < boxes[hit].center().x {
             *marker
         } else {
             marker + MARKER.len_utf8()
@@ -253,7 +264,7 @@ impl RichField {
         Some((cursor, *marker))
     }
 
-    fn erased<B: Brush>(
+    fn erase_range<B: Brush>(
         &self,
         erase: Erase,
         focus: Cursor,
@@ -294,20 +305,24 @@ impl RichField {
     }
 
     /// Replaces `range` with `with`, and moves the caret after it.
-    fn replace(&mut self, range: Range<usize>, with: With) -> bool {
+    fn replace(
+        &mut self,
+        range: Range<usize>,
+        with: Replacement,
+    ) -> bool {
         let start = range.start;
         let caret = match with {
-            With::Text(text) => {
+            Replacement::Text(text) => {
                 let text = without_markers(&text);
                 self.content.splice(range, &text);
                 start + text.len()
             }
-            With::Atom(atom) => {
+            Replacement::Atom(atom) => {
                 self.content.splice_atom(range, atom);
                 start + MARKER.len_utf8()
             }
         };
-        self.at = Some(caret);
+        self.requested_caret = Some(caret);
         self.changed();
         true
     }
@@ -372,7 +387,7 @@ impl Motion {
 }
 
 /// `text` from the clipboard, with its line breaks as `\n`.
-pub(super) fn pasted(text: &str) -> String {
+pub(super) fn normalize_line_breaks(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
@@ -610,7 +625,7 @@ mod tests {
     }
 
     fn caret_at(field: &mut RichField, at: usize) {
-        field.at = Some(at);
+        field.requested_caret = Some(at);
     }
 
     fn caret(field: &RichField) -> usize {
@@ -659,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_an_atom_puts_the_caret_beside_it_on_the_nearer_side()
+    fn a_press_on_an_atom_places_the_caret_beside_it_on_the_nearer_side()
      {
         let mut field = field();
         let chip = chip_box(&field);
@@ -721,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn backspace_after_an_atom_removes_it_whole() {
+    fn backspace_after_an_atom_removes_it_entirely() {
         let mut field = field();
         caret_at(&mut field, 5);
 
@@ -729,7 +744,7 @@ mod tests {
 
         assert_eq!(text(&field), "abcd");
         assert!(field.content.atoms().is_empty());
-        assert_eq!(field.at, Some(2));
+        assert_eq!(field.requested_caret, Some(2));
     }
 
     #[test]
@@ -741,14 +756,14 @@ mod tests {
     }
 
     #[test]
-    fn delete_before_an_atom_removes_it_whole() {
+    fn delete_before_an_atom_removes_it_entirely() {
         let mut field = field();
         caret_at(&mut field, 2);
 
         assert!(edit(&mut field, Edit::Erase(Erase::Forward)));
 
         assert_eq!(text(&field), "abcd");
-        assert_eq!(field.at, Some(2));
+        assert_eq!(field.requested_caret, Some(2));
     }
 
     #[test]
@@ -771,28 +786,28 @@ mod tests {
 
         assert_eq!(text(&field), "abcd");
         assert!(field.content.atoms().is_empty());
-        assert_eq!(field.at, Some(4));
+        assert_eq!(field.requested_caret, Some(4));
         assert!(!edit(&mut field, Edit::RemoveAtom("a".into())));
 
         let mut field = self::field();
         caret_at(&mut field, 1);
         edit(&mut field, Edit::RemoveAtom("a".into()));
-        assert_eq!(field.at, Some(1));
+        assert_eq!(field.requested_caret, Some(1));
     }
 
     #[test]
-    fn the_caret_is_put_beside_an_atom_or_at_a_byte_of_the_plain_text()
+    fn the_caret_is_placed_beside_an_atom_or_at_a_byte_of_the_plain_text()
      {
         let mut field = field();
-        let mut put = |at| {
+        let mut set_caret = |at| {
             edit(&mut field, Edit::SetCaret(at));
             caret(&field)
         };
 
-        assert_eq!(put(Caret::After("a".into())), 5);
-        assert_eq!(put(Caret::Before("a".into())), 2);
-        assert_eq!(put(Caret::Offset(3)), 6);
-        assert_eq!(put(Caret::After("none".into())), 6);
+        assert_eq!(set_caret(Caret::After("a".into())), 5);
+        assert_eq!(set_caret(Caret::Before("a".into())), 2);
+        assert_eq!(set_caret(Caret::Offset(3)), 6);
+        assert_eq!(set_caret(Caret::After("none".into())), 6);
     }
 
     #[test]
@@ -804,11 +819,11 @@ mod tests {
         edit(&mut field, Edit::Insert("y".into()));
 
         assert_eq!(text(&field), "abx<a>ycd");
-        assert_eq!(field.at, Some(7));
+        assert_eq!(field.requested_caret, Some(7));
     }
 
     #[test]
-    fn a_selection_over_an_atom_is_replaced_whole() {
+    fn a_selection_over_an_atom_is_replaced_entirely() {
         let mut field = field();
         edit(&mut field, Edit::SelectAll);
 
@@ -890,7 +905,7 @@ mod tests {
                 .map(|range| super::super::Mark {
                     range,
                     kind: super::super::MarkKind::Hidden {
-                        shown_in: 2..end,
+                        reveal_range: 2..end,
                     },
                 })
                 .collect()

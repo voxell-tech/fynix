@@ -44,7 +44,7 @@ pub enum Tone {
     Attention,
     /// What is at rest: a neutral mark, grey in every theme. For
     /// icons, dots and bars, as `Success`.
-    Rest,
+    Neutral,
     /// Words that name something exactly: a reference, an id, a link.
     /// Reads as text.
     Reference,
@@ -85,14 +85,14 @@ pub trait SurfaceTokens {
         self.hover()
     }
 
-    /// The edge of a control, such as a slider's groove. The hairline
+    /// The edge of a control, such as a slider's track. The hairline
     /// unless a theme overrides it.
     fn edge(&self) -> Color {
         self.hairline()
     }
 
-    /// A slider's groove. The fill unless a theme overrides it.
-    fn groove(&self) -> Color {
+    /// A slider's track. The fill unless a theme overrides it.
+    fn slider_track(&self) -> Color {
         self.fill()
     }
 
@@ -141,7 +141,7 @@ pub trait SurfaceTokens {
 
 pub trait SpacingTokens {
     fn gap(&self) -> f32;
-    fn row(&self) -> f32;
+    fn row_height(&self) -> f32;
     fn radius(&self) -> f32;
 
     /// The corner radius of a menu surface. The theme's radius unless
@@ -161,16 +161,16 @@ pub trait SpacingTokens {
         self.radius()
     }
 
-    /// The space at each side of a menu row's words. The theme's gap
-    /// unless a theme says.
+    /// The horizontal padding of a menu row. The theme's gap unless a
+    /// theme overrides it.
     fn menu_item_padding(&self) -> f32 {
         self.gap()
     }
 
-    /// A menu row's least height. The theme's row unless a theme
-    /// says.
-    fn menu_row(&self) -> f32 {
-        self.row()
+    /// A menu row's minimum height. The theme's row height unless a
+    /// theme overrides it.
+    fn menu_row_min_height(&self) -> f32 {
+        self.row_height()
     }
 
     /// How close a menu may sit to the window's edge.
@@ -179,19 +179,20 @@ pub trait SpacingTokens {
     }
 
     /// The least width of a menu's list.
-    fn menu_width(&self) -> f32 {
+    fn menu_min_width(&self) -> f32 {
         120.0
     }
 
     /// A divider's thickness.
-    fn divider(&self) -> f32 {
+    fn divider_thickness(&self) -> f32 {
         2.0
     }
 
     /// The thickness of the strip that grabs a divider, centred on
-    /// it. Four times the divider unless a theme overrides it.
-    fn divider_grip(&self) -> f32 {
-        self.divider() * 4.0
+    /// it. Four times the divider's thickness unless a theme
+    /// overrides it.
+    fn divider_hit_thickness(&self) -> f32 {
+        self.divider_thickness() * 4.0
     }
 
     /// The space at each side of a tab's content.

@@ -22,11 +22,11 @@ pub struct When<V, F, C> {
     state: PhantomData<fn() -> C>,
 }
 
-/// A view whose elements transition to new values over a curve `pick`
-/// selects from the theme.
+/// A view whose elements transition to new values over the curve
+/// its `curve` selects from the theme.
 pub struct Transition<V, P> {
     view: V,
-    pick: P,
+    curve: P,
 }
 
 impl<B, T, V, F> View<B, T> for Rules<V, F>
@@ -69,7 +69,7 @@ where
 {
     fn build(self, cx: &mut Cx<'_, B, T>) -> B::Node {
         cx.scope(|cx| {
-            cx.transition(self.pick);
+            cx.transition(self.curve);
             self.view.build(cx)
         })
     }
@@ -94,10 +94,10 @@ pub trait ScopedExt: Sized {
     }
 
     /// This view, with every element in it transitioning to new
-    /// values over the curve `pick` selects from the theme, such as
+    /// values over the curve `curve` selects from the theme, such as
     /// `T::interact`.
-    fn transition<P>(self, pick: P) -> Transition<Self, P> {
-        Transition { view: self, pick }
+    fn transition<P>(self, curve: P) -> Transition<Self, P> {
+        Transition { view: self, curve }
     }
 }
 

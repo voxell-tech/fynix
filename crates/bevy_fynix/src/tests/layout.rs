@@ -120,7 +120,7 @@ fn alpha(app: &App, node: Entity) -> f32 {
 
 /// A column of `lines` frames 20px tall that expands and fades in
 /// and out.
-fn screen(lines: usize) -> AnyView<Bevy, Plain> {
+fn expanding_column(lines: usize) -> AnyView<Bevy, Plain> {
     let lines = (0..lines)
         .map(|_| frame().height(px(20.0)).boxed())
         .collect::<Vec<_>>();
@@ -141,8 +141,8 @@ fn page(app: &mut App) -> (Entity, Entity) {
             keyed(
                 resource::<Pick, _>(|pick| *pick),
                 |pick| match pick {
-                    Pick::Tall => screen(3),
-                    Pick::Short => screen(1),
+                    Pick::Tall => expanding_column(3),
+                    Pick::Short => expanding_column(1),
                 },
             )
             .presence(Plain::expand)
@@ -194,7 +194,7 @@ fn list(
     (root, children(app, root)[1])
 }
 
-pub(super) fn settle(app: &mut App, frames: usize) {
+pub(super) fn run_frames(app: &mut App, frames: usize) {
     for _ in 0..frames {
         app.update();
     }
@@ -274,7 +274,7 @@ fn a_swap_to_a_shorter_view_collapses_then_expands() {
     let mut app = laid_out();
     app.insert_resource(Pick::Tall);
     let page = page(&mut app);
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
 
     let seen = swap(&mut app, page, Pick::Short, 70);
 
@@ -310,10 +310,10 @@ fn a_new_view_never_takes_its_full_size_before_it_expands() {
     let mut app = laid_out();
     app.insert_resource(Pick::Tall);
     let (root, container) = page(&mut app);
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
     // Nothing to wait for: an empty container takes the new view.
     *app.world_mut().resource_mut::<Pick>() = Pick::Short;
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
     assert_eq!(height(&app, container), 20.0);
     let before = height(&app, root);
 
@@ -355,15 +355,15 @@ fn a_view_without_an_entering_rule_is_held_just_the_same() {
         .gap(6.0),
     );
     let container = children(&app, root)[1];
-    settle(&mut app, 4);
+    run_frames(&mut app, 4);
     let tall = height(&app, container);
 
     *app.world_mut().resource_mut::<Pick>() = Pick::Short;
-    settle(&mut app, 2);
+    run_frames(&mut app, 2);
     let new = children(&app, container)[1];
     assert!(app.world().get::<Held>(new).is_some());
     assert_eq!(height(&app, container), tall, "still the old view");
-    settle(&mut app, 60);
+    run_frames(&mut app, 60);
     assert!(app.world().get::<Held>(new).is_none());
     assert_eq!(height(&app, container), 20.0);
 }
@@ -373,7 +373,7 @@ fn a_removed_item_never_leaves_less_space_than_the_end() {
     let mut app = laid_out();
     app.insert_resource(Ids(vec![1, 2, 3]));
     let (root, container) = list(&mut app, column(()));
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
     let start = height(&app, root);
     assert_eq!(start, PAGE + 3.0 * 20.0 + 2.0 * 6.0);
 
@@ -400,14 +400,15 @@ fn a_removed_item_never_leaves_less_space_than_the_end() {
 }
 
 #[test]
-fn removing_the_first_and_the_last_item_never_dips_either() {
-    for gone in [vec![2, 3], vec![1, 2]] {
+fn removing_the_first_or_last_item_never_shrinks_below_the_end_height()
+ {
+    for remaining in [vec![2, 3], vec![1, 2]] {
         let mut app = laid_out();
         app.insert_resource(Ids(vec![1, 2, 3]));
         let (root, container) = list(&mut app, column(()));
-        settle(&mut app, 40);
+        run_frames(&mut app, 40);
 
-        app.world_mut().resource_mut::<Ids>().0 = gone;
+        app.world_mut().resource_mut::<Ids>().0 = remaining;
         let end = PAGE + 2.0 * 20.0 + 6.0;
         for frame in 0..40 {
             app.update();
@@ -423,7 +424,7 @@ fn an_inserted_item_expands_its_space_before_it_fades_in() {
     let mut app = laid_out();
     app.insert_resource(Ids(vec![1, 2]));
     let (root, container) = list(&mut app, column(()));
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
     let start = height(&app, root);
 
     app.world_mut().resource_mut::<Ids>().0 = vec![1, 2, 3];
@@ -468,7 +469,7 @@ fn items_expand_along_a_rows_main_axis() {
     let mut app = laid_out();
     app.insert_resource(Ids(vec![1, 2]));
     let (_, container) = list(&mut app, row(()).gap(4.0));
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
     assert_eq!(width(&app, container), 2.0 * 40.0 + 4.0);
 
     app.world_mut().resource_mut::<Ids>().0 = vec![1, 2, 3];
@@ -514,7 +515,7 @@ fn a_node_that_cannot_shrink_collapses_without_taking_its_container_down()
         .within(column(())),))
         .gap(6.0),
     );
-    settle(&mut app, 4);
+    run_frames(&mut app, 4);
     let container = children(&app, root)[0];
     let first = children(&app, container)[0];
     assert_eq!(height(&app, container), 86.0);
@@ -540,7 +541,7 @@ fn reduced_motion_swaps_at_once() {
     app.insert_resource(Pick::Tall)
         .insert_resource(ReducedMotion(true));
     let (root, container) = page(&mut app);
-    settle(&mut app, 4);
+    run_frames(&mut app, 4);
 
     *app.world_mut().resource_mut::<Pick>() = Pick::Short;
     app.update();
@@ -566,7 +567,7 @@ fn a_released_node_is_laid_out_and_picked_as_built() {
     let mut app = laid_out();
     app.insert_resource(Ids(vec![1]));
     let (_, container) = list(&mut app, column(()));
-    settle(&mut app, 4);
+    run_frames(&mut app, 4);
     let styled = |app: &App, node| {
         let ui = app.world().get::<Node>(node).unwrap();
         (
@@ -581,14 +582,14 @@ fn a_released_node_is_laid_out_and_picked_as_built() {
     let before = styled(&app, first);
 
     app.world_mut().resource_mut::<Ids>().0 = vec![1, 2];
-    settle(&mut app, 3);
+    run_frames(&mut app, 3);
     let second = children(&app, container)[1];
     assert_eq!(
         app.world().get::<Pickable>(second),
         Some(&Pickable::IGNORE),
         "not interactive while it comes in"
     );
-    settle(&mut app, 40);
+    run_frames(&mut app, 40);
 
     assert_eq!(styled(&app, second), before);
     assert_ne!(
@@ -602,13 +603,13 @@ fn a_released_node_is_laid_out_and_picked_as_built() {
 }
 
 #[derive(Resource)]
-struct Wide(f32);
+struct Width(f32);
 
 #[test]
-fn a_size_bound_while_held_is_kept_for_the_release() {
+fn a_size_bound_while_held_is_applied_on_release() {
     let mut app = laid_out();
     app.insert_resource(Ids(vec![1]))
-        .insert_resource(Wide(40.0));
+        .insert_resource(Width(40.0));
     let root = mount::<Plain>(
         app.world_mut(),
         each(
@@ -616,7 +617,7 @@ fn a_size_bound_while_held_is_kept_for_the_release() {
             |id| *id,
             |_| {
                 frame()
-                    .width(resource::<Wide, _>(|wide| px(wide.0)))
+                    .width(resource::<Width, _>(|wide| px(wide.0)))
                     .height(px(20.0))
                     .appear::<Plain>(hidden)
                     .transition(Plain::expand)
@@ -626,14 +627,14 @@ fn a_size_bound_while_held_is_kept_for_the_release() {
         .presence(Plain::expand)
         .within(column(())),
     );
-    settle(&mut app, 4);
+    run_frames(&mut app, 4);
 
     app.world_mut().resource_mut::<Ids>().0 = vec![1, 2];
     app.update();
     let second = children(&app, root)[1];
     assert!(app.world().get::<Held>(second).is_some());
-    app.world_mut().resource_mut::<Wide>().0 = 80.0;
-    settle(&mut app, 40);
+    app.world_mut().resource_mut::<Width>().0 = 80.0;
+    run_frames(&mut app, 40);
 
     assert!(app.world().get::<Held>(second).is_none());
     assert_eq!(
@@ -667,7 +668,8 @@ fn bars(app: &App, area: Entity) -> Vec<((f32, f32), (f32, f32))> {
 }
 
 #[test]
-fn a_scroll_areas_bar_is_its_share_long_and_ends_where_it_does() {
+fn a_scroll_areas_thumb_length_is_proportional_and_tracks_the_offset()
+{
     let mut app = laid_out();
     app.world_mut().resource_mut::<ScrollbarStyle>().visibility =
         ScrollbarVisibility::WhenNeeded;
@@ -679,7 +681,7 @@ fn a_scroll_areas_bar_is_its_share_long_and_ends_where_it_does() {
             .height(px(100.0))
             .gap(0.0),
     );
-    settle(&mut app, 3);
+    run_frames(&mut app, 3);
     assert_eq!(
         bars(&app, area),
         [((6.0, 48.0), (95.0, -24.0))],
@@ -688,12 +690,12 @@ fn a_scroll_areas_bar_is_its_share_long_and_ends_where_it_does() {
 
     app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y =
         100.0;
-    settle(&mut app, 3);
+    run_frames(&mut app, 3);
     assert_eq!(bars(&app, area), [((6.0, 48.0), (95.0, 24.0))]);
 
     // Beside the content, in room the area reserves for it.
     app.world_mut().resource_mut::<ScrollbarStyle>().floating = false;
-    settle(&mut app, 3);
+    run_frames(&mut app, 3);
     let content = children(&app, area)
         .into_iter()
         .find(|&node| app.world().entity(node).contains::<Node>())
@@ -702,7 +704,7 @@ fn a_scroll_areas_bar_is_its_share_long_and_ends_where_it_does() {
 
     app.world_mut().resource_mut::<ScrollbarStyle>().visibility =
         ScrollbarVisibility::Hidden;
-    settle(&mut app, 3);
+    run_frames(&mut app, 3);
     assert_eq!(bars(&app, area), []);
     assert_eq!(width(&app, content), 200.0);
 }
@@ -714,9 +716,10 @@ fn a_swap_without_a_presence_is_at_once_whatever_the_transition() {
     let container = mount::<Plain>(
         app.world_mut(),
         keyed(resource::<Pick, _>(|pick| *pick), |pick| {
-            let wide = if *pick == Pick::Tall { 120.0 } else { 40.0 };
+            let width =
+                if *pick == Pick::Tall { 120.0 } else { 40.0 };
             frame()
-                .width(px(wide))
+                .width(px(width))
                 .height(px(20.0))
                 .appear::<Plain>(hidden)
                 .transition(Plain::interact)
@@ -724,7 +727,7 @@ fn a_swap_without_a_presence_is_at_once_whatever_the_transition() {
         })
         .within(row(())),
     );
-    settle(&mut app, 4);
+    run_frames(&mut app, 4);
     let old = children(&app, container)[0];
 
     *app.world_mut().resource_mut::<Pick>() = Pick::Short;

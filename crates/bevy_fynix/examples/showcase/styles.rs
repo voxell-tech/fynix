@@ -44,7 +44,7 @@ fn rich_text() -> impl View<Bevy, Monokai> {
         Span::new(", "),
         Span::new("italic").italic(),
         Span::new(", "),
-        Span::new("underlined").underline(LineColor::Ink),
+        Span::new("underlined").underline(LineColor::Text),
         Span::new(" and "),
         Span::new("green").color(Color::srgb_u8(0xA9, 0xDC, 0x76)),
         Span::new("."),
@@ -55,7 +55,7 @@ fn rich_text() -> impl View<Bevy, Monokai> {
 /// A look of its own: a hover fill and a press fill from the theme, a
 /// press that shrinks it a little, and a label that turns critical
 /// while pressed.
-fn chunky() -> Style<Monokai> {
+fn custom_style() -> Style<Monokai> {
     style::<Monokai>()
         .fill(|theme| theme.panel())
         .frame(|frame, theme| {
@@ -91,7 +91,7 @@ fn looks() -> impl View<Bevy, Monokai> {
             button(icon(PLUS)).rules(icon_button),
             button(label("Primary")).rules(primary),
             button(label("Danger")).rules(danger),
-            button(label("Custom")).rules(chunky().bundle()),
+            button(label("Custom")).rules(custom_style().bundle()),
         ))
         .gap(8.0)
         .align(AlignItems::Center),

@@ -26,7 +26,7 @@ use super::label::PatchTextSize;
 use crate::Bevy;
 use crate::cursor::EntityCursor;
 use crate::patch::{
-    Paint, PatchInk, PatchOpacity, PatchScale, patch,
+    Paint, PatchForeground, PatchOpacity, PatchScale, patch,
 };
 use crate::prop::Prop;
 use crate::state::own_when;
@@ -54,7 +54,7 @@ pub struct TextInput {
     #[elem(
         shown = Color,
         with = |tone, theme| theme.tone(tone),
-        patch = PatchInk,
+        patch = PatchForeground,
         blend = blend_color
     )]
     pub tone: Prop<Tone>,
@@ -76,7 +76,7 @@ pub(crate) struct Entry {
     pub(super) text: String,
     pub(super) number: Option<f64>,
     /// The text last written to the display.
-    shown: String,
+    displayed: String,
     /// From the focus gained until the edit ends, which may be ahead
     /// of the focus leaving.
     editing: bool,
@@ -124,7 +124,7 @@ fn round9(value: f64) -> f64 {
 }
 
 impl Entry {
-    fn shown(&self, spec: Option<&NumberSpec>) -> String {
+    fn display_text(&self, spec: Option<&NumberSpec>) -> String {
         match (spec, self.number) {
             (Some(spec), Some(number)) => spec.format(number),
             _ => self.text.clone(),
@@ -183,8 +183,8 @@ fn prepare(world: &mut World, node: Entity) {
             EntityCursor(SystemCursorIcon::Text),
             TabIndex(0),
         ))
-        .observe(gained)
-        .observe(lost)
+        .observe(focus_gained)
+        .observe(focus_lost)
         .observe(key);
 }
 
@@ -213,18 +213,18 @@ pub(super) fn is_editing(world: &World, node: Entity) -> bool {
 
 /// Writes what `node` shows when nobody is editing it into its
 /// display.
-pub(super) fn show(world: &mut World, node: Entity) {
+pub(super) fn refresh_display(world: &mut World, node: Entity) {
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;
     };
     let Some(entry) = entity.get::<Entry>() else {
         return;
     };
-    let shown = entry.shown(entity.get::<NumberSpec>());
-    if entry.shown != shown
+    let shown = entry.display_text(entity.get::<NumberSpec>());
+    if entry.displayed != shown
         && let Some(mut entry) = entity.get_mut::<Entry>()
     {
-        entry.shown.clone_from(&shown);
+        entry.displayed.clone_from(&shown);
     }
     if let Some(mut text) = entity.get_mut::<EditableText>()
         && text.value().to_string() != shown
@@ -242,7 +242,7 @@ pub(crate) fn sync_text_inputs(
     for node in &changed {
         commands.queue(move |world: &mut World| {
             if !is_editing(world, node) {
-                show(world, node);
+                refresh_display(world, node);
             }
         });
     }
@@ -261,7 +261,7 @@ pub(super) fn focus(world: &mut World, node: Entity) {
     }
 }
 
-fn gained(gained: On<FocusGained>, mut commands: Commands) {
+fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
     let node = gained.event_target();
     commands.queue(move |world: &mut World| {
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
@@ -270,7 +270,7 @@ fn gained(gained: On<FocusGained>, mut commands: Commands) {
     });
 }
 
-fn lost(lost: On<FocusLost>, mut commands: Commands) {
+fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
     let node = lost.event_target();
     commands.queue(move |world: &mut World| {
         if world.get::<Entry>(node).is_some_and(|e| e.editing) {
@@ -299,7 +299,7 @@ fn key(
         if enter {
             commit(world, node, true);
         } else {
-            show(world, node);
+            refresh_display(world, node);
         }
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
             entry.editing = false;
@@ -326,7 +326,7 @@ fn commit(world: &mut World, node: Entity, always: bool) {
     let Some(entry) = world.get::<Entry>(node) else {
         return;
     };
-    let unchanged = typed == entry.shown;
+    let unchanged = typed == entry.displayed;
     match world.get::<NumberSpec>(node).copied() {
         None if always || !unchanged => {
             if let Some(mut entry) = world.get_mut::<Entry>(node) {
@@ -350,5 +350,5 @@ fn commit(world: &mut World, node: Entity, always: bool) {
     if let Some(mut entry) = world.get_mut::<Entry>(node) {
         entry.editing = false;
     }
-    show(world, node);
+    refresh_display(world, node);
 }

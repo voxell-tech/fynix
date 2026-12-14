@@ -235,7 +235,7 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
 
     let name = &item.ident;
     let vis = &item.vis;
-    let shown = format_ident!("{name}Shown");
+    let slots_type = format_ident!("{name}Slots");
     let props_trait = format_ident!("{name}Props");
     let accessor = format_ident!("{}_mut", snake(name));
     let names =
@@ -273,7 +273,7 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
         let shown = prop.args.shown.as_ref().unwrap_or(&prop.value);
         quote!(#name: #fynix::Slot<#shown>)
     });
-    let aims = props.iter().zip(&bits).map(|(prop, bit)| {
+    let set_targets = props.iter().zip(&bits).map(|(prop, bit)| {
         let name = &prop.name;
         let value = &prop.value;
         let default = match &prop.args.default {
@@ -287,7 +287,7 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
         });
         let tween = match &prop.args.blend {
             Some(blend) => quote! {
-                travel.map(|curve| #fynix::Tween {
+                transition.map(|curve| #fynix::Tween {
                     curve,
                     interp: #blend,
                 })
@@ -301,7 +301,7 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
                     ::core::option::Option::None => #default,
                 };
                 #with
-                shown.#name.aim(value, #tween, tick);
+                slots.#name.set_target(value, #tween, tick);
             }
         }
     });
@@ -310,7 +310,7 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
         let patch = &prop.patch;
         let shown = prop.args.shown.as_ref().unwrap_or(&prop.value);
         quote! {
-            moving |= shown.#name.step(tick, |value| {
+            animating |= slots.#name.step(tick, |value| {
                 <#patch as #fynix::Patch<#backend, #shown>>::patch(
                     #world, node, value,
                 );
@@ -355,7 +355,7 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
         Some(prepare) => quote!(#prepare(#world, node);),
         None => quote!(let _ = (#world, node);),
     };
-    let shown_doc =
+    let slots_doc =
         format!("Each prop of a [`{name}`] as written on its node.");
     let trait_doc = format!(
         "The props of a [`{name}`], for anything holding one."
@@ -390,16 +390,16 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
 
         #fynix::styled!(#name { #(#names),* });
 
-        #[doc = #shown_doc]
+        #[doc = #slots_doc]
         #[derive(Default)]
-        #vis struct #shown {
+        #vis struct #slots_type {
             #(#slots),*
         }
 
         impl<__Theme #bounds> #fynix::Element<#backend, __Theme>
             for #name
         {
-            type Shown = #shown;
+            type Slots = #slots_type;
 
             fn prepare(
                 #world: &mut <#backend as #fynix::Backend>::World,
@@ -410,18 +410,18 @@ fn expand(args: ElementArgs, mut item: ItemStruct) -> Result<Tokens> {
 
             fn update(
                 &self,
-                shown: &mut #shown,
+                slots: &mut #slots_type,
                 dirty: u64,
                 #world: &mut <#backend as #fynix::Backend>::World,
                 node: <#backend as #fynix::Backend>::Node,
                 #theme: &__Theme,
                 tick: #fynix::Tick,
-                travel: ::core::option::Option<#fynix::Curve>,
+                transition: ::core::option::Option<#fynix::Curve>,
             ) -> bool {
-                #(#aims)*
-                let mut moving = false;
+                #(#set_targets)*
+                let mut animating = false;
                 #(#steps)*
-                moving
+                animating
             }
 
             fn is_live(&self) -> bool {

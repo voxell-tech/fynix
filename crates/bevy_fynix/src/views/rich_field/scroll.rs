@@ -19,8 +19,10 @@ use parley::{Brush, Layout};
 
 use super::RichField;
 use crate::scroll::ScrollGoal;
-use crate::views::overlay::{DrawnLayout, line_tops, shift_under};
-use crate::views::rich::whole_line;
+use crate::views::overlay::{
+    DrawnLayout, line_tops, shift_descendants,
+};
+use crate::views::rich::rounded_line_height;
 
 /// On a field's root: how many lines its text shows before it
 /// scrolls.
@@ -30,7 +32,7 @@ pub(super) struct MaxLines(pub usize);
 /// What the view last scrolled to show the caret for: the line it
 /// was on, how many lines there were, and how high the view was.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Seen {
+pub(super) struct CaretReveal {
     line: usize,
     count: usize,
     view: f32,
@@ -38,7 +40,7 @@ pub(super) struct Seen {
 
 /// The space each line of `layout` occupies, one under the other, as
 /// where it starts and ends in the layout's pixels.
-fn rooms<B: Brush>(layout: &Layout<B>) -> Vec<(f32, f32)> {
+fn line_extents<B: Brush>(layout: &Layout<B>) -> Vec<(f32, f32)> {
     line_tops(layout)
         .into_iter()
         .zip(layout.lines())
@@ -47,11 +49,11 @@ fn rooms<B: Brush>(layout: &Layout<B>) -> Vec<(f32, f32)> {
 }
 
 /// The line the point `y` of the layout is in.
-fn line_at(rooms: &[(f32, f32)], y: f32) -> usize {
-    rooms
+fn line_at(line_extents: &[(f32, f32)], y: f32) -> usize {
+    line_extents
         .iter()
         .position(|(top, bottom)| *top <= y && y < *bottom)
-        .unwrap_or(rooms.len().saturating_sub(1))
+        .unwrap_or(line_extents.len().saturating_sub(1))
 }
 
 /// How high the view of `lines` lines of a text in `font` is, in
@@ -61,7 +63,7 @@ fn view_height(font: &TextFont, lines: usize) -> f32 {
         FontSize::Px(size) => size,
         _ => 0.0,
     };
-    lines as f32 * whole_line(size)
+    lines as f32 * rounded_line_height(size)
 }
 
 /// Where a view `view` high, scrolled to `at` over `content` that
@@ -98,7 +100,7 @@ fn is_hidden(text: &ComputedNode) -> bool {
 /// An empty field is fixed at one line high. Bevy lays an empty text
 /// out in a font other than the field's, as high as that font's line,
 /// or with no height where the app has no such font.
-pub(super) fn cap(
+pub(super) fn limit_height(
     fields: Query<(&RichField, Option<&MaxLines>)>,
     texts: Query<(&TextFont, &ChildOf)>,
     mut bodies: Query<&mut Node>,
@@ -110,17 +112,17 @@ pub(super) fn cap(
         let Ok(mut node) = bodies.get_mut(body.parent()) else {
             continue;
         };
-        let least = px(view_height(font, 1));
-        let most = match lines {
-            _ if field.is_blank() => least,
+        let min_height = px(view_height(font, 1));
+        let max_height = match lines {
+            _ if field.shows_placeholder() => min_height,
             Some(MaxLines(lines)) => px(view_height(font, *lines)),
             None => Val::Auto,
         };
-        if node.min_height != least {
-            node.min_height = least;
+        if node.min_height != min_height {
+            node.min_height = min_height;
         }
-        if node.max_height != most {
-            node.max_height = most;
+        if node.max_height != max_height {
+            node.max_height = max_height;
         }
     }
 }
@@ -148,33 +150,40 @@ pub(super) fn reveal(
         if field.is_stale(layout) || is_hidden(text) {
             continue;
         }
-        let Ok((area, mut position, mut goal, kids)) =
+        let Ok((area, mut position, mut goal, children)) =
             bodies.get_mut(body.parent())
         else {
             continue;
         };
         let scale = text.inverse_scale_factor();
-        let rooms = rooms(layout);
+        let line_extents = line_extents(layout);
         let caret =
             field.selection(layout).focus().geometry(layout, 1.0);
-        let line =
-            line_at(&rooms, ((caret.y0 + caret.y1) / 2.0) as f32);
+        let line = line_at(
+            &line_extents,
+            ((caret.y0 + caret.y1) / 2.0) as f32,
+        );
         let view = view_height(font, *lines) / scale;
-        let seen = Seen {
+        let seen = CaretReveal {
             line,
-            count: rooms.len(),
+            count: line_extents.len(),
             view,
         };
-        if field.seen == Some(seen) {
+        if field.last_revealed == Some(seen) {
             continue;
         }
-        field.seen = Some(seen);
-        let Some(&room) = rooms.get(line) else {
+        field.last_revealed = Some(seen);
+        let Some(&line_extent) = line_extents.get(line) else {
             continue;
         };
-        let content = rooms.last().map_or(0.0, |(_, end)| *end);
-        let to = scrolled_to(room, position.y / scale, view, content)
-            * scale;
+        let content =
+            line_extents.last().map_or(0.0, |(_, end)| *end);
+        let to = scrolled_to(
+            line_extent,
+            position.y / scale,
+            view,
+            content,
+        ) * scale;
         let by = to - position.y;
         if by != 0.0 {
             // An ease in progress would continue toward its previous
@@ -191,12 +200,18 @@ pub(super) fn reveal(
             // clamped and floored as it is, or the new lines would be
             // visible a frame late.
             let physical = scale.recip();
-            let room = (area.content_size.y - area.size.y).max(0.0);
-            let next =
-                (position.y * physical).clamp(0.0, room).floor();
+            let max_scroll =
+                (area.content_size.y - area.size.y).max(0.0);
+            let next = (position.y * physical)
+                .clamp(0.0, max_scroll)
+                .floor();
             let moved = next - area.scroll_position.y;
             if moved != 0.0 {
-                shift_under(kids, Vec2::new(0.0, -moved), &mut drawn);
+                shift_descendants(
+                    children,
+                    Vec2::new(0.0, -moved),
+                    &mut drawn,
+                );
             }
         }
     }

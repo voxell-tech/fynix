@@ -26,7 +26,7 @@ fn curve_of<T>(
     presence: Option<Presence<T>>,
     theme: &T,
 ) -> Option<Curve> {
-    presence.map(|pick| pick(theme))
+    presence.map(|select_curve| select_curve(theme))
 }
 
 /// Builds with `group` as the owner of the structural views made,
@@ -81,10 +81,10 @@ impl<B: Backend, T, K> Keyed<B, T, K> {
 }
 
 impl<B: Backend, T, K> Keyed<B, T, K> {
-    /// This, swapping its views over the curve `pick` selects from
-    /// the theme, such as `T::expand`, instead of at once.
-    pub fn presence(mut self, pick: fn(&T) -> Curve) -> Self {
-        self.presence = Some(pick);
+    /// This, swapping its views over the curve `select_curve` selects
+    /// from the theme, such as `T::expand`, instead of at once.
+    pub fn presence(mut self, select_curve: fn(&T) -> Curve) -> Self {
+        self.presence = Some(select_curve);
         self
     }
 }
@@ -186,14 +186,19 @@ where
         }
         let curve = curve_of(self.presence, theme);
         let old = self.child;
-        let left = mounted.leave(world, old, curve).then_some(old);
+        let leaving = mounted.leave(world, old, curve).then_some(old);
         mounted.drop_group(id);
-        let mut cx =
-            Cx::seeded(world, theme, mounted, &self.capture, id);
+        let mut cx = Cx::from_capture(
+            world,
+            theme,
+            mounted,
+            &self.capture,
+            id,
+        );
         let view = (self.build)(&next);
         self.child = build_in(&mut cx, self.container, id, view);
         drop(cx);
-        mounted.enter(world, self.child, left.as_slice(), curve);
+        mounted.enter(world, self.child, leaving.as_slice(), curve);
         self.last = next;
     }
 
@@ -229,10 +234,11 @@ impl<B: Backend, T, I, K> Each<B, T, I, K> {
 }
 
 impl<B: Backend, T, I, K> Each<B, T, I, K> {
-    /// This, animating rows in and out over the curve `pick` selects
-    /// from the theme, such as `T::expand`, instead of at once.
-    pub fn presence(mut self, pick: fn(&T) -> Curve) -> Self {
-        self.presence = Some(pick);
+    /// This, animating rows in and out over the curve `select_curve`
+    /// selects from the theme, such as `T::expand`, instead of at
+    /// once.
+    pub fn presence(mut self, select_curve: fn(&T) -> Curve) -> Self {
+        self.presence = Some(select_curve);
         self
     }
 }
@@ -317,7 +323,10 @@ where
                 build: self.build,
                 presence: self.presence,
                 container,
-                shown: rows.iter().map(|row| row.node).collect(),
+                child_order: rows
+                    .iter()
+                    .map(|row| row.node)
+                    .collect(),
                 rows,
                 capture,
             }),
@@ -335,13 +344,13 @@ struct EachEntry<B: Backend, T, I, K> {
     rows: Vec<Row<B, K>>,
     /// The container's children as last ordered: the rows, and the
     /// rows animating out where they were.
-    shown: Vec<B::Node>,
+    child_order: Vec<B::Node>,
     capture: Vec<ScopeEntry<B>>,
 }
 
 /// `live` in its order, with each node of `before` for which
 /// `leaving` returns true inserted after the node it followed there.
-fn keep_leaving<N: Copy + PartialEq>(
+fn merge_leaving<N: Copy + PartialEq>(
     before: &[N],
     mut live: Vec<N>,
     leaving: impl Fn(N) -> bool,
@@ -383,18 +392,18 @@ where
         let items = self.items.get(world);
         let curve = curve_of(self.presence, theme);
         // Rows still animating out keep their place among the rest.
-        self.shown.retain(|&node| {
+        self.child_order.retain(|&node| {
             mounted.is_leaving(node)
                 || self.rows.iter().any(|row| row.node == node)
         });
-        let before = self.shown.clone();
+        let before = self.child_order.clone();
 
         // Keys may repeat, so each old row is matched at most once.
         let mut old = mem::take(&mut self.rows)
             .into_iter()
             .map(Some)
             .collect::<Vec<_>>();
-        let kept = items
+        let matched = items
             .iter()
             .map(|item| {
                 let key = (self.key)(item);
@@ -404,20 +413,20 @@ where
                 old[at].take()
             })
             .collect::<Vec<_>>();
-        let mut left = Vec::new();
+        let mut leaving = Vec::new();
         for row in old.into_iter().flatten() {
             if mounted.leave(world, row.node, curve) {
-                left.push(row.node);
+                leaving.push(row.node);
             }
             mounted.drop_group(row.group);
         }
 
-        let mut cx = kept.iter().any(Option::is_none).then(|| {
-            Cx::seeded(world, theme, mounted, &self.capture, id)
+        let mut cx = matched.iter().any(Option::is_none).then(|| {
+            Cx::from_capture(world, theme, mounted, &self.capture, id)
         });
         let mut rows = Vec::with_capacity(items.len());
         let mut built = Vec::new();
-        for (item, kept) in items.iter().zip(kept) {
+        for (item, kept) in items.iter().zip(matched) {
             rows.push(match (kept, cx.as_mut()) {
                 (Some(row), _) => row,
                 (None, Some(cx)) => {
@@ -437,18 +446,18 @@ where
         }
         drop(cx);
         for node in built {
-            mounted.enter(world, node, &left, curve);
+            mounted.enter(world, node, &leaving, curve);
         }
 
         let live =
             rows.iter().map(|row| row.node).collect::<Vec<_>>();
-        let after = keep_leaving(&before, live, |node| {
+        let after = merge_leaving(&before, live, |node| {
             mounted.is_leaving(node)
         });
         if after != before {
             B::reorder(world, self.container, &after);
         }
-        self.shown = after;
+        self.child_order = after;
         self.rows = rows;
     }
 

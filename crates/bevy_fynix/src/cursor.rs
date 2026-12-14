@@ -40,7 +40,7 @@ impl Plugin for CursorPlugin {
 
 fn update_cursor(
     hover_map: Option<Res<HoverMap>>,
-    forced: Res<OverrideCursor>,
+    override_cursor: Res<OverrideCursor>,
     parents: Query<&ChildOf>,
     cursors: Query<&EntityCursor>,
     windows: Query<
@@ -52,7 +52,7 @@ fn update_cursor(
     mut commands: Commands,
 ) {
     let hovered = hover_map.as_deref().and_then(topmost);
-    let icon = forced.0.or_else(|| {
+    let icon = override_cursor.0.or_else(|| {
         hovered
             .and_then(|entity| cursor_for(entity, &parents, &cursors))
     });
@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn an_override_wins_over_the_hover_until_cleared() {
+    fn an_override_takes_precedence_over_the_hover_until_cleared() {
         let pointer =
             Some(CursorIcon::System(SystemCursorIcon::Pointer));
         let resize =

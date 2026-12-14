@@ -70,14 +70,16 @@ fn follows(follow: &FollowLog) -> bool {
 pub fn follow_from_bottom(
     follow: Res<FollowLog>,
     mut lists: Query<(&mut VirtualList, &ComputedNode)>,
-    mut shown: Local<bool>,
+    mut was_visible: Local<bool>,
 ) {
     for (mut list, node) in &mut lists {
-        let showing = node.size().y > 0.0;
-        if follow.0 && (follow.is_changed() || showing && !*shown) {
+        let visible = node.size().y > 0.0;
+        if follow.0
+            && (follow.is_changed() || visible && !*was_visible)
+        {
             list.scroll_to(usize::MAX);
         }
-        *shown = showing;
+        *was_visible = visible;
     }
 }
 
@@ -120,10 +122,9 @@ fn spans(
     let millis = index * 1000 / 60;
     let (minutes, seconds) = (millis / 60_000, millis % 60_000);
     // A spread of frame times that looks measured.
-    let mut mixed =
-        (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    mixed ^= mixed >> 31;
-    let took = 4.0 + (mixed % 1000) as f32 / 100.0;
+    let mut hash = (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    hash ^= hash >> 31;
+    let frame_ms = 4.0 + (hash % 1000) as f32 / 100.0;
     vec![
         Span::new(format!(
             "{minutes:02}:{:02}.{:03}  ",
@@ -132,10 +133,7 @@ fn spans(
         ))
         .color(dim),
         Span::new(format!("frame {index}")).color(body),
-        Span::new(format!("  {took:.2} ms")).color(if took > 13.0 {
-            slow
-        } else {
-            dim
-        }),
+        Span::new(format!("  {frame_ms:.2} ms"))
+            .color(if frame_ms > 13.0 { slow } else { dim }),
     ]
 }

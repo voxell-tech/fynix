@@ -22,12 +22,14 @@ use super::atom::{Atom, AtomBox, AtomHost};
 use super::frame::{Frame, FrameProps};
 use super::label::PatchWrap;
 use super::overlay::DrawnLayout;
-use crate::patch::{Paint, PatchInk, PatchOpacity, PatchScale};
+use crate::patch::{
+    Paint, PatchForeground, PatchOpacity, PatchScale,
+};
 use crate::prop::Prop;
 use crate::state::own_when;
 use crate::tokens::{SpacingTokens, TextTokens, Tone};
 use crate::transition::{blend_color, blend_f32};
-use crate::visual::faded;
+use crate::visual::with_opacity;
 use crate::{Bevy, Cx, Styled, View};
 
 /// Text in more than one style: a [`Text`] with a [`TextSpan`] under
@@ -55,7 +57,7 @@ pub struct Rich {
     #[elem(
         shown = Color,
         with = |tone, theme| theme.tone(tone),
-        patch = PatchSpanInk,
+        patch = PatchSpanColor,
         blend = blend_color
     )]
     pub tone: Prop<Tone>,
@@ -126,7 +128,7 @@ where
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Span {
     pub text: String,
-    pub look: Look,
+    pub style: SpanStyle,
     /// The atom this span stands for, when it is one. Its text and
     /// look are not used.
     pub atom: Option<Atom>,
@@ -138,7 +140,7 @@ pub struct Span {
 /// Colours are raw rather than a [`Tone`], for colours the theme has
 /// no role for, such as syntax colours.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Look {
+pub struct SpanStyle {
     /// The rich text's tone when `None`.
     pub color: Option<Color>,
     /// The rich text's font when `None`.
@@ -157,15 +159,15 @@ pub struct Look {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineColor {
     /// The span's text colour.
-    Ink,
-    Own(Color),
+    Text,
+    Custom(Color),
 }
 
 impl Span {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            look: Look::default(),
+            style: SpanStyle::default(),
             atom: None,
         }
     }
@@ -179,22 +181,22 @@ impl Span {
     }
 
     pub fn color(mut self, color: Color) -> Self {
-        self.look.color = Some(color);
+        self.style.color = Some(color);
         self
     }
 
     pub fn font(mut self, font: impl Into<FontSource>) -> Self {
-        self.look.font = Some(font.into());
+        self.style.font = Some(font.into());
         self
     }
 
     pub fn size(mut self, size: f32) -> Self {
-        self.look.size = Some(size);
+        self.style.size = Some(size);
         self
     }
 
     pub fn weight(mut self, weight: FontWeight) -> Self {
-        self.look.weight = Some(weight);
+        self.style.weight = Some(weight);
         self
     }
 
@@ -203,7 +205,7 @@ impl Span {
     }
 
     pub fn style(mut self, style: FontStyle) -> Self {
-        self.look.style = Some(style);
+        self.style.style = Some(style);
         self
     }
 
@@ -212,17 +214,17 @@ impl Span {
     }
 
     pub fn background(mut self, color: Color) -> Self {
-        self.look.background = Some(color);
+        self.style.background = Some(color);
         self
     }
 
     pub fn underline(mut self, color: LineColor) -> Self {
-        self.look.underline = Some(color);
+        self.style.underline = Some(color);
         self
     }
 
     pub fn strikethrough(mut self, color: LineColor) -> Self {
-        self.look.strikethrough = Some(color);
+        self.style.strikethrough = Some(color);
         self
     }
 }
@@ -251,7 +253,7 @@ struct SpanDefaults {
 }
 
 #[derive(Component)]
-struct Drawn(Look);
+struct AppliedStyle(SpanStyle);
 
 fn prepare(world: &mut World, node: Entity) {
     world.entity_mut(node).insert((
@@ -271,22 +273,24 @@ fn spans_of(world: &World, root: Entity) -> Vec<Entity> {
         .flatten()
         .copied()
         .filter(|&child| {
-            world.get::<Drawn>(child).is_some()
+            world.get::<AppliedStyle>(child).is_some()
                 || world.get::<AtomBox>(child).is_some()
         })
         .collect()
 }
 
-/// Whether `kid` can show `span` as it is, or by rewriting.
-fn fits(world: &World, kid: Entity, span: &Span) -> bool {
-    match (&span.atom, world.get::<AtomBox>(kid)) {
+/// Whether `child` can show `span` as it is, or by rewriting.
+fn can_reuse(world: &World, child: Entity, span: &Span) -> bool {
+    match (&span.atom, world.get::<AtomBox>(child)) {
         (Some(atom), Some(held)) => held.atom == *atom,
         (None, None) => true,
         _ => false,
     }
 }
 
-fn put<C: Component<Mutability = Mutable> + PartialEq>(
+fn insert_or_update<
+    C: Component<Mutability = Mutable> + PartialEq,
+>(
     entity: &mut EntityWorldMut,
     value: C,
 ) {
@@ -300,19 +304,21 @@ fn put<C: Component<Mutability = Mutable> + PartialEq>(
     }
 }
 
-fn put_or_take<C: Component<Mutability = Mutable> + PartialEq>(
+fn insert_or_remove<
+    C: Component<Mutability = Mutable> + PartialEq,
+>(
     entity: &mut EntityWorldMut,
     value: Option<C>,
 ) {
     match value {
-        Some(value) => put(entity, value),
+        Some(value) => insert_or_update(entity, value),
         None => {
             entity.remove::<C>();
         }
     }
 }
 
-fn mark<C: Component + Default>(
+fn set_marker<C: Component + Default>(
     entity: &mut EntityWorldMut,
     on: bool,
 ) {
@@ -358,21 +364,21 @@ impl ItalicFaces {
 /// own height for it, to a whole pixel. Lines a fraction of a pixel
 /// high round to rows one pixel apart, so a view of a few of them
 /// would change height by a pixel as it scrolled.
-pub(crate) fn whole_line(size: f32) -> f32 {
+pub(crate) fn rounded_line_height(size: f32) -> f32 {
     (size * 1.2).round()
 }
 
 fn line_height(size: f32) -> LineHeight {
-    LineHeight::Px(whole_line(size))
+    LineHeight::Px(rounded_line_height(size))
 }
 
-fn draw(
+fn apply_style(
     entity: &mut EntityWorldMut,
-    look: &Look,
+    look: &SpanStyle,
     defaults: &SpanDefaults,
     paint: Paint,
 ) {
-    let fade = |color| faded(color, paint.opacity);
+    let fade = |color| with_opacity(color, paint.opacity);
     let font =
         look.font.clone().unwrap_or_else(|| defaults.font.clone());
     let style = look.style.unwrap_or_default();
@@ -386,8 +392,8 @@ fn draw(
     // it, a line break among it, its line height, and a line of
     // breaks alone would have none.
     let line = if size < 1.0 { defaults.size } else { size };
-    put(entity, line_height(line));
-    put(
+    insert_or_update(entity, line_height(line));
+    insert_or_update(
         entity,
         TextFont {
             font,
@@ -397,9 +403,14 @@ fn draw(
             ..TextFont::default()
         },
     );
-    put(entity, TextColor(fade(look.color.unwrap_or(paint.ink))));
+    insert_or_update(
+        entity,
+        TextColor(fade(look.color.unwrap_or(paint.foreground))),
+    );
     match look.background {
-        Some(color) => put(entity, TextBackgroundColor(fade(color))),
+        Some(color) => {
+            insert_or_update(entity, TextBackgroundColor(fade(color)))
+        }
         // Bevy redraws a span when its background changes but not
         // when it is removed, so the colour is marked changed.
         None => {
@@ -410,16 +421,19 @@ fn draw(
             }
         }
     }
-    let line_ink = |line: Option<LineColor>| match line {
-        Some(LineColor::Own(color)) => Some(fade(color)),
-        Some(LineColor::Ink) | None => None,
+    let line_color = |line: Option<LineColor>| match line {
+        Some(LineColor::Custom(color)) => Some(fade(color)),
+        Some(LineColor::Text) | None => None,
     };
-    mark::<Underline>(entity, look.underline.is_some());
-    put_or_take(entity, line_ink(look.underline).map(UnderlineColor));
-    mark::<Strikethrough>(entity, look.strikethrough.is_some());
-    put_or_take(
+    set_marker::<Underline>(entity, look.underline.is_some());
+    insert_or_remove(
         entity,
-        line_ink(look.strikethrough).map(StrikethroughColor),
+        line_color(look.underline).map(UnderlineColor),
+    );
+    set_marker::<Strikethrough>(entity, look.strikethrough.is_some());
+    insert_or_remove(
+        entity,
+        line_color(look.strikethrough).map(StrikethroughColor),
     );
 }
 
@@ -450,63 +464,79 @@ impl Patch<Bevy, Spans> for PatchSpans {
         } else {
             &spans.0[..]
         };
-        let shown = spans_of(world, node);
-        // A kid that cannot show its span is despawned with every kid
-        // after it, so the kids spawned in their place stay in order.
-        let mut kept = shown.len();
+        let existing = spans_of(world, node);
+        // A child that cannot show its span is despawned with every
+        // child after it, so the children spawned in their place stay
+        // in order.
+        let mut reusable = existing.len();
         for (index, span) in spans.iter().enumerate() {
-            if index < kept && !fits(world, shown[index], span) {
-                for &kid in &shown[index..kept] {
-                    world.entity_mut(kid).despawn();
+            if index < reusable
+                && !can_reuse(world, existing[index], span)
+            {
+                for &child in &existing[index..reusable] {
+                    world.entity_mut(child).despawn();
                 }
-                kept = index;
+                reusable = index;
             }
             if let Some(atom) = &span.atom {
-                if index >= kept {
+                if index >= reusable {
                     world.spawn((
                         InlineBox::default(),
                         AtomBox::new(atom.clone()),
                         ChildOf(node),
                     ));
                 }
-            } else if index < kept {
-                let mut kid = world.entity_mut(shown[index]);
-                if let Some(mut text) = kid.get_mut::<TextSpan>()
+            } else if index < reusable {
+                let mut child = world.entity_mut(existing[index]);
+                if let Some(mut text) = child.get_mut::<TextSpan>()
                     && text.0 != span.text
                 {
                     text.0.clone_from(&span.text);
                 }
-                if let Some(mut drawn) = kid.get_mut::<Drawn>()
-                    && drawn.0 != span.look
+                if let Some(mut drawn) =
+                    child.get_mut::<AppliedStyle>()
+                    && drawn.0 != span.style
                 {
-                    drawn.0.clone_from(&span.look);
-                    draw(&mut kid, &span.look, &defaults, paint);
+                    drawn.0.clone_from(&span.style);
+                    apply_style(
+                        &mut child,
+                        &span.style,
+                        &defaults,
+                        paint,
+                    );
                 }
             } else {
-                let mut kid = world.spawn((
+                let mut child = world.spawn((
                     TextSpan(span.text.clone()),
-                    Drawn(span.look.clone()),
+                    AppliedStyle(span.style.clone()),
                     ChildOf(node),
                 ));
-                draw(&mut kid, &span.look, &defaults, paint);
+                apply_style(
+                    &mut child,
+                    &span.style,
+                    &defaults,
+                    paint,
+                );
             }
         }
-        for &kid in shown.get(spans.len()..kept).unwrap_or_default() {
-            world.entity_mut(kid).despawn();
+        for &child in
+            existing.get(spans.len()..reusable).unwrap_or_default()
+        {
+            world.entity_mut(child).despawn();
         }
     }
 }
 
-fn redraw(world: &mut World, root: Entity) {
+fn reapply_styles(world: &mut World, root: Entity) {
     let Some((defaults, paint)) = inherited(world, root) else {
         return;
     };
-    for kid in spans_of(world, root) {
-        let mut kid = world.entity_mut(kid);
+    for child in spans_of(world, root) {
+        let mut child = world.entity_mut(child);
         if let Some(look) =
-            kid.get::<Drawn>().map(|drawn| drawn.0.clone())
+            child.get::<AppliedStyle>().map(|drawn| drawn.0.clone())
         {
-            draw(&mut kid, &look, &defaults, paint);
+            apply_style(&mut child, &look, &defaults, paint);
         }
     }
 }
@@ -526,16 +556,19 @@ fn set_defaults(
         font.font = defaults.font;
         font.font_size = FontSize::Px(defaults.size);
     }
-    put(&mut world.entity_mut(root), line_height(defaults.size));
-    redraw(world, root);
+    insert_or_update(
+        &mut world.entity_mut(root),
+        line_height(defaults.size),
+    );
+    reapply_styles(world, root);
 }
 
-pub struct PatchSpanInk;
+pub struct PatchSpanColor;
 
-impl Patch<Bevy, Color> for PatchSpanInk {
+impl Patch<Bevy, Color> for PatchSpanColor {
     fn patch(world: &mut World, node: Entity, ink: &Color) {
-        PatchInk::patch(world, node, ink);
-        redraw(world, node);
+        PatchForeground::patch(world, node, ink);
+        reapply_styles(world, node);
     }
 }
 
@@ -544,7 +577,7 @@ pub struct PatchSpanOpacity;
 impl Patch<Bevy, f32> for PatchSpanOpacity {
     fn patch(world: &mut World, node: Entity, opacity: &f32) {
         PatchOpacity::patch(world, node, opacity);
-        redraw(world, node);
+        reapply_styles(world, node);
     }
 }
 
@@ -574,7 +607,7 @@ mod tests {
     use bevy::ecs::resource::Resource;
 
     use super::*;
-    use crate::tests::{Plain, app, kids};
+    use crate::tests::{Plain, app, children};
     use crate::tokens::MotionTokens;
     use crate::{ScopedExt, StateExt, hidden, mount, resource};
 
@@ -628,7 +661,7 @@ mod tests {
     fn editing_one_span_changes_only_its_components() {
         let mut app = app();
         let root = line(&mut app, words(4));
-        let spans = kids(&app, root);
+        let spans = children(&app, root);
         let before = spans
             .iter()
             .map(|&span| ticks(&app, span))
@@ -639,7 +672,7 @@ mod tests {
             Span::new("two ").color(Color::srgb(1.0, 0.0, 0.0));
         set_line(&mut app, edited);
 
-        assert_eq!(kids(&app, root), spans, "no span respawned");
+        assert_eq!(children(&app, root), spans, "no span respawned");
         for (index, &span) in spans.iter().enumerate() {
             let after = ticks(&app, span);
             if index == 2 {
@@ -670,31 +703,31 @@ mod tests {
     fn spans_are_spawned_and_despawned_only_at_the_end() {
         let mut app = app();
         let root = line(&mut app, words(3));
-        let first = kids(&app, root);
+        let first = children(&app, root);
 
         set_line(&mut app, words(5));
-        let grown = kids(&app, root);
+        let grown = children(&app, root);
         assert_eq!(grown.len(), 5);
         assert_eq!(grown[..3], first[..], "the first 3 kept");
         assert_eq!(text(&app, grown[4]), "w4 ");
 
         set_line(&mut app, Vec::new());
         assert_eq!(
-            kids(&app, root),
+            children(&app, root),
             [first[0]],
             "one empty span kept"
         );
         assert_eq!(text(&app, first[0]), "");
-        for &gone in &grown[1..] {
+        for &despawned in &grown[1..] {
             assert!(
-                app.world().get_entity(gone).is_err(),
+                app.world().get_entity(despawned).is_err(),
                 "despawned"
             );
         }
 
         set_line(&mut app, words(2));
-        assert_eq!(kids(&app, root)[0], first[0]);
-        assert_eq!(text(&app, kids(&app, root)[1]), "w1 ");
+        assert_eq!(children(&app, root)[0], first[0]);
+        assert_eq!(text(&app, children(&app, root)[1]), "w1 ");
     }
 
     fn chip(key: &str) -> Atom {
@@ -708,7 +741,7 @@ mod tests {
             vec![Span::new("x "), Span::atom(atom), Span::new(" y")]
         };
         let root = line(&mut app, spans(chip("a")));
-        let before = kids(&app, root);
+        let before = children(&app, root);
         let is_box = |app: &App, kid| {
             app.world().get::<InlineBox>(kid).is_some()
         };
@@ -718,7 +751,7 @@ mod tests {
 
         set_line(&mut app, spans(chip("b")));
 
-        let after = kids(&app, root);
+        let after = children(&app, root);
         assert_eq!(after.len(), 3);
         assert_eq!(after[0], before[0], "the span before it is kept");
         assert!(is_box(&app, after[1]));
@@ -730,11 +763,11 @@ mod tests {
     #[test]
     fn a_span_loses_what_its_look_no_longer_has() {
         let mut app = app();
-        let plated = Span::new("x")
+        let styled = Span::new("x")
             .background(Color::BLACK)
-            .underline(LineColor::Own(Color::WHITE));
-        let root = line(&mut app, vec![plated]);
-        let span = kids(&app, root)[0];
+            .underline(LineColor::Custom(Color::WHITE));
+        let root = line(&mut app, vec![styled]);
+        let span = children(&app, root)[0];
         assert!(
             app.world().get::<TextBackgroundColor>(span).is_some()
         );
@@ -742,7 +775,7 @@ mod tests {
 
         set_line(
             &mut app,
-            vec![Span::new("x").underline(LineColor::Ink)],
+            vec![Span::new("x").underline(LineColor::Text)],
         );
 
         let world = app.world();
@@ -752,12 +785,12 @@ mod tests {
     }
 
     #[derive(Resource)]
-    struct Shade(Tone);
+    struct ToneSource(Tone);
 
     #[test]
-    fn a_tone_transition_reaches_every_span_without_a_colour() {
+    fn a_tone_transition_applies_to_every_span_without_a_colour() {
         let mut app = app();
-        app.insert_resource(Shade(Tone::Body));
+        app.insert_resource(ToneSource(Tone::Body));
         let own = Color::srgb(0.0, 0.0, 1.0);
         let root = mount::<Plain>(
             app.world_mut(),
@@ -766,13 +799,13 @@ mod tests {
                 Span::new("b ").color(own),
                 Span::new("c"),
             ])
-            .tone(resource::<Shade, _>(|shade| shade.0))
+            .tone(resource::<ToneSource, _>(|shade| shade.0))
             .transition(Plain::interact),
         );
-        let spans = kids(&app, root);
+        let spans = children(&app, root);
         assert_eq!(color(&app, spans[0]), Color::WHITE);
 
-        app.world_mut().resource_mut::<Shade>().0 = Tone::Accent;
+        app.world_mut().resource_mut::<ToneSource>().0 = Tone::Accent;
         app.update();
         let orange = Color::srgb(1.0, 0.5, 0.0);
         let midway = color(&app, root);
@@ -795,16 +828,18 @@ mod tests {
     fn opacity_fades_every_span_and_its_background() {
         let mut app = app();
         let own = Color::srgb(0.0, 0.0, 1.0);
-        let plate = Color::srgb(0.2, 0.2, 0.2);
+        let background_color = Color::srgb(0.2, 0.2, 0.2);
         let root = mount::<Plain>(
             app.world_mut(),
             rich(vec![
                 Span::new("a "),
-                Span::new("b ").color(own).background(plate),
+                Span::new("b ")
+                    .color(own)
+                    .background(background_color),
             ])
             .opacity(0.25),
         );
-        let spans = kids(&app, root);
+        let spans = children(&app, root);
 
         assert_eq!(
             color(&app, spans[0]),
@@ -813,17 +848,19 @@ mod tests {
         assert_eq!(color(&app, spans[1]), own.with_alpha(0.25));
         let background =
             app.world().get::<TextBackgroundColor>(spans[1]).unwrap();
-        assert_eq!(background.0, plate.with_alpha(0.25));
+        assert_eq!(background.0, background_color.with_alpha(0.25));
 
         let hidden = mount::<Plain>(
             app.world_mut(),
             rich(vec![
                 Span::new("a "),
-                Span::new("b").color(own).background(plate),
+                Span::new("b")
+                    .color(own)
+                    .background(background_color),
             ])
             .appear::<Plain>(hidden),
         );
-        let spans = kids(&app, hidden);
+        let spans = children(&app, hidden);
         for &span in &spans {
             assert_eq!(
                 color(&app, span).alpha(),
@@ -838,16 +875,17 @@ mod tests {
         assert_eq!(color(&app, spans[1]), own, "faded in");
         let background =
             app.world().get::<TextBackgroundColor>(spans[1]).unwrap();
-        assert_eq!(background.0, plate, "faded in");
+        assert_eq!(background.0, background_color, "faded in");
     }
 
     #[derive(Resource)]
-    struct Face(f32, &'static str);
+    struct RootFont(f32, &'static str);
 
     #[test]
-    fn the_root_font_and_size_reach_spans_with_none_of_their_own() {
+    fn the_root_font_and_size_apply_to_spans_with_none_of_their_own()
+    {
         let mut app = app();
-        app.insert_resource(Face(9.0, "Root"));
+        app.insert_resource(RootFont(9.0, "Root"));
         let root = mount::<Plain>(
             app.world_mut(),
             rich(vec![
@@ -856,12 +894,12 @@ mod tests {
                     .size(20.0)
                     .font(FontSource::family("Own")),
             ])
-            .size(resource::<Face, _>(|face| face.0))
-            .font(resource::<Face, _>(|face| {
+            .size(resource::<RootFont, _>(|face| face.0))
+            .font(resource::<RootFont, _>(|face| {
                 FontSource::family(face.1)
             })),
         );
-        let spans = kids(&app, root);
+        let spans = children(&app, root);
         let font = |span| app.world().get::<TextFont>(span).unwrap();
 
         assert_eq!(font(spans[0]).font_size, FontSize::Px(9.0));
@@ -869,7 +907,8 @@ mod tests {
         assert_eq!(font(spans[1]).font_size, FontSize::Px(20.0));
         assert_eq!(font(spans[1]).font, FontSource::family("Own"));
 
-        *app.world_mut().resource_mut::<Face>() = Face(12.0, "Next");
+        *app.world_mut().resource_mut::<RootFont>() =
+            RootFont(12.0, "Next");
         app.update();
         let font = |span| app.world().get::<TextFont>(span).unwrap();
         assert_eq!(font(spans[0]).font_size, FontSize::Px(12.0));

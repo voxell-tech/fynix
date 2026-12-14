@@ -44,9 +44,9 @@ pub fn slider(value: Binding<f32>) -> Slider {
 }
 
 impl Slider {
-    /// This, from `least` at the left end to `most` at the right.
-    pub fn range(mut self, least: f32, most: f32) -> Self {
-        self.range = (least, most);
+    /// This, from `min` at the left end to `max` at the right.
+    pub fn range(mut self, min: f32, max: f32) -> Self {
+        self.range = (min, max);
         self
     }
 }
@@ -60,7 +60,7 @@ impl FrameProps for Slider {
 /// On a [`Slider`]'s node: its ends, how wide its thumb is and what
 /// runs when it is slid.
 #[derive(Component)]
-struct Slides {
+struct SliderConfig {
     range: (f32, f32),
     thumb: f32,
     on_change: Option<Write<f32>>,
@@ -68,13 +68,13 @@ struct Slides {
 
 /// On a [`Slider`]'s node: how far along its value is, from 0 to 1.
 #[derive(Component, Clone, Copy, PartialEq)]
-struct Along(f32);
+struct NormalizedValue(f32);
 
-/// How far along a track `wide`, whose left edge is at `left`, the
+/// How far along a track `width`, whose left edge is at `left`, the
 /// middle of a thumb `thumb` wide is when it is at `x`.
-fn along(x: f32, left: f32, wide: f32, thumb: f32) -> f32 {
-    let travel = (wide - thumb).max(1.0);
-    ((x - left - thumb / 2.0) / travel).clamp(0.0, 1.0)
+fn normalized_at(x: f32, left: f32, width: f32, thumb: f32) -> f32 {
+    let usable_width = (width - thumb).max(1.0);
+    ((x - left - thumb / 2.0) / usable_width).clamp(0.0, 1.0)
 }
 
 /// Calls the `on_change` of the slider `node` with the value under a
@@ -82,7 +82,11 @@ fn along(x: f32, left: f32, wide: f32, thumb: f32) -> f32 {
 fn slide_to(
     node: Entity,
     x: f32,
-    tracks: &Query<(&Slides, &ComputedNode, &UiGlobalTransform)>,
+    tracks: &Query<(
+        &SliderConfig,
+        &ComputedNode,
+        &UiGlobalTransform,
+    )>,
     commands: &mut Commands,
 ) {
     let Ok((slides, computed, at)) = tracks.get(node) else {
@@ -90,28 +94,29 @@ fn slide_to(
     };
     let scale = computed.inverse_scale_factor();
     let (_, _, centre) = at.to_scale_angle_translation();
-    let wide = computed.size().x * scale;
-    let left = centre.x * scale - wide / 2.0;
-    let (least, most) = slides.range;
-    let value =
-        least + (most - least) * along(x, left, wide, slides.thumb);
+    let width = computed.size().x * scale;
+    let left = centre.x * scale - width / 2.0;
+    let (min, max) = slides.range;
+    let value = min
+        + (max - min) * normalized_at(x, left, width, slides.thumb);
     commands.queue(move |world: &mut World| {
         let Some(handler) = world
-            .get_mut::<Slides>(node)
+            .get_mut::<SliderConfig>(node)
             .and_then(|mut slides| slides.on_change.take())
         else {
             return;
         };
         handler(world, value);
-        if let Some(mut slides) = world.get_mut::<Slides>(node) {
+        if let Some(mut slides) = world.get_mut::<SliderConfig>(node)
+        {
             slides.on_change = Some(handler);
         }
     });
 }
 
-fn pressed(
+fn on_press(
     mut press: On<PointerPress>,
-    tracks: Query<(&Slides, &ComputedNode, &UiGlobalTransform)>,
+    tracks: Query<(&SliderConfig, &ComputedNode, &UiGlobalTransform)>,
     mut commands: Commands,
 ) {
     if press.button != PointerButton::Primary {
@@ -122,9 +127,9 @@ fn pressed(
     slide_to(press.event_target(), x, &tracks, &mut commands);
 }
 
-fn dragged(
+fn on_drag(
     mut drag: On<PointerDrag>,
-    tracks: Query<(&Slides, &ComputedNode, &UiGlobalTransform)>,
+    tracks: Query<(&SliderConfig, &ComputedNode, &UiGlobalTransform)>,
     mut commands: Commands,
 ) {
     if drag.button != PointerButton::Primary {
@@ -142,8 +147,8 @@ where
 {
     cx.set::<Frame>(|frame, theme: &T| {
         frame
-            .width(px(theme.row() * 6.0))
-            .height(px(theme.row()))
+            .width(px(theme.row_height() * 6.0))
+            .height(px(theme.row_height()))
             .shrink(0.0)
             .align(AlignItems::Center)
     });
@@ -155,79 +160,82 @@ where
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let theme = cx.theme();
-        let row = theme.row();
+        let row = theme.row_height();
         let groove = (row / 7.0).round().max(2.0);
         let thumb = ((row * 0.36).round(), (row * 0.64).round());
-        let (well, accent, edge) =
-            (theme.groove(), theme.accent(), theme.edge());
-        let (least, most) = self.range;
+        let (groove_fill, accent, border_color) =
+            (theme.slider_track(), theme.accent(), theme.edge());
+        let (min, max) = self.range;
         // Signed, so a range that decreases from left to right fills
         // the same way a press on it maps to a value.
-        let span = most - least;
+        let span = max - min;
         cx.scope(|cx| {
             cx.defaults(|cx| cx.root(defaults));
             let node = cx.build(self.frame);
             cx.world
                 .entity_mut(node)
                 .insert((
-                    Slides {
+                    SliderConfig {
                         range: self.range,
                         thumb: thumb.0,
                         on_change: Some(self.on_change),
                     },
-                    Along(0.0),
+                    NormalizedValue(0.0),
                     EntityCursor(SystemCursorIcon::Pointer),
                 ))
-                .observe(pressed)
-                .observe(dragged);
+                .observe(on_press)
+                .observe(on_drag);
             cx.effect(
                 node,
                 self.value,
                 move |world, node, &value| {
-                    let to = Along(if span == 0.0 {
+                    let to = NormalizedValue(if span == 0.0 {
                         0.0
                     } else {
-                        ((value - least) / span).clamp(0.0, 1.0)
+                        ((value - min) / span).clamp(0.0, 1.0)
                     });
                     if let Ok(mut entity) = world.get_entity_mut(node)
-                        && entity.get::<Along>() != Some(&to)
+                        && entity.get::<NormalizedValue>()
+                            != Some(&to)
                     {
                         entity.insert(to);
                     }
                 },
             );
-            let share = move |along: Option<&Along>| {
-                along.map_or(0.0, |along| along.0) * 100.0
-            };
-            let middle = move |tall: f32| px((row - tall) / 2.0);
+            let fill_percent =
+                move |along: Option<&NormalizedValue>| {
+                    along.map_or(0.0, |along| along.0) * 100.0
+                };
+            let centered_top =
+                move |height: f32| px((row - height) / 2.0);
             cx.under(node, |cx| {
                 cx.build(
                     frame()
                         .width(percent(100.0))
                         .height(px(groove))
                         .radius(groove / 2.0)
-                        .fill(well)
+                        .fill(groove_fill)
                         .border(1.0)
-                        .border_color(edge),
+                        .border_color(border_color),
                 );
                 cx.build(
                     frame()
                         .position(PositionType::Absolute)
                         .inset(UiRect {
                             left: px(0.0),
-                            top: middle(groove),
+                            top: centered_top(groove),
                             ..UiRect::all(Val::Auto)
                         })
-                        .width(component::<Along, _>(
+                        .width(component::<NormalizedValue, _>(
                             node,
-                            move |along| percent(share(along)),
+                            move |along| percent(fill_percent(along)),
                         ))
                         .height(px(groove))
                         .radius(groove / 2.0)
                         .fill(accent),
                 );
                 // The thumb travels the track less its own width.
-                let travel = cx.build(
+                let thumb_track = cx.build(
                     frame().position(PositionType::Absolute).inset(
                         UiRect {
                             right: px(thumb.0),
@@ -235,15 +243,17 @@ where
                         },
                     ),
                 );
-                cx.under(travel, |cx| {
+                cx.under(thumb_track, |cx| {
                     cx.build(
                         frame()
                             .position(PositionType::Absolute)
-                            .inset(component::<Along, _>(
+                            .inset(component::<NormalizedValue, _>(
                                 node,
                                 move |along| UiRect {
-                                    left: percent(share(along)),
-                                    top: middle(thumb.1),
+                                    left: percent(fill_percent(
+                                        along,
+                                    )),
+                                    top: centered_top(thumb.1),
                                     ..UiRect::all(Val::Auto)
                                 },
                             ))
@@ -303,15 +313,19 @@ mod tests {
     }
 
     #[test]
-    fn a_press_asks_for_the_value_under_the_pointer() {
+    fn a_press_requests_the_value_under_the_pointer() {
         let mut app = tests::app();
         app.insert_resource(Level(0.25));
         let node = mounted(&mut app, (0.0, 1.0));
-        let thumb = app.world().get::<Slides>(node).unwrap().thumb;
+        let thumb =
+            app.world().get::<SliderConfig>(node).unwrap().thumb;
 
         // The middle of the track is half, wherever it was before.
         assert_eq!(press(&mut app, node, 180.0), 0.5);
-        assert_eq!(app.world().get::<Along>(node).unwrap().0, 0.5);
+        assert_eq!(
+            app.world().get::<NormalizedValue>(node).unwrap().0,
+            0.5
+        );
         // The thumb's middle is half its width in from either end.
         assert_eq!(press(&mut app, node, 100.0 + thumb / 2.0), 0.0);
         assert_eq!(press(&mut app, node, 260.0 - thumb / 2.0), 1.0);
@@ -324,20 +338,29 @@ mod tests {
         let node = mounted(&mut app, (10.0, 20.0));
         app.update();
 
-        assert_eq!(app.world().get::<Along>(node).unwrap().0, 0.5);
+        assert_eq!(
+            app.world().get::<NormalizedValue>(node).unwrap().0,
+            0.5
+        );
         assert_eq!(press(&mut app, node, 900.0), 20.0);
         assert_eq!(press(&mut app, node, 0.0), 10.0);
     }
 
     #[test]
-    fn a_range_that_falls_fills_as_far_as_its_value() {
+    fn a_decreasing_range_fills_up_to_its_value() {
         let mut app = tests::app();
         app.insert_resource(Level(0.75));
         let node = mounted(&mut app, (1.0, 0.0));
         app.update();
 
-        assert_eq!(app.world().get::<Along>(node).unwrap().0, 0.25);
+        assert_eq!(
+            app.world().get::<NormalizedValue>(node).unwrap().0,
+            0.25
+        );
         assert_eq!(press(&mut app, node, 900.0), 0.0);
-        assert_eq!(app.world().get::<Along>(node).unwrap().0, 1.0);
+        assert_eq!(
+            app.world().get::<NormalizedValue>(node).unwrap().0,
+            1.0
+        );
     }
 }

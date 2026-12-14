@@ -84,7 +84,7 @@ impl TextTokens for Plain {
             | Tone::Info
             | Tone::Attention
             | Tone::Reference
-            | Tone::Rest
+            | Tone::Neutral
             | Tone::OnSolid
             | Tone::SuccessText
             | Tone::MergedText
@@ -128,7 +128,7 @@ impl SpacingTokens for Plain {
         6.0
     }
 
-    fn row(&self) -> f32 {
+    fn row_height(&self) -> f32 {
         20.0
     }
 
@@ -192,7 +192,7 @@ fn propagate_visibility(
     for (node, mut inherited) in &mut nodes {
         // The nearest of it and its ancestors that is not inherited
         // determines it, and with none it is visible.
-        let shown = core::iter::once(node)
+        let visible = core::iter::once(node)
             .chain(parents.iter_ancestors(node))
             .find_map(|up| match visibilities.get(up) {
                 Ok(Visibility::Hidden) => Some(false),
@@ -200,7 +200,7 @@ fn propagate_visibility(
                 _ => None,
             })
             .unwrap_or(true);
-        inherited.set_if_neq(if shown {
+        inherited.set_if_neq(if visible {
             InheritedVisibility::VISIBLE
         } else {
             InheritedVisibility::HIDDEN
@@ -209,7 +209,7 @@ fn propagate_visibility(
 }
 
 /// The nodes directly under `node`, in order.
-pub fn kids(app: &App, node: Entity) -> Vec<Entity> {
+pub fn children(app: &App, node: Entity) -> Vec<Entity> {
     app.world()
         .get::<Children>(node)
         .map(|children| children.iter().collect())
@@ -228,11 +228,11 @@ pub fn hover(app: &mut App, node: Entity, on: bool) {
 }
 
 /// Sends the event picking sends for `button` going down at `at` on
-/// `on`, which bubbles up from it as a real one does. Nothing else
-/// reacts to it but what listens for it.
+/// `target`, which bubbles up from it as a real one does. Nothing
+/// else reacts to it but what listens for it.
 pub fn pointer_press(
     app: &mut App,
-    on: Entity,
+    target: Entity,
     button: PointerButton,
     at: Vec2,
 ) {
@@ -245,7 +245,7 @@ pub fn pointer_press(
     };
     let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
     app.world_mut().trigger(PointerPress {
-        entity: on,
+        entity: target,
         pointer: Pointer::new(PointerId::Mouse, location),
         button,
         hit,
@@ -253,9 +253,9 @@ pub fn pointer_press(
     });
 }
 
-/// Triggers a wheel scroll of `lines` notches over `on`, down when
-/// negative, as picking reports it.
-pub fn wheel(app: &mut App, on: Entity, lines: f32) {
+/// Triggers a wheel scroll of `lines` notches over `target`, down
+/// when negative, as picking reports it.
+pub fn wheel(app: &mut App, target: Entity, lines: f32) {
     let location = Location {
         target: NormalizedRenderTarget::None {
             width: 800,
@@ -264,7 +264,7 @@ pub fn wheel(app: &mut App, on: Entity, lines: f32) {
         position: Vec2::ZERO,
     };
     app.world_mut().trigger(PointerScroll {
-        entity: on,
+        entity: target,
         pointer: Pointer::new(PointerId::Mouse, location),
         unit: MouseScrollUnit::Line,
         x: 0.0,

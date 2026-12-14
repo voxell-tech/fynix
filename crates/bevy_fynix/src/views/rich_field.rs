@@ -46,13 +46,13 @@ use mark::Marking;
 pub use mark::{Mark, MarkKind};
 use parley::editing::Selection;
 use parley::{Brush, Layout};
-use scroll::{MaxLines, Seen};
+use scroll::{CaretReveal, MaxLines};
 
 use super::atom::{Atom, AtomBox};
 use super::field::defaults;
 use super::frame::{Frame, FrameProps, frame};
 use super::label::label;
-use super::overlay::{DrawnLayout, keep_drawn};
+use super::overlay::{DrawnLayout, sync_drawn_layout};
 use super::rich::{Span, rich};
 use super::text_input::call;
 use crate::cursor::EntityCursor;
@@ -72,15 +72,15 @@ pub(crate) fn plugin(app: &mut App) {
             Update,
             (
                 apply.in_set(crate::FynixSystems::Prepare),
-                (notify, scroll::cap)
-                    .in_set(crate::FynixSystems::Settle),
+                (notify, scroll::limit_height)
+                    .in_set(crate::FynixSystems::PostMount),
             ),
         )
         .add_systems(
             PostUpdate,
             (scroll::reveal, paint::paint, paint::ime_window)
                 .chain()
-                .after(keep_drawn),
+                .after(sync_drawn_layout),
         );
 }
 
@@ -116,7 +116,7 @@ pub struct RichField {
     selection: Selection,
     /// A requested caret, which the layout has yet to show: the
     /// selection until the layout catches up.
-    at: Option<usize>,
+    requested_caret: Option<usize>,
     pending: Vec<Edit>,
     /// A paste the clipboard has yet to return, which the pending
     /// edits wait for.
@@ -131,18 +131,18 @@ pub struct RichField {
     version: u64,
     notified: u64,
     caret: Entity,
-    selected: Vec<Entity>,
+    selection_shapes: Vec<Entity>,
     caret_color: Color,
     selection_color: Color,
     /// When the caret last moved, for it to blink from.
-    active: Duration,
+    caret_moved_at: Duration,
     /// Where the caret was when the view last scrolled to show it.
-    seen: Option<Seen>,
+    last_revealed: Option<CaretReveal>,
     /// Where the pointer last pressed in the window, and how many
     /// presses in a row it was.
     last_press: Option<(Vec2, usize)>,
     /// The keys the field leaves to what it is in.
-    passed: Vec<Key>,
+    passthrough_keys: Vec<Key>,
     /// What returns the marks of the text, if anything does.
     marking: Option<Marking>,
     /// The marks of the content as it is now.
@@ -161,7 +161,7 @@ impl RichField {
         Self {
             content: Content::new(pieces),
             selection: Selection::default(),
-            at: None,
+            requested_caret: None,
             pending: Vec::new(),
             paste: None,
             preedit: None,
@@ -170,13 +170,13 @@ impl RichField {
             version: 0,
             notified: 0,
             caret: Entity::PLACEHOLDER,
-            selected: Vec::new(),
+            selection_shapes: Vec::new(),
             caret_color: Color::WHITE,
             selection_color: Color::NONE,
-            active: Duration::ZERO,
-            seen: None,
+            caret_moved_at: Duration::ZERO,
+            last_revealed: None,
             last_press: None,
-            passed: Vec::new(),
+            passthrough_keys: Vec::new(),
             marking: None,
             marks: Vec::new(),
             drawn: Vec::new(),
@@ -188,11 +188,11 @@ impl RichField {
     /// notified, and the marks are requested again.
     fn changed(&mut self) {
         self.version += 1;
-        self.remark();
+        self.refresh_marks();
     }
 
     /// Requests the marks of the content as it is now.
-    fn remark(&mut self) {
+    fn refresh_marks(&mut self) {
         self.marks =
             self.marking.as_ref().map_or_else(Vec::new, |marking| {
                 mark::marks_of(marking, self.content.text())
@@ -203,7 +203,7 @@ impl RichField {
     /// Draws the marks as the focus and the selection now require.
     fn redraw(&mut self) {
         let selected = self.focused.then(|| self.selected());
-        let drawn = mark::drawn(&self.marks, selected);
+        let drawn = mark::visible_marks(&self.marks, selected);
         if drawn != self.drawn {
             self.drawn = drawn;
         }
@@ -212,7 +212,7 @@ impl RichField {
     /// The bytes selected, or where the caret is.
     fn selected(&self) -> Range<usize> {
         let len = self.content.len();
-        let range = match self.at {
+        let range = match self.requested_caret {
             Some(at) => at..at,
             None => self.selection.text_range(),
         };
@@ -221,7 +221,7 @@ impl RichField {
 
     /// The marks drawn along the lines, a bar or a fill, in bytes of
     /// the layout, which contains the preedit at the caret.
-    fn laid_marks(&self) -> Vec<Mark> {
+    fn marks_in_layout(&self) -> Vec<Mark> {
         let mut marks = self
             .marks
             .iter()
@@ -233,10 +233,10 @@ impl RichField {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let Some(typing) = &self.preedit else {
+        let Some(preedit) = &self.preedit else {
             return marks;
         };
-        let (at, len) = (self.caret_index(), typing.len());
+        let (at, len) = (self.caret_index(), preedit.len());
         for mark in &mut marks {
             let Range { start, end } = &mut mark.range;
             // The preedit is before a mark that starts at it.
@@ -280,7 +280,7 @@ impl RichField {
         pieces: impl IntoIterator<Item = Piece>,
     ) {
         self.content = Content::new(pieces);
-        self.at = Some(self.content.len());
+        self.requested_caret = Some(self.content.len());
         self.changed();
         self.pending.clear();
         self.paste = None;
@@ -318,8 +318,8 @@ impl RichField {
     /// The byte of [`Plain::text`] the caret is at, while nothing is
     /// selected and no input method is composing.
     pub fn caret(&self) -> Option<usize> {
-        let collapsed =
-            self.at.is_some() || self.selection.is_collapsed();
+        let collapsed = self.requested_caret.is_some()
+            || self.selection.is_collapsed();
         if !collapsed || self.preedit.is_some() {
             return None;
         }
@@ -332,16 +332,16 @@ impl RichField {
     /// receives every key while it composes, since Enter and the
     /// arrows pick among its candidates.
     pub fn pass_keys(&mut self, keys: impl IntoIterator<Item = Key>) {
-        self.passed = keys.into_iter().collect();
+        self.passthrough_keys = keys.into_iter().collect();
     }
 
     /// Whether there is nothing to show but a placeholder.
-    fn is_blank(&self) -> bool {
+    fn shows_placeholder(&self) -> bool {
         self.content.is_empty() && self.preedit.is_none()
     }
 
     fn caret_index(&self) -> usize {
-        self.at
+        self.requested_caret
             .unwrap_or_else(|| self.selection.focus().index())
             .min(self.content.len())
     }
@@ -350,7 +350,7 @@ impl RichField {
         let preedit = self
             .preedit
             .as_deref()
-            .map(|typing| (self.caret_index(), typing));
+            .map(|preedit| (self.caret_index(), preedit));
         self.content.spans(preedit, &self.drawn)
     }
 
@@ -382,7 +382,7 @@ pub struct RichFieldView {
     placeholder: Prop<String>,
     enter: Enter,
     max_lines: Option<usize>,
-    start: Vec<Piece>,
+    initial_content: Vec<Piece>,
     on_change: Option<Handler>,
     on_submit: Option<Handler>,
     marking: Option<Marking>,
@@ -395,7 +395,7 @@ pub fn rich_field() -> RichFieldView {
         placeholder: Prop::Unset,
         enter: Enter::default(),
         max_lines: None,
-        start: Vec::new(),
+        initial_content: Vec::new(),
         on_change: None,
         on_submit: None,
         marking: None,
@@ -433,7 +433,7 @@ impl RichFieldView {
         mut self,
         pieces: impl IntoIterator<Item = Piece>,
     ) -> Self {
-        self.start = pieces.into_iter().collect();
+        self.initial_content = pieces.into_iter().collect();
         self
     }
 
@@ -498,22 +498,24 @@ where
                     cx.set::<Frame>(|frame, theme: &T| {
                         let line =
                             (theme.body_size() * LINE_HEIGHT).round();
-                        let above = ((theme.row() - line - 2.0)
-                            / 2.0)
-                            .max(0.0);
+                        let vertical_padding =
+                            ((theme.row_height() - line - 2.0) / 2.0)
+                                .max(0.0);
                         frame.padding(UiRect::axes(
                             px(theme.gap()),
-                            px(above),
+                            px(vertical_padding),
                         ))
                     });
                 });
             });
             let root = cx.build(self.frame);
-            let mut field =
-                RichField::new(Entity::PLACEHOLDER, self.start);
+            let mut field = RichField::new(
+                Entity::PLACEHOLDER,
+                self.initial_content,
+            );
             field.enter = self.enter;
             field.marking = self.marking;
-            field.remark();
+            field.refresh_marks();
             let theme = cx.theme();
             field.caret_color = theme.tone(Tone::Body);
             field.selection_color = theme.selection();
@@ -549,10 +551,11 @@ where
             if let Some(mut node) = cx.world.get_mut::<Node>(text) {
                 node.flex_shrink = 0.0;
             }
-            let blank = component::<RichField, _>(root, |field| {
-                field.is_some_and(RichField::is_blank)
-            })
-            .map(|blank| if blank { 1.0 } else { 0.0 });
+            let placeholder_opacity =
+                component::<RichField, _>(root, |field| {
+                    field.is_some_and(RichField::shows_placeholder)
+                })
+                .map(|blank| if blank { 1.0 } else { 0.0 });
             cx.under(body, |cx| {
                 let holder = cx.build(
                     frame().position(PositionType::Absolute).inset(
@@ -567,7 +570,7 @@ where
                     cx.build(
                         label(self.placeholder)
                             .tone(Tone::Faint)
-                            .opacity(blank),
+                            .opacity(placeholder_opacity),
                     )
                 });
             });
@@ -578,7 +581,7 @@ where
             if let Some(mut field) = entity.get_mut::<RichField>() {
                 field.text = text;
                 field.caret = caret;
-                field.selected = shapes;
+                field.selection_shapes = shapes;
                 field.notified = field.version;
             }
             entity.insert((
@@ -589,8 +592,8 @@ where
                 .observe(input::key)
                 .observe(input::press)
                 .observe(input::drag)
-                .observe(input::gained)
-                .observe(input::lost);
+                .observe(input::focus_gained)
+                .observe(input::focus_lost);
             if let Some(on_change) = self.on_change {
                 entity.insert(OnChange(on_change));
             }
@@ -637,7 +640,7 @@ fn notify(
 fn apply(
     mut fields: Query<&mut RichField>,
     texts: Query<(&DrawnLayout, &TextLayoutInfo)>,
-    chips: Query<&AtomBox>,
+    atom_boxes: Query<&AtomBox>,
     mut clipboard: Option<ResMut<Clipboard>>,
     time: Option<Res<Time<Real>>>,
     // The system clipboard is read and written on the main thread
@@ -645,28 +648,29 @@ fn apply(
     _main_thread: NonSendMarker,
 ) {
     for mut field in &mut fields {
-        let waiting = field.bypass_change_detection();
-        if let Some(read) = waiting.paste.as_mut() {
+        let untracked = field.bypass_change_detection();
+        if let Some(read) = untracked.paste.as_mut() {
             let result = read.poll_result();
             if matches!(read, ClipboardRead::Pending(_)) {
                 continue;
             }
-            waiting.paste = None;
+            untracked.paste = None;
             if let Some(Ok(text)) = result
                 && !text.is_empty()
             {
-                waiting
-                    .pending
-                    .insert(0, Edit::Insert(edit::pasted(&text)));
+                untracked.pending.insert(
+                    0,
+                    Edit::Insert(edit::normalize_line_breaks(&text)),
+                );
             }
         }
         if field.bypass_change_detection().pending.is_empty() {
             continue;
         }
-        let Ok((block, info)) = texts.get(field.text) else {
+        let Ok((drawn_layout, info)) = texts.get(field.text) else {
             continue;
         };
-        let layout = &block.0;
+        let layout = &drawn_layout.0;
         if field.is_stale(layout) {
             continue;
         }
@@ -674,10 +678,12 @@ fn apply(
             .inline_boxes
             .iter()
             .map(|(entity, _, rect)| {
-                chips.get(*entity).map_or(*rect, |held| held.chip)
+                atom_boxes
+                    .get(*entity)
+                    .map_or(*rect, |atom_box| atom_box.view_rect)
             })
             .collect::<Vec<Rect>>();
-        field.active = time
+        field.caret_moved_at = time
             .as_ref()
             .map_or(Duration::ZERO, |time| time.elapsed());
         while !field.pending.is_empty() {
@@ -701,7 +707,7 @@ mod tests {
     use bevy::ecs::world::World;
 
     #[test]
-    fn edits_reach_the_clipboard_on_the_main_thread_alone() {
+    fn edits_access_the_clipboard_on_the_main_thread_only() {
         let mut system = IntoSystem::into_system(super::apply);
         system.initialize(&mut World::new());
         assert!(!system.is_send());

@@ -56,10 +56,10 @@ pub fn play(
             *logged -= frames as f32 / 60.0;
         }
     }
-    let there = 1.0 - (2.0 * clip.time / DURATION - 1.0).abs();
-    let eased = ease(easing.0, there);
+    let progress = 1.0 - (2.0 * clip.time / DURATION - 1.0).abs();
+    let eased = ease(easing.0, progress);
     pose.set_if_neq(Pose {
-        left: shape.x + shape.travel * eased,
+        left: shape.x + shape.distance * eased,
         top: shape.y,
         scale: 1.0 + 0.15 * eased,
     });
@@ -87,7 +87,9 @@ pub fn viewport() -> AnyView<Bevy, Monokai> {
         .bold(true)
         .wrap(false),))
         .position(PositionType::Absolute)
-        .inset(resource::<Pose, _>(|pose| at(pose.left, pose.top)))
+        .inset(resource::<Pose, _>(|pose| {
+            top_left_inset(pose.left, pose.top)
+        }))
         .scale(resource::<Pose, _>(|pose| pose.scale))
         .width(resource::<Shape, _>(|shape| px(shape.size)))
         .height(resource::<Shape, _>(|shape| px(shape.size)))
@@ -107,9 +109,9 @@ pub fn viewport() -> AnyView<Bevy, Monokai> {
             .position(PositionType::Absolute)
             .inset(resource::<Shape, _>(|shape| {
                 let middle = shape.size / 2.0;
-                at(shape.x + middle, shape.y + middle)
+                top_left_inset(shape.x + middle, shape.y + middle)
             }))
-            .width(resource::<Shape, _>(|shape| px(shape.travel)))
+            .width(resource::<Shape, _>(|shape| px(shape.distance)))
             .height(px(1.0))
             .fill(faint);
         let caption = row((rich(resource::<Clip, _>(|clip| {
@@ -135,7 +137,7 @@ pub fn viewport() -> AnyView<Bevy, Monokai> {
             column((
                 path,
                 end(faint, |shape| shape.x, 1.0),
-                end(faint, |shape| shape.x + shape.travel, 1.15),
+                end(faint, |shape| shape.x + shape.distance, 1.15),
                 shape,
                 caption,
             ))
@@ -151,7 +153,7 @@ pub fn viewport() -> AnyView<Bevy, Monokai> {
 }
 
 /// An absolute frame's inset, `left` and `top` from its parent.
-fn at(left: f32, top: f32) -> UiRect {
+fn top_left_inset(left: f32, top: f32) -> UiRect {
     UiRect {
         left: px(left),
         top: px(top),
@@ -168,7 +170,7 @@ fn end(
     frame()
         .position(PositionType::Absolute)
         .inset(resource::<Shape, _>(move |shape| {
-            at(left(shape), shape.y)
+            top_left_inset(left(shape), shape.y)
         }))
         .width(resource::<Shape, _>(|shape| px(shape.size)))
         .height(resource::<Shape, _>(|shape| px(shape.size)))
@@ -212,8 +214,8 @@ pub fn timeline() -> AnyView<Bevy, Monokai> {
     .width(percent(100.0));
     AnyView::new(move |cx: &mut Build| {
         let line = cx.theme().hairline();
-        let head = cx.theme().accent();
-        let lane = |keys| lane(keys, line, head);
+        let playhead = cx.theme().accent();
+        let lane = |keys| lane(keys, line, playhead);
         cx.build(panel(
             column((
                 row((
@@ -254,21 +256,21 @@ pub fn timeline() -> AnyView<Bevy, Monokai> {
 /// A row of the timeline: a name, then what it shows over the clip.
 fn track(
     name: &'static str,
-    over: impl View<Bevy, Monokai>,
+    content: impl View<Bevy, Monokai>,
 ) -> impl View<Bevy, Monokai> {
     row((
         column((label(name).tone(Tone::Dim),)).width(px(72.0)),
-        column((over,)).grow(1.0),
+        column((content,)).grow(1.0),
     ))
     .align(AlignItems::Center)
 }
 
 /// Keyframes at `keys`, as shares of the clip, on a `line` under a
-/// playhead of `head`.
+/// playhead colored `playhead`.
 fn lane(
     keys: &[f32],
     line: Color,
-    head: Color,
+    playhead: Color,
 ) -> impl View<Bevy, Monokai> + use<> {
     let size = 10.0;
     let diamonds = keys
@@ -301,7 +303,7 @@ fn lane(
             }))
             .width(px(2.0))
             .height(percent(100.0))
-            .fill(head),
+            .fill(playhead),
     ))
     .height(px(24.0))
     .justify(JustifyContent::Center)

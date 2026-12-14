@@ -59,11 +59,8 @@ fn page(rows: impl View<Bevy, Monokai>) -> impl View<Bevy, Monokai> {
 }
 
 /// A number field for one of the shape's fields.
-fn number(
-    value: Binding<f32>,
-    most: f32,
-) -> impl View<Bevy, Monokai> {
-    number_field(value).range(0.0, most).width(px(90.0))
+fn number(value: Binding<f32>, max: f32) -> impl View<Bevy, Monokai> {
+    number_field(value).range(0.0, max).width(px(90.0))
 }
 
 /// The shape's fields. The ones the clip animates turn accent while
@@ -89,7 +86,7 @@ fn shape_page() -> impl View<Bevy, Monokai> {
         ),
         field_row(
             label("travel").animatable::<Monokai>("travel"),
-            number(bind_resource(Shape::cursor().travel()), 600.0),
+            number(bind_resource(Shape::cursor().distance()), 600.0),
         ),
         field_row(
             label("radius"),

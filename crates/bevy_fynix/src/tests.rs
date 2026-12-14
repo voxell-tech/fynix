@@ -6,9 +6,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use bevy::app::App;
 use bevy::color::Color;
 use bevy::ecs::entity::Entity;
-use bevy::ecs::hierarchy::Children;
 use bevy::ecs::name::Name;
-use bevy::ecs::relationship::RelationshipTarget;
 use bevy::ecs::resource::Resource;
 use bevy::text::TextColor;
 use bevy::time::TimePlugin;
@@ -21,7 +19,7 @@ mod support;
 mod virtual_list;
 
 pub(crate) use support::{
-    Plain, app, app_with, hover, key_down, keyboard, kids,
+    Plain, app, app_with, children, hover, key_down, keyboard,
     pointer_press, press, wheel,
 };
 
@@ -49,7 +47,7 @@ impl TextTokens for Warm {
             | Tone::Info
             | Tone::Attention
             | Tone::Reference
-            | Tone::Rest
+            | Tone::Neutral
             | Tone::OnSolid
             | Tone::SuccessText
             | Tone::MergedText
@@ -81,14 +79,6 @@ fn color(app: &App, node: Entity) -> Color {
     app.world().get::<TextColor>(node).expect("a label").0
 }
 
-/// The nodes built directly under `root`, in order.
-fn children(app: &App, root: Entity) -> Vec<Entity> {
-    app.world()
-        .get::<Children>(root)
-        .map(|children| children.iter().collect())
-        .unwrap_or_default()
-}
-
 #[derive(Resource)]
 struct Count(u32);
 
@@ -116,7 +106,8 @@ fn a_bound_prop_follows_the_world() {
 }
 
 #[test]
-fn two_themes_share_an_app_and_each_drops_its_own_despawned_views() {
+fn two_themes_share_an_app_and_each_unmounts_its_own_despawned_views()
+{
     let mut app = themed_app(Warm);
     app.add_plugins(FynixPlugin::<Plain>::default())
         .insert_resource(Theme(Plain::default()))
@@ -150,19 +141,19 @@ fn a_resource_signal_is_read_only_after_the_resource_changes() {
     // The first update re-reads once: nothing ran since the resource
     // was inserted, so the mount could not distinguish a later write.
     app.update();
-    let settled = READS.load(Ordering::Relaxed);
+    let baseline = READS.load(Ordering::Relaxed);
 
     app.update();
     app.update();
-    assert_eq!(READS.load(Ordering::Relaxed), settled);
+    assert_eq!(READS.load(Ordering::Relaxed), baseline);
 
     app.world_mut().resource_mut::<Count>().0 = 2;
     app.update();
-    assert_eq!(READS.load(Ordering::Relaxed), settled + 1);
+    assert_eq!(READS.load(Ordering::Relaxed), baseline + 1);
     assert_eq!(text(&app, node), "2");
 
     app.update();
-    assert_eq!(READS.load(Ordering::Relaxed), settled + 1);
+    assert_eq!(READS.load(Ordering::Relaxed), baseline + 1);
 }
 
 #[test]
@@ -210,7 +201,7 @@ fn a_component_signal_follows_the_component() {
 }
 
 #[test]
-fn a_seeded_state_rule_holds_for_the_first_write() {
+fn a_seeded_state_rule_applies_to_the_first_write() {
     use crate::Hovered;
     use crate::views::BehaviorExt;
 
@@ -221,7 +212,7 @@ fn a_seeded_state_rule_holds_for_the_first_write() {
             .when::<Hovered, Warm>(|label, _| {
                 label.tone(Tone::Accent)
             })
-            .seeded(Hovered),
+            .spawned_with(Hovered),
     );
     let plain = mount::<Warm>(
         app.world_mut(),
@@ -235,7 +226,7 @@ fn a_seeded_state_rule_holds_for_the_first_write() {
 }
 
 #[test]
-fn a_seed_goes_to_the_first_node_of_its_view_alone() {
+fn a_seed_is_inserted_on_the_root_of_its_view_only() {
     use crate::Hovered;
     use crate::views::BehaviorExt;
 
@@ -250,17 +241,17 @@ fn a_seed_goes_to_the_first_node_of_its_view_alone() {
             });
             root
         })
-        .seeded(Hovered),
+        .spawned_with(Hovered),
     );
-    let kids = children(&app, root);
+    let root_children = children(&app, root);
 
     assert!(app.world().get::<Hovered>(root).is_some());
-    assert!(app.world().get::<Hovered>(kids[0]).is_none());
-    assert!(app.world().get::<Hovered>(kids[1]).is_none());
+    assert!(app.world().get::<Hovered>(root_children[0]).is_none());
+    assert!(app.world().get::<Hovered>(root_children[1]).is_none());
 }
 
 #[test]
-fn a_seed_nothing_took_does_not_reach_a_later_node() {
+fn an_unconsumed_seed_is_not_inserted_on_a_later_node() {
     use crate::Hovered;
     use crate::views::BehaviorExt;
 
@@ -268,7 +259,8 @@ fn a_seed_nothing_took_does_not_reach_a_later_node() {
     let existing = mount::<Warm>(app.world_mut(), label("a"));
     mount::<Warm>(
         app.world_mut(),
-        AnyView::<Bevy, Warm>::new(move |_| existing).seeded(Hovered),
+        AnyView::<Bevy, Warm>::new(move |_| existing)
+            .spawned_with(Hovered),
     );
     let later = mount::<Warm>(app.world_mut(), label("b"));
 

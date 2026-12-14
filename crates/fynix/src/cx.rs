@@ -90,8 +90,8 @@ pub struct Cx<'a, B: Backend, T> {
 
 impl<B: Backend, T> Drop for Cx<'_, B, T> {
     fn drop(&mut self) {
-        let held = self.show_sets.values().flatten();
-        for entry in self.entries.iter().chain(held) {
+        let show_set_entries = self.show_sets.values().flatten();
+        for entry in self.entries.iter().chain(show_set_entries) {
             self.mounted.rules.release(entry.key);
         }
     }
@@ -120,7 +120,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
 
     /// A context with `capture` in force, for building again after
     /// the original is gone.
-    pub(crate) fn seeded(
+    pub(crate) fn from_capture(
         world: &'a mut B::World,
         theme: &'a T,
         mounted: &'a mut Mounted<B, T>,
@@ -141,7 +141,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
             marks: Marks::default(),
             show_kinds: capture
                 .iter()
-                .filter_map(ScopeEntry::shows)
+                .filter_map(ScopeEntry::show_target)
                 .collect(),
             show_depth: 0,
             show_sets: HashMap::new(),
@@ -177,7 +177,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         &mut self,
         node: B::Node,
         element: E,
-        shown: E::Shown,
+        shown: E::Slots,
         live: Live<B, E>,
     ) {
         self.mounted.mount(self.world, node, element, shown, live);
@@ -270,12 +270,12 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
             Some(sets) => {
                 let sets = sets.clone();
                 let start = self.entries.len();
-                self.hold(&sets);
+                self.push_show_set_rules(&sets);
                 let built = build(self);
                 // Not a scope: rules `build` set stay in force.
-                let held =
+                let pushed =
                     self.entries.drain(start..start + sets.len());
-                for entry in held {
+                for entry in pushed {
                     self.mounted.rules.release(entry.key);
                 }
                 built
@@ -296,14 +296,14 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         if self.show_kinds.contains(&TypeId::of::<E>()) {
             sets.extend(self.entries.iter().filter(|entry| {
                 entry.kind == RuleKind::ShowSet(TypeId::of::<E>())
-                    && entry.reaches()
+                    && entry.applies_now()
             }));
         }
         if sets.is_empty() {
             return Matched::resolve(element, self).build(self);
         }
         self.scope(|cx| {
-            cx.hold(&sets);
+            cx.push_show_set_rules(&sets);
             let node = Matched::resolve(element, cx).build(cx);
             for entry in &sets {
                 cx.mounted.rules.retain(entry.key);
@@ -315,7 +315,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
 
     /// Adds the set rules of the show-set rules `sets` to the
     /// innermost scope.
-    fn hold(&mut self, sets: &[ScopeEntry<B>]) {
+    fn push_show_set_rules(&mut self, sets: &[ScopeEntry<B>]) {
         for entry in sets {
             self.mounted.rules.retain(entry.key);
             self.entries.push(ScopeEntry {
@@ -351,7 +351,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
             self.entries.pop_if(|entry| entry.depth == self.depth)
         {
             self.mounted.rules.release(entry.key);
-            if let Some(kind) = entry.shows()
+            if let Some(kind) = entry.show_target()
                 && let Some(at) =
                     self.show_kinds.iter().position(|&of| of == kind)
             {
@@ -440,7 +440,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
             default: self.marks.default,
             when: self.marks.when,
         };
-        self.show_kinds.extend(entry.shows());
+        self.show_kinds.extend(entry.show_target());
         self.entries.push(entry);
     }
 
@@ -456,7 +456,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
                     && entry.view == TypeId::of::<V>()
                     && entry.when.is_none()
                     && entry.default == default
-                    && entry.reaches()
+                    && entry.applies_now()
             })
         };
         matching(true).chain(matching(false)).filter_map(|entry| {
@@ -481,7 +481,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
             .filter(|(_, entry)| {
                 entry.kind == RuleKind::Set
                     && entry.view == TypeId::of::<E>()
-                    && entry.reaches()
+                    && entry.applies_now()
             })
             .filter_map(|(index, entry)| {
                 let when = entry.when?;
@@ -500,7 +500,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
                     Layer {
                         view: rule(E::unset(), self.theme),
                         when,
-                        on: entry.root,
+                        state_node: entry.root,
                         own,
                     },
                 ))
@@ -513,7 +513,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     /// The curve a transition rule in force animates an element
     /// resolved now over: the innermost that is not a default, else
     /// the innermost default.
-    pub(crate) fn travel(&self) -> Option<Curve> {
+    pub(crate) fn transition_curve(&self) -> Option<Curve> {
         let innermost = |default: bool| {
             self.entries
                 .iter()
@@ -521,7 +521,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
                 .filter(|entry| {
                     entry.kind == RuleKind::Transition
                         && entry.default == default
-                        && entry.reaches()
+                        && entry.applies_now()
                 })
                 .find_map(|entry| {
                     self.mounted
@@ -645,7 +645,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         &mut self,
         rule: impl Fn(W, &T) -> W + Send + Sync + 'static,
     ) {
-        self.refuse_state();
+        self.assert_not_in_when();
         let key =
             self.mounted.rules.insert(Box::new(rule) as Rule<W, T>);
         self.entry(
@@ -667,7 +667,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         + Sync
         + 'static,
     ) {
-        self.refuse_state();
+        self.assert_not_in_when();
         let key = self.mounted.rules.insert(Box::new(
             move |matched: Matched<E>, theme: &T| {
                 if filter(&matched) {
@@ -683,7 +683,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
 
     /// Panics in a [`when`](Self::when) block: a show rule cannot
     /// depend on a state.
-    fn refuse_state(&self) {
+    fn assert_not_in_when(&self) {
         assert!(
             self.marks.when.is_none(),
             "a show rule cannot wait on a state: set it outside \
@@ -698,10 +698,10 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     /// them on top while mounted.
     pub fn resolve<V: Styled>(&self, view: V) -> V {
         let theme = self.theme;
-        let below = self
+        let base = self
             .rules::<V>(RuleKind::Set)
             .fold(V::unset(), |below, rule| rule(below, theme));
-        view.over(below)
+        view.over(base)
     }
 
     /// Builds the replacement of `matched` by the latest show rule
@@ -720,8 +720,8 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
                 if entry.kind != RuleKind::Show
                     || entry.view != TypeId::of::<E>()
                     || entry.default != default
-                    || !entry.reaches()
-                    || matched.done.contains(&entry.key)
+                    || !entry.applies_now()
+                    || matched.applied_show_rules.contains(&entry.key)
                 {
                     continue;
                 }
@@ -730,16 +730,16 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
                     .rules
                     .get::<ShowRule<B, E, T>>(&entry.key)
                     .expect("a show rule of its stored type");
-                matched.done.push(entry.key);
+                matched.applied_show_rules.push(entry.key);
                 match rule(matched, self.theme) {
                     Ok(replacement) => {
                         return Ok(
                             self.build_replacement::<E>(replacement)
                         );
                     }
-                    Err(passed) => {
-                        matched = passed;
-                        matched.done.pop();
+                    Err(rejected) => {
+                        matched = rejected;
+                        matched.applied_show_rules.pop();
                     }
                 }
             }

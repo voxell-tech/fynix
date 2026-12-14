@@ -20,15 +20,15 @@ use crate::{Bevy, Cx, Styled, View, ViewSeq};
 
 /// Components a view inserts on its root node, in the order they
 /// were passed: nothing, or more of them and then a bundle.
-pub trait Extra {
+pub trait RootComponents {
     fn insert(self, entity: &mut EntityWorldMut);
 }
 
-impl Extra for () {
+impl RootComponents for () {
     fn insert(self, _: &mut EntityWorldMut) {}
 }
 
-impl<X: Extra, N: Bundle> Extra for (X, N) {
+impl<X: RootComponents, N: Bundle> RootComponents for (X, N) {
     fn insert(self, entity: &mut EntityWorldMut) {
         self.0.insert(entity);
         entity.insert(self.1);
@@ -40,7 +40,7 @@ impl<X: Extra, N: Bundle> Extra for (X, N) {
 pub struct Stack<C, X = ()> {
     pub frame: Frame,
     pub children: C,
-    pub extra: X,
+    pub components: X,
 }
 
 /// A [`Stack`] laying `children` out left to right.
@@ -48,7 +48,7 @@ pub fn row<C>(children: C) -> Stack<C> {
     Stack {
         frame: Frame::unset().direction(FlexDirection::Row),
         children,
-        extra: (),
+        components: (),
     }
 }
 
@@ -57,7 +57,7 @@ pub fn column<C>(children: C) -> Stack<C> {
     Stack {
         frame: Frame::unset().direction(FlexDirection::Column),
         children,
-        extra: (),
+        components: (),
     }
 }
 
@@ -94,7 +94,7 @@ impl<C, X> Stack<C, X> {
         Stack {
             frame: self.frame,
             children: self.children,
-            extra: (self.extra, bundle),
+            components: (self.components, bundle),
         }
     }
 }
@@ -109,11 +109,11 @@ impl<T, C, X> View<Bevy, T> for Stack<C, X>
 where
     T: SpacingTokens + Send + Sync + 'static,
     C: ViewSeq<Bevy, T>,
-    X: Extra,
+    X: RootComponents,
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let node = cx.build(self.frame);
-        self.extra.insert(&mut cx.world.entity_mut(node));
+        self.components.insert(&mut cx.world.entity_mut(node));
         cx.under(node, |cx| self.children.build_each(cx));
         node
     }
@@ -132,7 +132,7 @@ mod tests {
     use crate::views::{Label, label};
     use crate::{AnyView, mount};
 
-    fn kids(app: &App, node: Entity) -> Vec<Entity> {
+    fn children(app: &App, node: Entity) -> Vec<Entity> {
         app.world()
             .get::<Children>(node)
             .map(|children| children.iter().collect())
@@ -140,7 +140,8 @@ mod tests {
     }
 
     #[test]
-    fn a_set_rule_on_frame_reaches_a_stack_but_not_its_call_site() {
+    fn a_set_rule_on_frame_applies_to_a_stack_but_not_its_call_site()
+    {
         let mut app = app();
         let root = mount::<Plain>(
             app.world_mut(),
@@ -155,7 +156,7 @@ mod tests {
                 root
             }),
         );
-        let [ruled, explicit] = kids(&app, root)[..] else {
+        let [ruled, explicit] = children(&app, root)[..] else {
             panic!("two rows");
         };
 
@@ -163,7 +164,7 @@ mod tests {
             |node| app.world().get::<Node>(node).unwrap().row_gap;
         assert_eq!(gap(ruled), Val::Px(12.0));
         assert_eq!(gap(explicit), Val::Px(1.0), "call site wins");
-        let inner = kids(&app, ruled)[0];
+        let inner = children(&app, ruled)[0];
         assert_eq!(
             app.world().get::<TextFont>(inner).unwrap().font_size,
             FontSize::Px(20.0),
@@ -172,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stack_carries_what_it_is_given_and_the_later_replaces() {
+    fn a_stack_inserts_its_components_and_a_later_one_replaces() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),

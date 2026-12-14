@@ -78,7 +78,7 @@ impl SpacingTokens for MyTheme {
     fn gap(&self) -> f32 {
         8.0
     }
-    fn row(&self) -> f32 {
+    fn row_height(&self) -> f32 {
         24.0
     }
     fn radius(&self) -> f32 {

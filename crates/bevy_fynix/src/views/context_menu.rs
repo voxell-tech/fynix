@@ -17,7 +17,9 @@ use bevy::ui_widgets::{MenuAction, MenuEvent, MenuFocusState};
 
 use crate::prop::component;
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
-use crate::views::menu::{Floating, FocusOn, float, menu_popup};
+use crate::views::menu::{
+    DespawnWithSource, FocusOn, float, menu_popup,
+};
 use crate::views::popup::corners;
 use crate::{AnyView, Bevy, Cx, View, ViewSeq};
 
@@ -25,7 +27,7 @@ use crate::{AnyView, Bevy, Cx, View, ViewSeq};
 /// opened, in logical pixels, and which opening of the node it is.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OpenAt {
-    at: Vec2,
+    position: Vec2,
     serial: u32,
 }
 
@@ -95,7 +97,7 @@ fn open(
         .entity(source)
         .insert((
             OpenAt {
-                at: press.pointer.position / scale,
+                position: press.pointer.position / scale,
                 serial,
             },
             Openings(serial),
@@ -110,14 +112,14 @@ fn open(
 /// that moves a menu closes the old one.
 pub(crate) fn dismiss(
     mut event: On<MenuEvent>,
-    hosts: Query<&Floating>,
+    hosts: Query<&DespawnWithSource>,
     opened: Query<&OpenAt>,
     anchors: Query<&Children>,
-    stamps: Query<&OpenedFor>,
+    opened_for: Query<&OpenedFor>,
     mut commands: Commands,
 ) {
     let anchor = event.event_target();
-    let Ok(Floating(source)) = hosts.get(anchor) else {
+    let Ok(DespawnWithSource(source)) = hosts.get(anchor) else {
         return;
     };
     if !matches!(event.action, MenuAction::CloseAll) {
@@ -127,7 +129,7 @@ pub(crate) fn dismiss(
     // The anchor contains the popup of one opening.
     let stale = anchors
         .iter_descendants(anchor)
-        .find_map(|node| stamps.get(node).ok())
+        .find_map(|node| opened_for.get(node).ok())
         .is_some_and(|stamp| {
             opened
                 .get(*source)
@@ -157,7 +159,7 @@ where
         float::<T, OpenAt, OpenAt, u32>(
             cx,
             source,
-            |open| open.at,
+            |open| open.position,
             component::<OpenAt, _>(source, |open| {
                 open.map(|open| vec![*open]).unwrap_or_default()
             }),
@@ -184,7 +186,7 @@ where
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
         let surface = menu_popup(
             rows,
-            px(cx.theme().menu_width()),
+            px(cx.theme().menu_min_width()),
             corners(0.0),
             MenuFocusState::Closed,
         );
@@ -207,7 +209,7 @@ mod tests {
 
     use super::*;
     use crate::mount;
-    use crate::tests::{self, Plain, kids};
+    use crate::tests::{self, Plain, children};
     use crate::views::{label, menu_item};
 
     fn app() -> App {
@@ -256,10 +258,10 @@ mod tests {
     }
 
     fn texts(app: &App, popup: Entity) -> Vec<String> {
-        kids(app, popup)
+        children(app, popup)
             .into_iter()
             .map(|row| {
-                let label = kids(app, row)[0];
+                let label = children(app, row)[0];
                 app.world().get::<Text>(label).unwrap().0.clone()
             })
             .collect()
@@ -454,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_goes_with_its_source() {
+    fn the_menu_is_despawned_with_its_source() {
         let mut app = app();
         let source = source(&mut app);
         press(&mut app, source, PointerButton::Secondary, Vec2::ZERO);

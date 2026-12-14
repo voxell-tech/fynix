@@ -95,11 +95,11 @@ pub(super) fn show_close(
     mut buttons: Query<(Entity, &mut Visibility), With<CloseButton>>,
 ) {
     for (button, mut visibility) in &mut buttons {
-        let over = parents
+        let hovered = parents
             .iter_ancestors(button)
             .find_map(|ancestor| tabs.get(ancestor).ok())
             .unwrap_or(false);
-        let want = if over {
+        let want = if hovered {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -111,7 +111,7 @@ pub(super) fn show_close(
 /// The bar of `leaf`.
 pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
-        let height = cx.theme().row();
+        let height = cx.theme().row_height();
         let fill = cx.theme().panel();
         let gap = cx.theme().tab_gap();
         // Concentric with the area's corners across its border, which
@@ -158,7 +158,7 @@ pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
 }
 
 /// The rules of the active tab: a fill, and its text and icons lit.
-fn lit<T: DockTokens>(cx: &mut Cx<'_, Bevy, T>) {
+fn active_rules<T: DockTokens>(cx: &mut Cx<'_, Bevy, T>) {
     cx.set::<Label>(|label, _| label.tone(Tone::Body));
     cx.set::<Icon>(|icon, _| icon.tone(Tone::Body));
     cx.root(|cx| {
@@ -211,15 +211,15 @@ fn tab<T: DockTokens>(
             .on_activate(move |world| {
                 world.resource_mut::<DockTree>().set_active(leaf, id);
             })
-            .when::<ActiveTab, _>(lit::<T>)
+            .when::<ActiveTab, _>(active_rules::<T>)
             .when::<Hovered, _>(hovered::<T>)
             .toned(Tone::Dim);
         // Marked from the start when its area shows it, so it is
         // drawn lit at the first write.
-        let shown =
+        let is_active =
             cx.world.resource::<DockTree>().active(leaf) == Some(id);
-        let node = if shown {
-            cx.build(tab.seeded(ActiveTab))
+        let node = if is_active {
+            cx.build(tab.spawned_with(ActiveTab))
         } else {
             cx.build(tab)
         };
@@ -255,7 +255,7 @@ fn tab<T: DockTokens>(
 /// space while hidden, so the tab does not grow when it shows.
 fn badge<T: DockTokens>(size: f32) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
-        let high = size * 1.25;
+        let height = size * 1.25;
         let count = label(String::new())
             .size(size * 0.8)
             .bold(true)
@@ -266,14 +266,14 @@ fn badge<T: DockTokens>(size: f32) -> AnyView<Bevy, T> {
         cx.build(
             row((count,))
                 .align(AlignItems::Center)
-                .min_width(px(high))
-                .height(px(high))
-                .padding(UiRect::horizontal(px(high * 0.3)))
+                .min_width(px(height))
+                .height(px(height))
+                .padding(UiRect::horizontal(px(height * 0.3)))
                 .margin(UiRect::left(px(size * 0.5)))
                 .shrink(0.0)
-                .corners(BorderRadius::all(px(high / 2.0)))
+                .corners(BorderRadius::all(px(height / 2.0)))
                 .fill(Color::NONE)
-                .seeded((
+                .spawned_with((
                     TabBadge,
                     Visibility::Hidden,
                     Pickable::IGNORE,
@@ -297,7 +297,7 @@ fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
         let remove = move |world: &mut World| {
             world.resource_mut::<DockTree>().remove_tab(tab);
         };
-        let start = (CloseButton, Visibility::Hidden);
+        let initial = (CloseButton, Visibility::Hidden);
         match image {
             Some(image) => cx.build(
                 tinted_icon(image)
@@ -305,14 +305,14 @@ fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
                     .hover(Tone::Critical)
                     .padding(padding)
                     .on_activate(remove)
-                    .seeded(start),
+                    .spawned_with(initial),
             ),
             None => cx.build(
                 button(label("x").size(size))
                     .padding(padding)
                     .on_activate(remove)
                     .rules(tint_to(Tone::Critical))
-                    .seeded(start),
+                    .spawned_with(initial),
             ),
         }
     })
@@ -329,7 +329,7 @@ fn add<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
             .and_then(|icons| icons.add.clone());
         let padding =
             UiRect::horizontal(px(cx.theme().tab_padding()));
-        let width = ListWidth::Fixed(cx.theme().menu_width());
+        let width = ListWidth::Fixed(cx.theme().menu_min_width());
         let positions = popup::placements(cx.theme().menu_padding());
         let tag = AddButton;
         let root =

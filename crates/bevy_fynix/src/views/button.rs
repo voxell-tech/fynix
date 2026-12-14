@@ -102,7 +102,7 @@ where
 }
 
 /// A surface that is not there, under the pointer or not.
-fn clear<T>(_: &T) -> Color {
+fn transparent<T>(_: &T) -> Color {
     Color::NONE
 }
 
@@ -113,14 +113,14 @@ where
     T: SurfaceTokens + MotionTokens + 'static,
 {
     surface::<T>(
-        clear,
+        transparent,
         |theme| theme.hover(),
         |theme| theme.pressed(),
     )
 }
 
 /// The padding along a strip of buttons, twice the theme's gap.
-fn strip_pad<T: SpacingTokens>(theme: &T) -> f32 {
+fn horizontal_padding<T: SpacingTokens>(theme: &T) -> f32 {
     theme.gap() * 2.0
 }
 
@@ -135,7 +135,7 @@ where
         .frame(|frame, theme| {
             frame
                 .padding(UiRect::axes(
-                    px(strip_pad(theme)),
+                    px(horizontal_padding(theme)),
                     px(theme.gap()),
                 ))
                 .radius(theme.radius())
@@ -164,8 +164,8 @@ where
     T: SurfaceTokens + MotionTokens + 'static,
 {
     ghostly::<T>()
-        .hovered(move |s| s.fill(clear).tone(hover))
-        .pressed(|s| s.fill(clear).tone(Tone::Dim))
+        .hovered(move |s| s.fill(transparent).tone(hover))
+        .pressed(|s| s.fill(transparent).tone(Tone::Dim))
         .bundle()
 }
 
@@ -178,17 +178,17 @@ where
     T: SurfaceTokens + SpacingTokens + MotionTokens + 'static,
 {
     style::<T>()
-        .fill(clear)
+        .fill(transparent)
         .frame(|frame, theme| {
             frame
-                .width(px(theme.row()))
-                .height(px(theme.row()))
+                .width(px(theme.row_height()))
+                .height(px(theme.row_height()))
                 .padding(UiRect::ZERO)
                 .radius(theme.radius())
         })
         .tone(Tone::Dim)
-        .hovered(|s| s.fill(clear).tone(Tone::Body))
-        .pressed(|s| s.fill(clear).tone(Tone::Accent))
+        .hovered(|s| s.fill(transparent).tone(Tone::Body))
+        .pressed(|s| s.fill(transparent).tone(Tone::Accent))
         .transition(T::interact)
         .apply(cx);
 }
@@ -209,7 +209,7 @@ where
     .frame(|frame, theme| {
         frame
             .padding(UiRect::axes(
-                px(strip_pad(theme)),
+                px(horizontal_padding(theme)),
                 px(theme.gap()),
             ))
             .radius(theme.radius())
@@ -233,7 +233,7 @@ where
     .frame(|frame, theme| {
         frame
             .padding(UiRect::axes(
-                px(strip_pad(theme)),
+                px(horizontal_padding(theme)),
                 px(theme.gap()),
             ))
             .radius(theme.radius())
@@ -252,10 +252,9 @@ where
 {
     ghostly::<T>()
         .frame(|frame, theme| {
-            frame
-                .height(percent(100.0))
-                .radius(0.0)
-                .padding(UiRect::axes(px(strip_pad(theme)), px(0.0)))
+            frame.height(percent(100.0)).radius(0.0).padding(
+                UiRect::axes(px(horizontal_padding(theme)), px(0.0)),
+            )
         })
         .apply(cx);
 }
@@ -287,7 +286,7 @@ where
         )
     };
     look.frame(|frame, theme| {
-        frame.height(px(theme.row())).radius(0.0).grow(1.0)
+        frame.height(px(theme.row_height())).radius(0.0).grow(1.0)
     })
     .bundle()
 }
@@ -382,7 +381,7 @@ where
             let node = cx.build(self.frame);
             cx.world.entity_mut(node).insert((
                 ButtonBehavior,
-                PickedWhole,
+                SinglePickTarget,
                 EntityCursor(SystemCursorIcon::Pointer),
             ));
             cx.under(node, |cx| cx.build(self.content));
@@ -401,19 +400,22 @@ pub(crate) fn plugin(app: &mut App) {
 /// button's icon and its padding would otherwise hit one on the press
 /// and the other on the release.
 #[derive(Component)]
-struct PickedWhole;
+struct SinglePickTarget;
 
 /// Inserts [`Pickable::IGNORE`] on each node parented under a
-/// [`PickedWhole`] button, including nodes a `keyed` or `each` builds
-/// after the button.
+/// [`SinglePickTarget`] button, including nodes a `keyed` or `each`
+/// builds after the button.
 fn ignore_under_buttons(
     added: On<Add<ChildOf>>,
     parents: Query<&ChildOf>,
-    whole: Query<(), With<PickedWhole>>,
+    pick_targets: Query<(), With<SinglePickTarget>>,
     mut commands: Commands,
 ) {
     let node = added.event_target();
-    if parents.iter_ancestors(node).any(|up| whole.contains(up)) {
+    if parents
+        .iter_ancestors(node)
+        .any(|ancestor| pick_targets.contains(ancestor))
+    {
         commands.entity(node).insert(Pickable::IGNORE);
     }
 }
@@ -448,7 +450,7 @@ mod tests {
 
     /// How many times [`Hovered`] was removed from a node.
     #[derive(Resource, Default)]
-    struct Releases(usize);
+    struct HoverRemovals(usize);
 
     fn app() -> App {
         let mut app = tests::app_with(Plain {
@@ -457,11 +459,11 @@ mod tests {
             on_accent: Some(ON_ACCENT),
             ..Plain::default()
         });
-        app.init_resource::<Releases>()
+        app.init_resource::<HoverRemovals>()
             .add_systems(PreUpdate, update_is_hovered)
             .add_observer(
                 |_: On<Remove<Hovered>>,
-                 mut releases: ResMut<Releases>| {
+                 mut releases: ResMut<HoverRemovals>| {
                     releases.0 += 1;
                 },
             );
@@ -506,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_site_state_rule_beats_the_default_hover_fill() {
+    fn a_call_site_state_rule_overrides_the_default_hover_fill() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),
@@ -560,17 +562,17 @@ mod tests {
         assert!(hovered(&app, node));
         point_at(&mut app, Some(child));
         assert!(hovered(&app, node));
-        assert_eq!(app.world().resource::<Releases>().0, 0);
+        assert_eq!(app.world().resource::<HoverRemovals>().0, 0);
         assert_eq!(fill(&app, node), HOVER);
 
         point_at(&mut app, None);
         assert!(!hovered(&app, node));
-        assert_eq!(app.world().resource::<Releases>().0, 1);
+        assert_eq!(app.world().resource::<HoverRemovals>().0, 1);
     }
 
     /// Hovers `node`, or removes the hover, and runs the transition
     /// out.
-    fn settle(app: &mut App, node: Entity, on: bool) {
+    fn set_hovered_and_update(app: &mut App, node: Entity, on: bool) {
         hover(app, node, on);
         app.update();
         app.update();
@@ -582,7 +584,12 @@ mod tests {
 
     /// Hovers `node`, and presses a button on it, as requested,
     /// and runs the transitions out.
-    fn feel(app: &mut App, node: Entity, over: bool, down: bool) {
+    fn set_pointer_state(
+        app: &mut App,
+        node: Entity,
+        over: bool,
+        down: bool,
+    ) {
         hover(app, node, over);
         tests::press(app, node, down);
         app.update();
@@ -590,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn letting_the_pointer_go_lets_the_button_up() {
+    fn moving_the_pointer_off_releases_the_button() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),
@@ -610,14 +617,14 @@ mod tests {
     }
 
     #[test]
-    fn a_press_travels_from_the_hover_fill_over_the_curve() {
+    fn a_press_transitions_from_the_hover_fill_along_the_curve() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),
             button(label("x")).rules(primary),
         );
 
-        feel(&mut app, node, true, false);
+        set_pointer_state(&mut app, node, true, false);
         tests::press(&mut app, node, true);
         app.update();
         assert_eq!(
@@ -628,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_site_state_rule_beats_a_bundles() {
+    fn a_call_site_state_rule_overrides_a_bundles() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),
@@ -639,13 +646,13 @@ mod tests {
                 }),
         );
 
-        settle(&mut app, node, true);
+        set_hovered_and_update(&mut app, node, true);
 
         assert_eq!(fill(&app, node), Color::WHITE);
     }
 
     #[test]
-    fn set_rules_reach_the_frame_and_the_label_inside() {
+    fn set_rules_apply_to_the_frame_and_the_label_inside() {
         let mut app = app();
         let root = mount::<Plain>(
             app.world_mut(),

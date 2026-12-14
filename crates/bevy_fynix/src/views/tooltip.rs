@@ -31,15 +31,15 @@ use crate::{
 /// the tooltip hides.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooltipTiming {
-    pub show: Duration,
-    pub hide: Duration,
+    pub show_delay: Duration,
+    pub hide_delay: Duration,
 }
 
 impl Default for TooltipTiming {
     fn default() -> Self {
         Self {
-            show: Duration::from_millis(500),
-            hide: Duration::from_millis(150),
+            show_delay: Duration::from_millis(500),
+            hide_delay: Duration::from_millis(150),
         }
     }
 }
@@ -56,9 +56,9 @@ pub struct Tooltip<V, F, W> {
 pub trait TooltipExt: Sized {
     /// This view, showing the view `build` returns near the pointer
     /// on a menu surface, once the pointer has rested on it for
-    /// [`TooltipTiming::show`]. It stays while the pointer is on this
-    /// view or on the tooltip, and fades out
-    /// [`TooltipTiming::hide`] after the pointer is on neither.
+    /// [`TooltipTiming::show_delay`]. It stays while the pointer is
+    /// on this view or on the tooltip, and fades out
+    /// [`TooltipTiming::hide_delay`] after the pointer is on neither.
     /// `build` runs each time the tooltip shows.
     ///
     /// ```ignore
@@ -83,8 +83,8 @@ impl<V> TooltipExt for V {}
 #[derive(Component)]
 pub(crate) struct Source {
     anchor: Entity,
-    resting: Duration,
-    away: Duration,
+    hovered_for: Duration,
+    unhovered_for: Duration,
 }
 
 /// On a source node while its tooltip is shown: where the pointer was
@@ -116,23 +116,23 @@ pub(crate) fn tick(
         let over = hovered(node);
         if !shown {
             if !over {
-                source.resting = Duration::ZERO;
+                source.hovered_for = Duration::ZERO;
                 continue;
             }
-            source.resting += delta;
-            if source.resting >= timing.show
+            source.hovered_for += delta;
+            if source.hovered_for >= timing.show_delay
                 && let Some(at) = pointer
             {
                 commands.entity(node).insert(ShownAt(at));
-                source.away = Duration::ZERO;
+                source.unhovered_for = Duration::ZERO;
             }
         } else if over || hovered(source.anchor) {
-            source.away = Duration::ZERO;
+            source.unhovered_for = Duration::ZERO;
         } else {
-            source.away += delta;
-            if source.away >= timing.hide {
+            source.unhovered_for += delta;
+            if source.unhovered_for >= timing.hide_delay {
                 commands.entity(node).remove::<ShownAt>();
-                source.resting = Duration::ZERO;
+                source.hovered_for = Duration::ZERO;
             }
         }
     }
@@ -226,8 +226,8 @@ where
         }
         cx.world.entity_mut(source).insert(Source {
             anchor,
-            resting: Duration::ZERO,
-            away: Duration::ZERO,
+            hovered_for: Duration::ZERO,
+            unhovered_for: Duration::ZERO,
         });
         source
     }
@@ -242,14 +242,14 @@ mod tests {
 
     use super::*;
     use crate::mount;
-    use crate::tests::{self, Plain, hover, kids};
+    use crate::tests::{self, Plain, children, hover};
     use crate::views::label;
 
     fn app() -> App {
         let mut app = tests::app();
         app.insert_resource(TooltipTiming {
-            show: Duration::from_millis(100),
-            hide: Duration::from_millis(100),
+            show_delay: Duration::from_millis(100),
+            hide_delay: Duration::from_millis(100),
         });
         app.world_mut().spawn(PointerLocation::new(Location {
             target: NormalizedRenderTarget::None {
@@ -287,9 +287,9 @@ mod tests {
             app.world().get::<ShownAt>(source),
             Some(&ShownAt(Vec2::new(30.0, 40.0)))
         );
-        let surface = kids(&app, anchor);
+        let surface = children(&app, anchor);
         assert_eq!(surface.len(), 1);
-        let text = kids(&app, surface[0])[0];
+        let text = children(&app, surface[0])[0];
         assert_eq!(
             app.world().get::<Text>(text).unwrap().0,
             "Ctrl+S"
@@ -299,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn leaving_before_the_delay_starts_it_over() {
+    fn leaving_before_the_delay_restarts_it() {
         let mut app = app();
         let source = source(&mut app);
 
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn it_goes_when_the_pointer_leaves_the_source() {
+    fn it_hides_when_the_pointer_leaves_the_source() {
         let mut app = app();
         let source = source(&mut app);
         let anchor = anchor(&app, source);
@@ -325,7 +325,7 @@ mod tests {
         for _ in 0..3 {
             app.update();
         }
-        assert_eq!(kids(&app, anchor).len(), 1);
+        assert_eq!(children(&app, anchor).len(), 1);
 
         hover(&mut app, source, false);
         for _ in 0..3 {
@@ -343,7 +343,7 @@ mod tests {
         for _ in 0..8 {
             app.update();
         }
-        assert!(kids(&app, anchor).is_empty());
+        assert!(children(&app, anchor).is_empty());
     }
 
     #[test]
@@ -362,7 +362,7 @@ mod tests {
             app.update();
         }
         assert!(app.world().get::<ShownAt>(source).is_some());
-        assert_eq!(kids(&app, anchor).len(), 1);
+        assert_eq!(children(&app, anchor).len(), 1);
 
         hover(&mut app, anchor, false);
         for _ in 0..3 {
@@ -384,18 +384,18 @@ mod tests {
         for _ in 0..12 {
             app.update();
         }
-        assert!(kids(&app, anchor).is_empty());
+        assert!(children(&app, anchor).is_empty());
 
         hover(&mut app, source, true);
         for _ in 0..4 {
             app.update();
         }
 
-        assert_eq!(kids(&app, anchor).len(), 1);
+        assert_eq!(children(&app, anchor).len(), 1);
     }
 
     #[test]
-    fn it_goes_with_its_source() {
+    fn it_is_despawned_with_its_source() {
         let mut app = app();
         let source = source(&mut app);
         let anchor = anchor(&app, source);

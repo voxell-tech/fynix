@@ -7,7 +7,7 @@ use bevy::ui::widget::ImageNode;
 use fynix::element;
 
 use crate::patch::{
-    Paint, PatchInk, PatchOpacity, PatchRotation, PatchScale,
+    Paint, PatchForeground, PatchOpacity, PatchRotation, PatchScale,
     PatchSquare, PatchTint, patch,
 };
 use crate::prop::Prop;
@@ -32,7 +32,7 @@ pub struct Icon {
     #[elem(
         shown = Color,
         with = |tone, theme| theme.tone(tone),
-        patch = PatchInk,
+        patch = PatchForeground,
         blend = blend_color
     )]
     pub tone: Prop<Tone>,

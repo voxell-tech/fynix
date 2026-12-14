@@ -110,15 +110,19 @@ impl Content {
 
     /// Replaces `range` with `text`. Atoms inside it are removed.
     pub fn splice(&mut self, range: Range<usize>, text: &str) {
-        self.put(range, text, None);
+        self.replace_range(range, text, None);
     }
 
     /// Replaces `range` with `atom`.
     pub fn splice_atom(&mut self, range: Range<usize>, atom: Atom) {
-        self.put(range, MARKER.encode_utf8(&mut [0; 4]), Some(atom));
+        self.replace_range(
+            range,
+            MARKER.encode_utf8(&mut [0; 4]),
+            Some(atom),
+        );
     }
 
-    fn put(
+    fn replace_range(
         &mut self,
         range: Range<usize>,
         text: &str,
@@ -160,7 +164,7 @@ impl Content {
     /// Removes every atom with `key`, and returns where each one's
     /// marker was.
     pub fn remove_atoms(&mut self, key: &str) -> Vec<usize> {
-        let gone = self
+        let removed = self
             .atoms
             .iter()
             .filter(|(_, atom)| atom.key() == key)
@@ -168,10 +172,10 @@ impl Content {
             .collect::<Vec<usize>>();
         // Last first, so the indices of the markers still to remove
         // stay unchanged.
-        for at in gone.iter().rev() {
-            self.put(*at..at + MARKER.len_utf8(), "", None);
+        for at in removed.iter().rev() {
+            self.replace_range(*at..at + MARKER.len_utf8(), "", None);
         }
-        gone
+        removed
     }
 
     /// The index of `caret` in the text with the markers, or `None`
@@ -229,12 +233,12 @@ impl Content {
         .text
     }
 
-    /// The text of `range` without its markers, and `at_atom` run
+    /// The text of `range` without its markers, and `on_atom` run
     /// at each one with the text so far.
     fn flatten(
         &self,
         range: Range<usize>,
-        mut at_atom: impl FnMut(&mut Plain, &Atom),
+        mut on_atom: impl FnMut(&mut Plain, &Atom),
     ) -> Plain {
         let mut plain = Plain::default();
         let mut from = range.start;
@@ -242,7 +246,7 @@ impl Content {
             self.atoms.iter().filter(|(at, _)| range.contains(at))
         {
             plain.text.push_str(&self.text[from..*at]);
-            at_atom(&mut plain, atom);
+            on_atom(&mut plain, atom);
             from = at + MARKER.len_utf8();
         }
         plain.text.push_str(&self.text[from..range.end]);
@@ -271,11 +275,12 @@ impl Content {
         for (end, atom) in cuts {
             match preedit.filter(|(at, _)| (from..=end).contains(at))
             {
-                Some((at, typing)) => {
+                Some((at, preedit_text)) => {
                     preedit = None;
                     self.marked(from..at, marks, &mut spans);
                     spans.push(
-                        Span::new(typing).underline(LineColor::Ink),
+                        Span::new(preedit_text)
+                            .underline(LineColor::Text),
                     );
                     self.marked(at..end, marks, &mut spans);
                 }
@@ -299,7 +304,7 @@ impl Content {
         spans: &mut Vec<Span>,
     ) {
         let mut cuts =
-            mark::cuts_in(marks, &range).collect::<Vec<_>>();
+            mark::boundaries_in(marks, &range).collect::<Vec<_>>();
         cuts.extend([range.start, range.end]);
         cuts.sort_unstable();
         cuts.dedup();
@@ -311,7 +316,7 @@ impl Content {
             let (at, to) = (pair[0], pair[1]);
             spans.push(Span {
                 text: self.text[at..to].into(),
-                look: mark::look_of(marks, at, to),
+                style: mark::look_of(marks, at, to),
                 atom: None,
             });
         }
@@ -358,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_across_an_atom_drops_it_and_moves_the_next() {
+    fn deleting_across_an_atom_removes_it_and_shifts_the_next() {
         let mut content = content();
         content.splice(1..6, "");
 
@@ -392,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_text_has_no_atom_in_it_but_where_each_stood() {
+    fn plain_text_has_no_atom_in_it_but_records_where_each_was() {
         let content = content();
         let plain = content.plain(0..content.len());
 
@@ -425,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_an_atom_leaves_the_rest_and_says_where_it_was() {
+    fn removing_an_atom_leaves_the_rest_and_returns_where_it_was() {
         let mut content = content();
 
         assert_eq!(content.remove_atoms("a"), [2]);
@@ -455,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stand_in_for_an_atom_cannot_be_typed() {
+    fn an_atom_marker_cannot_be_typed() {
         let typed = format!("a{MARKER}b");
         let content = Content::new([Piece::Text(typed)]);
 

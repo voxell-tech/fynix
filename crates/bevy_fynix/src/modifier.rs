@@ -81,7 +81,7 @@ pub trait ModifierExt: Sized {
     }
 
     /// This view, with its root node's width set.
-    fn wide(self, width: Val) -> Sizing<Self> {
+    fn with_width(self, width: Val) -> Sizing<Self> {
         Sizing {
             inner: self,
             width: Some(width),
@@ -90,7 +90,7 @@ pub trait ModifierExt: Sized {
     }
 
     /// This view, with its root node's height set.
-    fn tall(self, height: Val) -> Sizing<Self> {
+    fn with_height(self, height: Val) -> Sizing<Self> {
         Sizing {
             inner: self,
             width: None,
@@ -124,7 +124,7 @@ mod tests {
             row((label("a"), label("b")))
                 .gap(8.0)
                 .padded(UiRect::all(px(5.0)))
-                .wide(percent(50.0))
+                .with_width(percent(50.0))
                 .grown(1.0),
         );
 
@@ -137,9 +137,9 @@ mod tests {
             Val::Px(8.0),
             "the frame keeps its own"
         );
-        let kids = app.world().get::<Children>(root).unwrap();
-        assert_eq!(kids.len(), 2);
-        let child = app.world().get::<Node>(kids[0]).unwrap();
+        let children = app.world().get::<Children>(root).unwrap();
+        assert_eq!(children.len(), 2);
+        let child = app.world().get::<Node>(children[0]).unwrap();
         assert_eq!(
             child.padding,
             UiRect::default(),

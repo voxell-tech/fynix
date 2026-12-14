@@ -20,7 +20,7 @@ use crate::{Build, icons};
 
 /// The plain text of the field, as it was at its last change.
 #[derive(Resource, Default)]
-pub struct Typed(pub String);
+pub struct FieldText(pub String);
 
 #[derive(Component)]
 struct Field;
@@ -95,25 +95,25 @@ pub fn chips() -> impl View<Bevy, Monokai> {
                         .single(world)
                         .map(|field| field.plain().text);
                     if let Ok(plain) = plain {
-                        world.resource_mut::<Typed>().0 = plain;
+                        world.resource_mut::<FieldText>().0 = plain;
                     }
                 })
                 .width(px(420.0))
                 .tagged(Field),
             button(label("Insert chip"))
                 .padding(UiRect::axes(px(12.0), px(4.0)))
-                .on_activate(insert),
+                .on_activate(insert_chip),
         ))
         .gap(8.0)
         .align(AlignItems::Start),
-        label(resource::<Typed, _>(|typed| typed.0.clone()))
+        label(resource::<FieldText, _>(|typed| typed.0.clone()))
             .size(11.0)
             .tone(Tone::Faint),
     ))
     .gap(8.0)
 }
 
-fn insert(world: &mut World) {
+fn insert_chip(world: &mut World) {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let atom = chip(format!("chip{count}"), "notes.typ", "4 KB");

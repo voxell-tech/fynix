@@ -99,10 +99,10 @@ impl<W, T> Prop<W, T> {
         matches!(self, Self::Bound(_))
     }
 
-    /// This, or `below` when this was left unset.
-    pub fn or(self, below: Self) -> Self {
+    /// This, or `fallback` when this was left unset.
+    pub fn or(self, fallback: Self) -> Self {
         match self {
-            Self::Unset => below,
+            Self::Unset => fallback,
             set => set,
         }
     }

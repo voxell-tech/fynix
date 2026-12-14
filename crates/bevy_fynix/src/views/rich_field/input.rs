@@ -45,11 +45,12 @@ pub(super) fn key(
         return;
     }
     if !key.input.state.is_pressed()
-        || field.passed.contains(&key.input.logical_key)
+        || field.passthrough_keys.contains(&key.input.logical_key)
     {
         return;
     }
-    let held = modifiers(|pressed| keys.pressed(pressed));
+    let pressed_modifiers =
+        modifiers(|pressed| keys.pressed(pressed));
     let shift = keys.pressed(Key::Shift);
     let edit = match key.input.logical_key {
         Key::Enter if shift || field.enter == Enter::Newline => {
@@ -72,7 +73,11 @@ pub(super) fn key(
             focus.clear();
             return;
         }
-        _ => edit_for(&key.input, held, cfg!(target_os = "macos")),
+        _ => edit_for(
+            &key.input,
+            pressed_modifiers,
+            cfg!(target_os = "macos"),
+        ),
     };
     if let Some(edit) = edit {
         field.pending.push(edit);
@@ -177,20 +182,20 @@ pub(super) fn drag(
     }
 }
 
-pub(super) fn gained(
+pub(super) fn focus_gained(
     gained: On<FocusGained>,
     mut fields: Query<&mut RichField>,
     time: Option<Res<Time<Real>>>,
 ) {
     if let Ok(mut field) = fields.get_mut(gained.event_target()) {
-        field.active =
+        field.caret_moved_at =
             time.map_or(Duration::ZERO, |time| time.elapsed());
         field.focused = true;
         field.redraw();
     }
 }
 
-pub(super) fn lost(
+pub(super) fn focus_lost(
     lost: On<FocusLost>,
     mut fields: Query<&mut RichField>,
 ) {

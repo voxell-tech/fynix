@@ -56,7 +56,7 @@ impl Edge {
 
     /// Whether a window dropped on this edge goes into the first
     /// child of the split.
-    pub fn puts_new_in_a(self) -> bool {
+    pub fn new_leaf_is_first(self) -> bool {
         matches!(self, Edge::Top | Edge::Left)
     }
 }
@@ -463,7 +463,7 @@ impl DockTree {
 
         let parent = self.parent_of(target);
 
-        let (a, b) = if edge.puts_new_in_a() {
+        let (a, b) = if edge.new_leaf_is_first() {
             (new_leaf_id, target)
         } else {
             (target, new_leaf_id)
@@ -512,7 +512,7 @@ impl DockTree {
     /// Sets a split's fraction, clamped to `(0.05, 0.95)`.
     pub fn set_fraction(&mut self, split: NodeId, fraction: f32) {
         if let Some(DockNode::Split(s)) = self.nodes.get_mut(&split) {
-            s.fraction = kept_fraction(fraction);
+            s.fraction = clamp_fraction(fraction);
         }
     }
 
@@ -644,10 +644,10 @@ impl DockTree {
             else {
                 return;
             };
-            let survivor = if s.a == empty_id { s.b } else { s.a };
+            let sibling = if s.a == empty_id { s.b } else { s.a };
 
             let grandparent = self.parent_of(parent_id);
-            self.replace_child(grandparent, parent_id, survivor);
+            self.replace_child(grandparent, parent_id, sibling);
 
             self.nodes.remove(&empty_id);
             self.nodes.remove(&parent_id);
@@ -661,7 +661,7 @@ fn fresh_area_id(window_id: &str, leaf_id: NodeId) -> String {
 }
 
 /// `fraction` clamped to the bounds of a split's fraction.
-pub(crate) fn kept_fraction(fraction: f32) -> f32 {
+pub(crate) fn clamp_fraction(fraction: f32) -> f32 {
     fraction.clamp(0.05, 0.95)
 }
 
@@ -710,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_tab_ids_are_stamped_on_insert() {
+    fn pending_tab_ids_are_assigned_on_insert() {
         let mut t = DockTree::new();
         let root = t.set_root_leaf(leaf("root", &["a", "b"]));
         let l = t.nodes[&root].as_leaf().unwrap();
@@ -750,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn same_leaf_forward_reorder_lands_at_requested_index() {
+    fn same_leaf_forward_reorder_inserts_at_requested_index() {
         let mut t = DockTree::new();
         let root = t.set_root_leaf(leaf("root", &["a", "b", "c"]));
         let tab_a = tab_id_for(&t, root, "a");
@@ -824,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn persistent_leaf_kept_when_emptied_via_simplify() {
+    fn persistent_leaf_retained_when_emptied_via_simplify() {
         let mut t = DockTree::new();
         let original = t.insert(DockNode::Leaf(
             DockLeaf::new("right", DockAreaStyle::TabBar)
@@ -841,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_split_chain_simplifies_when_drained() {
+    fn nested_split_chain_simplifies_when_emptied() {
         let mut t = DockTree::new();
         let root = t.set_root_leaf(leaf("root", &["a"]));
         let (right, _) =
