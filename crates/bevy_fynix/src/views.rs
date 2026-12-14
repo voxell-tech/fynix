@@ -59,7 +59,9 @@ pub(crate) use menu::{
 };
 pub use number_field::{Number, NumberField, number_field};
 pub(crate) use popup::plugin as popup_plugin;
-pub use popup::{DISMISS, POPUP, Popup, corners, popup};
+pub use popup::{
+    DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
+};
 pub use rich::{
     ItalicFaces, LineColor, Look, Rich, RichAtoms, RichProps, Span,
     Spans, rich,

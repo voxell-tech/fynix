@@ -1,4 +1,4 @@
-//! Wheel scrolling that eases.
+//! Wheel scrolling that eases, and a finger dragging an area along.
 //!
 //! A wheel turns in notches, each a jump of many pixels, so a notch
 //! sets where the area is headed and it eases there. A trackpad
@@ -15,13 +15,18 @@ pub use bar::{OwnScrollbar, ScrollbarStyle, ScrollbarVisibility};
 use bevy::app::{App, Update};
 use bevy::ecs::component::Component;
 use bevy::ecs::observer::On;
+use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{Query, Res};
+use bevy::ecs::system::{Commands, Query, Res};
 use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit};
 use bevy::math::{BVec2, Vec2};
-use bevy::picking::events::PointerScroll;
+use bevy::picking::events::{PointerDrag, PointerScroll};
+use bevy::picking::pointer::PointerButton;
 use bevy::time::Time;
-use bevy::ui::{ComputedNode, Node, OverflowAxis, ScrollPosition};
+use bevy::ui::{
+    ComputedNode, Node, OverflowAxis, Pressed, ScrollPosition,
+};
+use bevy::ui_widgets::Button;
 
 use crate::transition::ReducedMotion;
 
@@ -31,6 +36,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<ScrollMotion>()
         .init_resource::<MouseScrollPixelsPerLine>()
         .add_observer(on_scroll)
+        .add_observer(on_touch_drag)
         .add_systems(Update, ease);
 }
 
@@ -182,6 +188,62 @@ fn on_scroll(
     goal.scroll_by(&mut position, delta, overflow(computed), notched);
     if goal.settled(&position) != before {
         scroll.propagate(false);
+    }
+}
+
+/// How far a finger goes (points) before it is dragging and not
+/// tapping: a tap shakes by a few points as the finger lands and
+/// lifts.
+const TOUCH_SLOP: f32 = 10.0;
+
+/// A finger dragging over a scroll area takes it along, as a wheel
+/// would (there is no wheel under a finger). A button under it is let
+/// go: a press that became a drag was not a tap, and must not act as
+/// the finger lifts.
+fn on_touch_drag(
+    mut drag: On<PointerDrag>,
+    mut commands: Commands,
+    pressed: Query<(), (With<Button>, With<Pressed>)>,
+    mut areas: Query<(
+        &Node,
+        &ComputedNode,
+        &mut ScrollPosition,
+        &mut ScrollGoal,
+    )>,
+) {
+    if !drag.pointer.id.is_touch()
+        || drag.button != PointerButton::Primary
+        || drag.distance.length() <= TOUCH_SLOP
+    {
+        return;
+    }
+    if pressed.contains(drag.entity) {
+        commands.entity(drag.entity).remove::<Pressed>();
+    }
+    let Ok((node, computed, mut position, mut goal)) =
+        areas.get_mut(drag.entity)
+    else {
+        return;
+    };
+    let scrolls = |axis| axis == OverflowAxis::Scroll;
+    let delta = Vec2::new(
+        if scrolls(node.overflow.x) {
+            -drag.delta.x
+        } else {
+            0.0
+        },
+        if scrolls(node.overflow.y) {
+            -drag.delta.y
+        } else {
+            0.0
+        },
+    );
+    // What this area can't scroll, turned the other way or past its
+    // end, is left to an area around it.
+    let before = goal.settled(&position);
+    goal.scroll_by(&mut position, delta, overflow(computed), false);
+    if goal.settled(&position) != before {
+        drag.propagate(false);
     }
 }
 

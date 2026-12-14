@@ -29,7 +29,10 @@
 use bevy::asset::Handle;
 use bevy::color::Color;
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::Children;
+use bevy::ecs::world::World;
 use bevy::image::Image;
+use bevy::picking::Pickable;
 use bevy::ui::{AlignItems, JustifyContent, UiRect, percent, px};
 use bevy::ui_widgets::Button as ButtonBehavior;
 use bevy::window::SystemCursorIcon;
@@ -375,8 +378,24 @@ where
                 EntityCursor(SystemCursorIcon::Pointer),
             ));
             cx.under(node, |cx| cx.build(self.content));
+            ignore_below(cx.world, node);
             node
         })
+    }
+}
+
+/// What is inside a button is not picked: the button is, whole. A
+/// press and its release have to land on the same thing to click, and
+/// a finger that shifts a point between a button's icon and its
+/// padding would otherwise press one and release the other.
+fn ignore_below(world: &mut World, node: Entity) {
+    let below = world
+        .get::<Children>(node)
+        .map(|kids| kids.iter().copied().collect::<Vec<_>>())
+        .unwrap_or_default();
+    for child in below {
+        world.entity_mut(child).insert(Pickable::IGNORE);
+        ignore_below(world, child);
     }
 }
 

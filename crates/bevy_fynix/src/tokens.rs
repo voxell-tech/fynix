@@ -159,6 +159,18 @@ pub trait SpacingTokens {
         self.radius()
     }
 
+    /// The space at each side of a menu row's words. The theme's gap
+    /// unless a theme says.
+    fn menu_item_padding(&self) -> f32 {
+        self.gap()
+    }
+
+    /// A menu row's least height. The theme's row unless a theme
+    /// says.
+    fn menu_row(&self) -> f32 {
+        self.row()
+    }
+
     /// How close a menu may sit to the window's edge.
     fn menu_margin(&self) -> f32 {
         8.0
