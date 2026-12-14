@@ -1,20 +1,21 @@
-//! How an element's written values travel to new ones.
+//! How an element's written values transition to new ones.
 
 use core::time::Duration;
 
 use motiongfx_interp::ease::EaseFn;
 use motiongfx_interp::interpolation::InterpFn;
 
-/// How long a value travels, and how its progress eases. A theme
-/// gives one for each kind of movement it names, and a transition or
-/// a presence picks one from it.
+/// How long a value transitions, and how its progress eases. A theme
+/// defines one for each kind of movement it names, and a transition
+/// or a presence selects one from it.
 #[derive(Clone, Copy, Debug)]
 pub struct Curve {
     pub duration: Duration,
     pub ease: EaseFn,
 }
 
-/// How a prop's value `S` travels: over `curve`, blended by `interp`.
+/// How a prop's value `S` transitions: over `curve`, interpolated by
+/// `interp`.
 pub struct Tween<S> {
     pub curve: Curve,
     pub interp: InterpFn<S>,
@@ -28,7 +29,7 @@ impl<S> Clone for Tween<S> {
 
 impl<S> Copy for Tween<S> {}
 
-/// One travel in progress, from where the value was when it started.
+/// One transition in progress, from the value at its start.
 pub(crate) struct Run<S> {
     from: S,
     elapsed: Duration,
@@ -44,8 +45,8 @@ impl<S> Run<S> {
         }
     }
 
-    /// Where the value is `delta` later, heading to `to`. `None` once
-    /// it has arrived.
+    /// The value `delta` later, interpolated towards `to`. `None`
+    /// once it has reached `to`.
     pub(crate) fn advance(
         &mut self,
         delta: Duration,

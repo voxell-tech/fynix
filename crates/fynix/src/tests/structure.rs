@@ -27,14 +27,14 @@ impl World {
     }
 }
 
-/// A text of the key the world picks, built again when it changes.
+/// A text of the world's `pick` key, built again when it changes.
 fn picked() -> Keyed<Fake, Warm, u32> {
     keyed(watch(|world: &World| world.pick), |&pick| {
         text(pick.to_string()).boxed()
     })
 }
 
-/// The one node a `keyed` container holds.
+/// The one child of a `keyed` container.
 fn only_child(ui: &Ui<Warm>, container: usize) -> usize {
     let [child] = ui.world.children(container)[..] else {
         panic!("one child");
@@ -94,7 +94,8 @@ fn a_keyed_view_does_not_rebuild_for_an_equal_key() {
     };
     let child = only_child(&ui, container);
 
-    // The check fires on any change of the world, the key stays.
+    // The check reports a change on any change of the world, and the
+    // key stays the same.
     ui.world.set(9);
     ui.update(Duration::ZERO, false);
 
@@ -214,7 +215,8 @@ fn a_nested_keyed_view_rebuilds_on_its_own_and_with_its_outer() {
     ui.update(Duration::ZERO, false);
     assert_eq!(texts(&ui, inner), ["0:1"]);
 
-    // Both change at once: the outer drops the inner before it runs.
+    // Both change at once: the outer removes the inner before it
+    // updates.
     ui.world.set(2);
     ui.world.pick(5);
     ui.update(Duration::ZERO, false);
@@ -318,7 +320,7 @@ fn an_each_view_does_not_grow_the_rule_arena() {
     assert!(ui.mounted.rules().is_empty());
 }
 
-/// A `keyed` on the world's pick holding an `each` over its list,
+/// A `keyed` on the world's pick containing an `each` over its list,
 /// each row a `keyed` on the world's count.
 fn rows_of_keyed() -> Keyed<Fake, Warm, u32> {
     keyed(watch(|world: &World| world.pick), |_| {
@@ -379,7 +381,7 @@ fn a_keyed_view_despawned_by_an_earlier_rebuild_is_dropped() {
     let other = Arc::new(AtomicUsize::new(0));
     let doomed = other.clone();
     // Its rebuild despawns another mount's tree, as an observer of
-    // what it rebuilt away would.
+    // the view it replaced would.
     ui.build(keyed(
         watch(|world: &World| world.pick),
         move |&pick| {

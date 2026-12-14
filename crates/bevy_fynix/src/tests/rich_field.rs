@@ -68,7 +68,7 @@ fn a_field_typed_into_every_frame_stops_at_its_lines() {
         heights.push(height(&app, root));
     }
     // Lines of 17, the one with the chip 20 high, and a frame for the
-    // field to see it has a line more than it shows.
+    // field to detect it has one line more than are visible.
     assert!(
         heights.iter().all(|high| *high <= 3.0 + 5.0 * 17.0),
         "{heights:?}"

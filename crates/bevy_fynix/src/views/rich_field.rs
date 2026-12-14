@@ -114,11 +114,11 @@ struct OnSubmit(Handler);
 pub struct RichField {
     content: Content,
     selection: Selection,
-    /// A caret asked for, which the layout has yet to show: the
+    /// A requested caret, which the layout has yet to show: the
     /// selection until the layout catches up.
     at: Option<usize>,
     pending: Vec<Edit>,
-    /// A paste the clipboard has yet to give, which the pending
+    /// A paste the clipboard has yet to return, which the pending
     /// edits wait for.
     paste: Option<ClipboardRead>,
     /// What an input method is composing at the caret.
@@ -127,7 +127,7 @@ pub struct RichField {
     text: Entity,
     enter: Enter,
     /// How many changes the content has had, and how many of them
-    /// the change handler has been told of.
+    /// the change handler has been notified of.
     version: u64,
     notified: u64,
     caret: Entity,
@@ -143,7 +143,7 @@ pub struct RichField {
     last_press: Option<(Vec2, usize)>,
     /// The keys the field leaves to what it is in.
     passed: Vec<Key>,
-    /// What gives the marks of the text, if anything does.
+    /// What returns the marks of the text, if anything does.
     marking: Option<Marking>,
     /// The marks of the content as it is now.
     marks: Vec<Mark>,
@@ -185,13 +185,13 @@ impl RichField {
     }
 
     /// Notes that the content changed: the change handler is to be
-    /// told, and the marks are asked for again.
+    /// notified, and the marks are requested again.
     fn changed(&mut self) {
         self.version += 1;
         self.remark();
     }
 
-    /// Asks for the marks of the content as it is now.
+    /// Requests the marks of the content as it is now.
     fn remark(&mut self) {
         self.marks =
             self.marking.as_ref().map_or_else(Vec::new, |marking| {
@@ -200,7 +200,7 @@ impl RichField {
         self.redraw();
     }
 
-    /// Draws the marks as the focus and the selection now ask.
+    /// Draws the marks as the focus and the selection now require.
     fn redraw(&mut self) {
         let selected = self.focused.then(|| self.selected());
         let drawn = mark::drawn(&self.marks, selected);
@@ -220,7 +220,7 @@ impl RichField {
     }
 
     /// The marks drawn along the lines, a bar or a fill, in bytes of
-    /// the layout, which holds the preedit at the caret.
+    /// the layout, which contains the preedit at the caret.
     fn laid_marks(&self) -> Vec<Mark> {
         let mut marks = self
             .marks
@@ -251,7 +251,7 @@ impl RichField {
         marks
     }
 
-    /// What the field holds, in order, as text and atoms.
+    /// What the field contains, in order, as text and atoms.
     pub fn pieces(&self) -> Vec<Piece> {
         self.content.pieces()
     }
@@ -263,12 +263,12 @@ impl RichField {
     }
 
     /// The text of the field with each atom as the text it copies as:
-    /// what copying all of it puts on the clipboard.
+    /// what copying all of it writes to the clipboard.
     pub fn copy_text(&self) -> String {
         self.content.copy_text(0..self.content.len())
     }
 
-    /// Whether the field holds no text and no atom.
+    /// Whether the field contains no text and no atom.
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
@@ -293,7 +293,7 @@ impl RichField {
         self.set_content([]);
     }
 
-    /// Puts `atom` at the caret, in place of what is selected.
+    /// Inserts `atom` at the caret, in place of what is selected.
     pub fn insert_atom(&mut self, atom: Atom) {
         self.pending.push(Edit::InsertAtom(atom));
     }
@@ -303,13 +303,13 @@ impl RichField {
         self.pending.push(Edit::Insert(text.into()));
     }
 
-    /// Takes out the atoms with `key`. A caret after one of them
+    /// Removes the atoms with `key`. A caret after one of them
     /// stays by what it was by, and a selection is dropped.
     pub fn remove_atom(&mut self, key: impl Into<String>) {
         self.pending.push(Edit::RemoveAtom(key.into()));
     }
 
-    /// Puts the caret at `caret`, dropping the selection. Nothing
+    /// Moves the caret to `caret`, dropping the selection. Nothing
     /// happens for the side of an atom the field has none of.
     pub fn set_caret(&mut self, caret: Caret) {
         self.pending.push(Edit::SetCaret(caret));
@@ -327,10 +327,10 @@ impl RichField {
     }
 
     /// Leaves `keys` to what the field is in, in place of what they
-    /// do in it, as a list over it takes the arrows while it is open.
-    /// It replaces the keys passed before. An input method keeps
-    /// every key while it composes, since Enter and the arrows pick
-    /// among its candidates.
+    /// do in it, as a list over it handles the arrows while it is
+    /// open. It replaces the keys passed before. An input method
+    /// receives every key while it composes, since Enter and the
+    /// arrows pick among its candidates.
     pub fn pass_keys(&mut self, keys: impl IntoIterator<Item = Key>) {
         self.passed = keys.into_iter().collect();
     }
@@ -355,7 +355,7 @@ impl RichField {
     }
 
     /// Whether `layout` is not yet the layout of the spans: it is not
-    /// safe to ask it about the content until it is.
+    /// safe to query it about the content until it is.
     fn is_stale<B: Brush>(&self, layout: &Layout<B>) -> bool {
         let expected = self.content.len()
             + self.preedit.as_ref().map_or(0, String::len);
@@ -365,7 +365,7 @@ impl RichField {
             .and_then(|last| layout.get(last))
             .is_none_or(|line| {
                 let end = line.text_range().end;
-                // An empty text is given a character to hold.
+                // An empty text is laid out with one character.
                 end != expected && !(expected == 0 && end == 1)
             })
     }
@@ -374,7 +374,7 @@ impl RichField {
 /// An editable box of text and atoms, in a [`Frame`] drawn as a
 /// [`TextField`](super::TextField) is.
 ///
-/// It is not bound to a value: what it holds is read and changed
+/// It is not bound to a value: what it contains is read and changed
 /// through its [`RichField`]. It wraps its lines, and grows with
 /// them, up to [`max_lines`](Self::max_lines).
 pub struct RichFieldView {
@@ -421,14 +421,14 @@ impl RichFieldView {
     /// How many lines of its text it is high at most, before it
     /// scrolls to keep the caret's line in view. It grows without end
     /// when unset. A line with an atom taller than the text is
-    /// taller, so the field holds fewer of those, and its height
+    /// taller, so the field fits fewer of those, and its height
     /// never changes with the lines in view.
     pub fn max_lines(mut self, lines: usize) -> Self {
         self.max_lines = Some(lines.max(1));
         self
     }
 
-    /// What the field holds at first.
+    /// What the field contains at first.
     pub fn content(
         mut self,
         pieces: impl IntoIterator<Item = Piece>,
@@ -437,7 +437,7 @@ impl RichFieldView {
         self
     }
 
-    /// Runs `on_change` with what the field holds each time it
+    /// Runs `on_change` with what the field contains each time it
     /// changes, whether typed, pasted or set.
     pub fn on_change(
         mut self,
@@ -447,8 +447,8 @@ impl RichFieldView {
         self
     }
 
-    /// Runs `on_submit` with what the field holds when Enter
-    /// submits it, as [`Enter::Submit`] says.
+    /// Runs `on_submit` with what the field contains when Enter
+    /// submits it, as [`Enter::Submit`] specifies.
     pub fn on_submit(
         mut self,
         on_submit: impl Fn(&mut World, Vec<Piece>) + Send + Sync + 'static,
@@ -457,8 +457,9 @@ impl RichFieldView {
         self
     }
 
-    /// Draws the text as `marks` says, asked again each time the text
-    /// changes, not as the caret moves. It is given the text with a
+    /// Draws the text with the marks `marks` returns, called again
+    /// each time the text changes, not as the caret moves. It is
+    /// passed the text with a
     /// zero-width space where each atom stands, and its marks' ranges
     /// are bytes of it.
     pub fn marks(
@@ -630,9 +631,9 @@ fn notify(
     }
 }
 
-/// Makes the edits the fields have waited for, on the layout of
-/// their text. A change to the content leaves the rest for the next
-/// frame, when the layout shows it.
+/// Applies the edits the fields have queued, on the layout of
+/// their text. A change to the content defers the rest to the next
+/// frame, when the layout reflects it.
 fn apply(
     mut fields: Query<&mut RichField>,
     texts: Query<(&DrawnLayout, &TextLayoutInfo)>,

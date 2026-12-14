@@ -20,11 +20,11 @@ https://github.com/user-attachments/assets/979e3972-dca2-4c2e-9888-d52ba37c6607
 ## Features
 
 - Views, rules and transitions never name an engine.
-- A view asks for the token traits it reads, so it works under any
+- A view requires the token traits it reads, so it works under any
   theme that implements them.
 - Set rules restyle every view of a kind within a scope, and show
   rules replace every element of a kind, as in Typst.
-- State rules hold while a node is hovered, pressed, entering,
+- State rules apply while a node is hovered, pressed, entering,
   leaving, or in any state of your own.
 - Props bound to the world are read again only when their source
   changes.

@@ -17,16 +17,17 @@ use crate::prop::Prop;
 use crate::{AnyView, Bevy, Cx};
 
 impl<R> VirtualListView<R> {
-    /// Lets the list scroll sideways while `on` holds, by one offset
-    /// for every row and with one bar. Only the [`RowSlot::sideways`]
-    /// cells of a row move. The list scrolls as far as the content of
-    /// the widest such cell of any row laid out so far overflows its
-    /// cell, so a wide row that scrolls out of sight keeps the range.
-    /// A change in the area's width forgets the rows out of sight
-    /// until they show again.
+    /// Lets the list scroll sideways while `on` is true, by one
+    /// offset for every row and with one bar. Only the
+    /// [`RowSlot::sideways`] cells of a row move. The list scrolls as
+    /// far as the content of the widest such cell of any row laid out
+    /// so far overflows its cell, so a wide row that scrolls out of
+    /// sight keeps the range. A change in the area's width resets the
+    /// overflow of the rows out of sight until they are visible
+    /// again.
     ///
     /// Turning it off or on keeps the first visible row in place and
-    /// forgets how far rows overflow and the heights they were laid
+    /// resets how far rows overflow and the heights they were laid
     /// out at, which wrapping changes.
     pub fn sideways(mut self, on: impl Into<Prop<bool>>) -> Self {
         self.sideways = on.into();
@@ -39,8 +40,8 @@ impl RowSlot {
     /// leaves it. While the list scrolls
     /// [sideways](VirtualListView::sideways), `content` keeps its own
     /// width and moves with the list's sideways offset, and the rest
-    /// of the row stays. Otherwise `content` takes the cell's width,
-    /// so text that wraps wraps inside it.
+    /// of the row stays. Otherwise `content` is sized to the cell's
+    /// width, so text that wraps wraps inside it.
     pub fn sideways<T: 'static>(
         self,
         content: AnyView<Bevy, T>,
@@ -76,10 +77,10 @@ impl VirtualList {
     /// [`sideways`](RowSlot::sideways) content, in pixels from its
     /// left, at the next update. A range wider than the cells scrolls
     /// as little as fills them with it. It goes no further than the
-    /// widest row laid out so far overflows, and is placed again each
-    /// frame until a frame leaves the offset where the frame before
-    /// did, so a row that grows wide in the same frame shows. A
-    /// sideways scroll before then stops it. It does nothing unless
+    /// widest row laid out so far overflows, and is applied again
+    /// each frame until the offset is unchanged from the frame
+    /// before, so a row that grows wide in the same frame is shown. A
+    /// sideways scroll before then cancels it. It does nothing unless
     /// the list scrolls [sideways](VirtualListView::sideways).
     pub fn scroll_x_into_view(&mut self, x: Range<f32>) {
         if self.widths.is_some() {
@@ -112,9 +113,9 @@ pub(super) fn fit(node: &mut Mut<Node>, sideways: bool) {
     }
 }
 
-/// A sideways scroll into view on its way: the span of the content
-/// to show, and where the frame before left the offset, `None` on
-/// the frame it was asked for.
+/// A pending sideways scroll into view: the span of the content to
+/// show, and where the frame before left the offset, `None` on the
+/// frame it was requested.
 #[derive(Clone, Copy)]
 pub(super) struct RevealX {
     x: (f32, f32),
@@ -228,9 +229,9 @@ pub(super) fn overflows(
 }
 
 /// Places the list's sideways offset: within how far the rows laid
-/// out so far overflow, moved the least for a reveal on its way.
+/// out so far overflow, moved the least for a pending reveal.
 /// Moves every sideways cell's content by it and sizes it to fit.
-/// Returns the width the spacer takes, so the bar spans the overflow.
+/// Returns the spacer's width, so the bar spans the overflow.
 pub(super) fn place_x(
     list: Entity,
     state: &mut VirtualList,

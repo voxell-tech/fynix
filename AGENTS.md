@@ -66,4 +66,8 @@ As few as possible.
   the doc comment.
 - Plain ASCII: no em dashes or smart quotes. Full sentences ending
   with a full stop.
+- Name each operation by its technical term: a function returns, a
+  rule overrides or applies, a component is inserted or removed, a
+  value is passed, requested or released. No plain-speech stand-ins
+  such as "gives", "asks for", "hands to", "lets go of" or "is told".
 - Write a comment on one line and let nightly rustfmt wrap it.

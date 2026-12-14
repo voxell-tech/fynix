@@ -28,9 +28,9 @@ const VISIBLE_WIDTH: f32 = 12.0;
 /// A single-line editable text box in a [`Frame`].
 ///
 /// While it has focus it shows what the user typed, and a change of
-/// the bound value waits until focus leaves. Enter, or focus leaving
-/// after an edit, runs the handler with the text. Escape puts the
-/// value back and drops focus.
+/// the bound value is deferred until focus leaves. Enter, or focus
+/// leaving after an edit, runs the handler with the text. Escape
+/// restores the value and releases focus.
 pub struct TextField {
     pub frame: Frame,
     input: TextInput,
@@ -182,7 +182,8 @@ pub(super) mod fixtures {
             InputFocusPlugin,
             InputDispatchPlugin,
         ));
-        // A window proper: a focused key bubbles until it meets one.
+        // A window proper: a focused key bubbles until it reaches
+        // one.
         app.world_mut().spawn((Window::default(), PrimaryWindow));
         app
     }
@@ -246,7 +247,7 @@ pub(super) mod fixtures {
         press_key(app, Key::Escape, KeyCode::Escape);
     }
 
-    /// Takes focus off whatever has it, as a click elsewhere would.
+    /// Clears focus from whatever has it, as a click elsewhere would.
     pub fn blur(app: &mut App) {
         app.world_mut().resource_mut::<InputFocus>().clear();
         app.update();

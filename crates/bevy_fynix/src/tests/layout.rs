@@ -1,6 +1,6 @@
 //! `keyed` and `each` animating in and out against real bevy_ui
-//! layout, headless: the space a container takes follows the
-//! sequence, and never drops below what its children need.
+//! layout, headless: the space a container occupies follows the
+//! sequence, and never drops below what its children require.
 
 use core::time::Duration;
 
@@ -154,8 +154,8 @@ fn page(app: &mut App) -> (Entity, Entity) {
     (root, children(app, root)[1])
 }
 
-/// What a page takes without its container: the header, the footer,
-/// and the gaps around the container.
+/// The space a page occupies without its container: the header, the
+/// footer, and the gaps around the container.
 const PAGE: f32 = 30.0 + 10.0 + 12.0;
 
 /// A frame of an item in a list: 20px tall and 40px wide, filled,
@@ -238,7 +238,7 @@ fn bottom_of(app: &App, container: Entity, node: Entity) -> f32 {
 }
 
 /// Asserts that no in-flow child of `container` ends below it: a
-/// container takes at least the space its children do.
+/// container occupies at least the space its children do.
 fn assert_fits(app: &App, container: Entity, frame: usize) {
     let own = height(app, container);
     for node in in_flow(app, container) {
@@ -501,7 +501,7 @@ fn a_node_that_cannot_shrink_collapses_without_taking_its_container_down()
  {
     // A negative margin on an item that does not shrink makes bevy_ui
     // lay its container out at nothing, which is why a collapse sets
-    // the item's own shrink back.
+    // restores the item's own shrink.
     let mut app = laid_out();
     app.insert_resource(Ids(vec![1, 2]));
     let root = mount::<Plain>(
@@ -642,8 +642,8 @@ fn a_size_bound_while_held_is_kept_for_the_release() {
     );
 }
 
-/// The bars of `area` that show, each as its size and how far its
-/// middle is from the area's.
+/// The bars of `area` that are visible, each as its size and how far
+/// its middle is from the area's.
 fn bars(app: &App, area: Entity) -> Vec<((f32, f32), (f32, f32))> {
     let middle = |node: Entity| {
         app.world()
@@ -691,7 +691,7 @@ fn a_scroll_areas_bar_is_its_share_long_and_ends_where_it_does() {
     settle(&mut app, 3);
     assert_eq!(bars(&app, area), [((6.0, 48.0), (95.0, 24.0))]);
 
-    // Beside the content, in room the area keeps for it.
+    // Beside the content, in room the area reserves for it.
     app.world_mut().resource_mut::<ScrollbarStyle>().floating = false;
     settle(&mut app, 3);
     let content = children(&app, area)

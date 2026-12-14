@@ -57,12 +57,12 @@ pub struct DockTab {
     pub tab: TabId,
 }
 
-/// On the root node of the tab an area shows, for state rules to wait
-/// on.
+/// On the root node of the tab an area shows, for state rules to
+/// depend on.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct ActiveTab;
 
-/// On the node holding the tabs of a bar, whose children are the
+/// On the node containing the tabs of a bar, whose children are the
 /// tabs.
 #[derive(Component, Clone, Copy, Debug)]
 pub(super) struct TabRow {
@@ -249,10 +249,10 @@ fn tab<T: DockTokens>(
 }
 
 /// The pill on a tab for the app to light when what the tab shows
-/// wants attention, with a count in it: a round-ended frame as high
-/// as the tab's text, as wide as its count, unfilled, with no count
-/// and hidden until the app gives it all three. It keeps its place
-/// while hidden, so the tab does not grow when it shows.
+/// requires attention, with a count in it: a round-ended frame as
+/// high as the tab's text, as wide as its count, unfilled, with no
+/// count and hidden until the app sets all three. It keeps its layout
+/// space while hidden, so the tab does not grow when it shows.
 fn badge<T: DockTokens>(size: f32) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
         let high = size * 1.25;
@@ -284,7 +284,7 @@ fn badge<T: DockTokens>(size: f32) -> AnyView<Bevy, T> {
 
 /// The button closing `tab`: a small [`tinted_icon`] in its tab's
 /// tone that turns critical under the pointer, or the text "x" in the
-/// same look while the app gave no icon.
+/// same look while the app sets no icon.
 fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
         let image = cx
@@ -320,7 +320,7 @@ fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
 
 /// The "+" button of a bar, opening the list of windows to add: a
 /// [`tinted_icon`], or the text "+" in the same look while the app
-/// gave no icon.
+/// sets no icon.
 fn add<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
         let image = cx

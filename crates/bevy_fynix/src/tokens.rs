@@ -1,6 +1,6 @@
 //! What views read from a theme, as small traits a theme implements.
 //! A view bounds only the traits its defaults read, so it works under
-//! any theme that can answer for them.
+//! any theme that implements them.
 
 use bevy::color::{Color, Luminance};
 pub use fynix::Curve;
@@ -8,14 +8,14 @@ pub use fynix::Curve;
 /// How things move, as curves for a transition or a presence to pick:
 /// `.transition(T::interact)`, `.presence(T::expand)`.
 pub trait MotionTokens {
-    /// Answering the pointer: hover, press.
+    /// Responding to the pointer: hover, press.
     fn interact(&self) -> Curve;
     /// Something opening or growing.
     fn expand(&self) -> Curve;
 }
 
-/// A text colour by role, so a view can ask for "dim" without knowing
-/// what dim is in a given theme.
+/// A text colour by role, so a view can request "dim" without
+/// hard-coding what dim is in a given theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Tone {
     #[default]
@@ -68,70 +68,72 @@ pub trait TextTokens {
 pub trait SurfaceTokens {
     /// A filled control at rest.
     fn fill(&self) -> Color;
-    /// What a surface travels to under the pointer.
+    /// What a surface transitions to under the pointer.
     fn hover(&self) -> Color;
     /// Panels and popups.
     fn panel(&self) -> Color;
 
     /// A surface while a pointer button is down on it. The hover
-    /// surface, darker, unless a theme says.
+    /// surface, darker, unless a theme overrides it.
     fn pressed(&self) -> Color {
         self.hover().darker(0.1)
     }
 
-    /// Dividers and borders. The hover surface unless a theme says.
+    /// Dividers and borders. The hover surface unless a theme
+    /// overrides it.
     fn hairline(&self) -> Color {
         self.hover()
     }
 
     /// The edge of a control, such as a slider's groove. The hairline
-    /// unless a theme says.
+    /// unless a theme overrides it.
     fn edge(&self) -> Color {
         self.hairline()
     }
 
-    /// A slider's groove. The fill unless a theme says.
+    /// A slider's groove. The fill unless a theme overrides it.
     fn groove(&self) -> Color {
         self.fill()
     }
 
     /// The border around a dock area. The hairline unless a theme
-    /// says.
+    /// overrides it.
     fn dock_edge(&self) -> Color {
         self.hairline()
     }
 
     /// A menu row under the pointer, on the menu's own surface. The
-    /// hover surface unless a theme says.
+    /// hover surface unless a theme overrides it.
     fn menu_hover(&self) -> Color {
         self.hover()
     }
 
-    /// A selected row's tint. The hover surface unless a theme says.
+    /// A selected row's tint. The hover surface unless a theme
+    /// overrides it.
     fn selection(&self) -> Color {
         self.hover()
     }
 
     /// What is current, such as the active dock tab. The fill unless
-    /// a theme says.
+    /// a theme overrides it.
     fn current(&self) -> Color {
         self.fill()
     }
 
     /// A solid accent surface, such as the active segment. The
-    /// selection tint unless a theme says.
+    /// selection tint unless a theme overrides it.
     fn accent(&self) -> Color {
         self.selection()
     }
 
     /// The accent surface under the pointer. The accent, lighter,
-    /// unless a theme says.
+    /// unless a theme overrides it.
     fn accent_hover(&self) -> Color {
         self.accent().lighter(0.08)
     }
 
     /// The accent surface while pressed. The accent, darker, unless
-    /// a theme says.
+    /// a theme overrides it.
     fn accent_pressed(&self) -> Color {
         self.accent().darker(0.1)
     }
@@ -143,7 +145,7 @@ pub trait SpacingTokens {
     fn radius(&self) -> f32;
 
     /// The corner radius of a menu surface. The theme's radius unless
-    /// a theme says.
+    /// a theme overrides it.
     fn menu_radius(&self) -> f32 {
         self.radius()
     }
@@ -154,7 +156,7 @@ pub trait SpacingTokens {
     }
 
     /// The corner radius of a menu row. The theme's radius unless a
-    /// theme says.
+    /// theme overrides it.
     fn menu_item_radius(&self) -> f32 {
         self.radius()
     }
@@ -175,7 +177,7 @@ pub trait SpacingTokens {
     }
 
     /// The thickness of the strip that grabs a divider, centred on
-    /// it. Four times the divider unless a theme says.
+    /// it. Four times the divider unless a theme overrides it.
     fn divider_grip(&self) -> f32 {
         self.divider() * 4.0
     }
@@ -191,13 +193,13 @@ pub trait SpacingTokens {
     }
 
     /// The space between two dock areas, and between an area and the
-    /// dock's edge. The theme's gap unless a theme says.
+    /// dock's edge. The theme's gap unless a theme overrides it.
     fn dock_gap(&self) -> f32 {
         self.gap()
     }
 
     /// The corner radius of a dock area. The theme's radius unless a
-    /// theme says.
+    /// theme overrides it.
     fn dock_radius(&self) -> f32 {
         self.radius()
     }

@@ -15,8 +15,8 @@ use crate::views::frame::{Frame, FrameProps};
 use crate::views::{BehaviorExt, Icon, Label, button, label};
 use crate::{Bevy, Cx, ScopedExt, StateExt, Styled, View};
 
-/// A [`Frame`] holding one button per option, the one at the index
-/// `active` names filled with the theme's accent.
+/// A [`Frame`] containing one button per option, the one at the index
+/// in `active` filled with the theme's accent.
 pub struct Segmented {
     pub frame: Frame,
     pub options: Vec<String>,
@@ -26,7 +26,7 @@ pub struct Segmented {
 
 /// A [`Segmented`] row of `options`. Activating a segment writes its
 /// index to `active`. The row does not change `active` itself, so a
-/// bound one follows what is written to the world, and the segments
+/// bound one tracks what is written to the world, and the segments
 /// are restyled in place.
 pub fn segmented<S: Into<String>>(
     options: impl IntoIterator<Item = S>,
@@ -47,13 +47,13 @@ impl FrameProps for Segmented {
 }
 
 /// On a [`Segmented`]'s root node: what runs when a segment is
-/// picked.
+/// selected.
 #[derive(Component)]
 struct Segments {
     on_select: Write<usize>,
 }
 
-/// On the segment its row's active index names.
+/// On the segment at its row's active index.
 #[derive(Component)]
 struct Active;
 
@@ -136,8 +136,8 @@ where
                         .on_activate(move |world| {
                             select(world, root, index);
                         });
-                    // Active from the start, so it is drawn so at
-                    // the first write.
+                    // Active from the start, so the first write
+                    // renders it active.
                     if chosen == Some(index) {
                         cx.build(segment.seeded(Active));
                     } else {
@@ -151,8 +151,8 @@ where
     }
 }
 
-/// Gives [`Active`] to the segment of the [`Segmented`] at `root`
-/// that `now` names, and to no other.
+/// Inserts [`Active`] on the segment of the [`Segmented`] at `root`
+/// at the index `now`, and removes it from every other.
 fn choose(world: &mut World, root: Entity, &now: &usize) {
     let Some(segments) = world
         .get::<Children>(root)
@@ -196,7 +196,7 @@ mod tests {
     const ACCENT: Color = Color::srgb(0.9, 0.5, 0.1);
     const ON_ACCENT: Color = Color::srgb(0.1, 0.1, 0.1);
 
-    /// The segment the app says is active.
+    /// The segment the app sets as active.
     #[derive(Resource)]
     struct Which(usize);
 

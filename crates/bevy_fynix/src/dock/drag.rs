@@ -1,5 +1,5 @@
 //! Dragging a tab to the bar of an area, the middle of an area, or
-//! one of its edges, with a hint showing where it lands.
+//! one of its edges, with a hint showing where it will be dropped.
 
 use bevy::camera::visibility::Visibility;
 use bevy::ecs::entity::Entity;
@@ -47,7 +47,7 @@ const EDGE: f32 = 0.25;
 /// The width of the hint over an empty bar.
 const EMPTY_HINT: f32 = 40.0;
 
-/// Where the ghost sits against the pointer.
+/// The ghost's offset from the pointer.
 const GRAB: Vec2 = Vec2::new(40.0, 12.0);
 
 const GHOST_Z: i32 = 200;
@@ -92,8 +92,8 @@ struct Bar {
 }
 
 /// The rects of the tabs among the children of a tab row. The row is
-/// a scroll area, so it also holds scroll thumbs, which are not tabs
-/// and sit at the origin while hidden.
+/// a scroll area, so it also contains scroll thumbs, which are not
+/// tabs and sit at the origin while hidden.
 fn tab_rects<K>(
     kids: impl IntoIterator<Item = K>,
     is_tab: impl Fn(K) -> bool,
@@ -495,7 +495,7 @@ fn spawn_hint<T: DockTokens>(
         .id()
 }
 
-/// Puts `node` over `rect`.
+/// Positions `node` over `rect`.
 fn place(node: &mut Node, rect: Rect) {
     node.left = px(rect.min.x);
     node.top = px(rect.min.y);
@@ -582,7 +582,7 @@ mod tests {
             tabs,
         };
         // Far left of the header: the thumbs at the origin would be
-        // nearer than the first tab and send the drop to the end.
+        // nearer than the first tab and resolve the drop to the end.
         let cursor = Vec2::new(255.0, 510.0);
         let (target, _) = over_bar(cursor, &bar(tabs));
         assert_eq!(

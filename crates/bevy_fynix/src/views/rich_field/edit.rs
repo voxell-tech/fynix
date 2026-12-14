@@ -1,5 +1,5 @@
 //! The edits a rich field makes, over parley's selection and cursor,
-//! and the keys that ask for them.
+//! and the keys that request them.
 
 use core::ops::Range;
 
@@ -49,9 +49,9 @@ pub(super) enum Edit {
     Collapse,
     Insert(String),
     InsertAtom(Atom),
-    /// Takes out the atoms with this key.
+    /// Removes the atoms with this key.
     RemoveAtom(String),
-    /// Puts the caret there, dropping the selection.
+    /// Moves the caret there, dropping the selection.
     SetCaret(Caret),
     Erase(Erase),
     Copy,
@@ -75,10 +75,10 @@ enum With {
 }
 
 impl RichField {
-    /// Makes `edit` on the layout of the text, whose atoms' boxes are
-    /// `boxes`, and says whether the next edit has to wait: when the
-    /// content changed, which the layout does not show yet, or the
-    /// clipboard has yet to give what is pasted.
+    /// Applies `edit` on the layout of the text, whose atoms' boxes
+    /// are `boxes`, and returns whether the next edit has to wait:
+    /// when the content changed, which the layout does not reflect
+    /// yet, or the clipboard has yet to return what is pasted.
     pub(super) fn apply<B: Brush>(
         &mut self,
         edit: Edit,
@@ -213,7 +213,7 @@ impl RichField {
         false
     }
 
-    /// The selection of the layout, or the caret last asked for.
+    /// The selection of the layout, or the caret last requested.
     pub(super) fn selection<B: Brush>(
         &self,
         layout: &Layout<B>,
@@ -230,8 +230,8 @@ impl RichField {
 
     /// For a point `at` inside the box of an atom, the cursor on the
     /// side of it that `at` is nearer, and the atom's marker. The
-    /// layout puts the caret by the cluster, and a box has none of
-    /// its own. The boxes are in the order of the atoms.
+    /// layout positions the caret by the cluster, and a box has none
+    /// of its own. The boxes are in the order of the atoms.
     fn beside<B: Brush>(
         &self,
         at: Vec2,
@@ -293,7 +293,7 @@ impl RichField {
         }
     }
 
-    /// Puts `with` in place of `range`, and the caret after it.
+    /// Replaces `range` with `with`, and moves the caret after it.
     fn replace(&mut self, range: Range<usize>, with: With) -> bool {
         let start = range.start;
         let caret = match with {
@@ -411,9 +411,9 @@ fn is_shortcut(
     }
 }
 
-/// The edit a key press asks for, with the modifiers `held` as
-/// [`modifiers`] gives them: the keys of Bevy's `EditableText`. Enter
-/// and Escape are the field's own.
+/// The edit a key press requests, with the modifiers `held` as
+/// [`modifiers`] returns them: the keys of Bevy's `EditableText`.
+/// Enter and Escape are the field's own.
 pub(super) fn edit_for(
     input: &KeyboardInput,
     held: u8,
@@ -878,7 +878,7 @@ mod tests {
     #[test]
     fn backspace_and_the_arrows_take_hidden_text_one_character_at_a_time()
      {
-        // `a **b**`, its stars hidden until the caret comes to them.
+        // `a **b**`, its stars hidden until the caret reaches them.
         let mut field = RichField::new(
             Entity::PLACEHOLDER,
             [Piece::Text("a **b**".into())],

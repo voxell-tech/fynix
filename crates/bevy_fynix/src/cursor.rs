@@ -18,14 +18,14 @@ use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntityCursor(pub SystemCursorIcon);
 
-/// A cursor that wins over every hover while it is `Some`, such as
+/// A cursor that overrides every hover while it is `Some`, such as
 /// for the length of a drag.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverrideCursor(pub Option<SystemCursorIcon>);
 
 /// Sets the primary window's [`CursorIcon`] from the hovered entity's
 /// [`EntityCursor`], or from [`OverrideCursor`]. With neither, it
-/// puts back the default only over a cursor it set itself, and leaves
+/// restores the default only over a cursor it set itself, and leaves
 /// any cursor the app set alone.
 pub struct CursorPlugin;
 
@@ -181,8 +181,8 @@ mod tests {
         hover(&mut app, None);
         assert_eq!(cursor(&app, window), Some(crosshair.clone()));
 
-        // Over a button and off it again, the default comes back: the
-        // pointer was this plugin's own.
+        // Over a button and off it again, the default is restored:
+        // the pointer was this plugin's own.
         hover(&mut app, Some(node));
         hover(&mut app, None);
         assert_eq!(cursor(&app, window), Some(CursorIcon::default()));

@@ -14,21 +14,21 @@ use crate::transition::Curve;
 use crate::view::{AnyView, Element, Matched, Styled, View};
 
 /// How many replacements can be built one inside another before a
-/// show rule is taken to match its own replacement forever.
+/// show rule is assumed to match its own replacement forever.
 const MAX_SHOW_DEPTH: usize = 64;
 
-/// One rule restyling a `V`, with the theme in hand.
+/// One rule restyling a `V`, with access to the theme.
 type Rule<V, T> = Box<dyn Fn(V, &T) -> V + Send + Sync>;
 
-/// One rule replacing an `E`, or handing back one it does not take,
-/// with the theme in hand.
+/// One rule replacing an `E`, or returning one it does not accept,
+/// with access to the theme.
 type ShowRule<B, E, T> = Box<
     dyn Fn(Matched<E>, &T) -> Result<AnyView<B, T>, Matched<E>>
         + Send
         + Sync,
 >;
 
-/// Which set rules in force could decide a field, for telling where a
+/// Which set rules in force could decide a field, for tracing where a
 /// value came from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Trace {
@@ -36,7 +36,8 @@ pub struct Trace {
     /// first. Unless the call site set it, the last one decided it.
     pub named: Vec<usize>,
     /// Closure rules in force for the same kind of view. Any of them
-    /// could have set it too, and nothing can tell which.
+    /// could have set it too, and which one did cannot be
+    /// determined.
     pub opaque: usize,
 }
 
@@ -82,7 +83,7 @@ pub struct Cx<'a, B: Backend, T> {
     show_kinds: Vec<TypeId>,
     /// How many replacements are being built, one inside another.
     show_depth: usize,
-    /// The show-set rules that held where each node was built, for
+    /// The show-set rules in force where each node was built, for
     /// the views built under it.
     show_sets: HashMap<B::Node, Vec<ScopeEntry<B>>>,
 }
@@ -171,7 +172,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         self.theme
     }
 
-    /// Keeps `element` in step with the world, as the one on `node`.
+    /// Synchronizes `element` with the world, as the one on `node`.
     pub(crate) fn mount<E: Element<B, T>>(
         &mut self,
         node: B::Node,
@@ -182,17 +183,18 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         self.mounted.mount(self.world, node, element, shown, live);
     }
 
-    /// Where a view built now hangs. `None` at the root.
+    /// The parent node of a view built now. `None` at the root.
     pub fn parent(&self) -> Option<B::Node> {
         self.parent
     }
 
-    /// Runs `run` on `node` with what `value` holds: once now, and
-    /// again whenever a bound value changes to something different,
-    /// until the node is unmounted. An unset prop never runs it.
+    /// Runs `run` on `node` with the current value of `value`: once
+    /// now, and again whenever a bound value changes to something
+    /// different, until the node is unmounted. An unset prop never
+    /// runs it.
     ///
     /// This is how a composite follows a bound value: an element
-    /// reads its own props, and a composite hands one to this.
+    /// reads its own props, and a composite passes one to this.
     pub fn effect<P>(
         &mut self,
         node: B::Node,
@@ -232,7 +234,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         );
     }
 
-    /// A new, empty node where a view built now hangs. It is the root
+    /// A new, empty node under the current parent. It is the root
     /// of every rule set since the last node was spawned.
     pub fn spawn(&mut self) -> B::Node {
         self.spawn_for(None)
@@ -251,12 +253,12 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         node
     }
 
-    /// Builds `view` where a view built now hangs.
+    /// Builds `view` under the current parent.
     pub fn build(&mut self, view: impl View<B, T>) -> B::Node {
         view.build(self)
     }
 
-    /// Runs `build` with views hanging under `parent`, within the
+    /// Runs `build` with views built under `parent`, within the
     /// show-set rules for the element on it.
     pub fn under<R>(
         &mut self,
@@ -285,7 +287,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     }
 
     /// Builds `element` within the show-set rules for an `E` in
-    /// force, which then hold under its node too.
+    /// force, which then apply under its node too.
     pub(crate) fn build_element<E: Element<B, T>>(
         &mut self,
         element: E,
@@ -311,8 +313,8 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         })
     }
 
-    /// Puts the set rules of the show-set rules `sets` in force, in
-    /// the innermost scope.
+    /// Adds the set rules of the show-set rules `sets` to the
+    /// innermost scope.
     fn hold(&mut self, sets: &[ScopeEntry<B>]) {
         for entry in sets {
             self.mounted.rules.retain(entry.key);
@@ -326,7 +328,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         }
     }
 
-    /// Runs `build` with views hanging at the root, whatever they
+    /// Runs `build` with views built at the root, whatever they
     /// were built under. The rules in force still apply.
     pub fn at_root<R>(
         &mut self,
@@ -372,13 +374,14 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         self.marks = outer;
     }
 
-    /// Runs `set` with the rules it sets holding only while the root
+    /// Runs `set` with the rules it sets applying only while the root
     /// of the view they are set for is in the state `C`.
     ///
-    /// On that root they beat its call site, as a state rule does. On
-    /// a view under it they only fill what that view's call site
-    /// left unset, as a set rule does. Either way they beat rules
-    /// that do not wait on a state. Show rules cannot be set in it.
+    /// On that root they override its call site, as a state rule
+    /// does. On a view under it they only fill what that view's call
+    /// site left unset, as a set rule does. Either way they override
+    /// rules that do not depend on a state. Show rules cannot be set
+    /// in it.
     pub fn when<C: Condition<B>>(
         &mut self,
         set: impl FnOnce(&mut Self),
@@ -386,22 +389,22 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         self.marked(|marks| marks.when = Some(When::of::<C>()), set);
     }
 
-    /// Runs `set` with the rules it sets reaching only the root of
+    /// Runs `set` with the rules it sets applying only to the root of
     /// the view they are set for: the first node spawned after
     /// them.
     pub fn root(&mut self, set: impl FnOnce(&mut Self)) {
         self.marked(|marks| marks.root_only = true, set);
     }
 
-    /// Runs `set` with the rules it sets weaker than any that are
-    /// not, wherever they are: a composite's defaults, which an
-    /// app's rules should restyle.
+    /// Runs `set` with the rules it sets at lower precedence than any
+    /// that are not, wherever they are: a composite's defaults, which
+    /// an app's rules should restyle.
     pub fn defaults(&mut self, set: impl FnOnce(&mut Self)) {
         self.marked(|marks| marks.default = true, set);
     }
 
     /// Restyles every `V` built from here to the end of the scope.
-    /// A call-site value still beats it.
+    /// A call-site value still overrides it.
     pub fn set<V: Styled>(
         &mut self,
         rule: impl Fn(V, &T) -> V + Send + Sync + 'static,
@@ -441,7 +444,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         self.entries.push(entry);
     }
 
-    /// The rules for a `V` that hold whatever the state, of `kind`,
+    /// The rules for a `V` that apply in every state, of `kind`,
     /// defaults first, then outermost first.
     fn rules<V: Styled>(
         &self,
@@ -461,9 +464,9 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         })
     }
 
-    /// What the rules waiting on a state would set on an `E` resolved
-    /// now, weakest first: rules from ancestors before rules on the
-    /// element itself, and defaults before the rest.
+    /// What the rules depending on a state would set on an `E`
+    /// resolved now, weakest first: rules from ancestors before rules
+    /// on the element itself, and defaults before the rest.
     ///
     /// Among rules from ancestors the inner wins, as with set rules.
     /// Among rules on the element itself the outer scope wins: it was
@@ -507,8 +510,8 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         layers.into_iter().map(|(_, layer)| layer).collect()
     }
 
-    /// The curve a transition rule in force has an element resolved
-    /// now travel over: the innermost that is not a default, else
+    /// The curve a transition rule in force animates an element
+    /// resolved now over: the innermost that is not a default, else
     /// the innermost default.
     pub(crate) fn travel(&self) -> Option<Curve> {
         let innermost = |default: bool| {
@@ -531,8 +534,8 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     }
 
     /// Makes every element built from here to the end of the scope
-    /// travel to new values over the curve `pick` takes from the
-    /// theme, if it says how its values blend.
+    /// animate to new values over the curve `pick` reads from the
+    /// theme, if it defines how its values blend.
     ///
     /// ```ignore
     /// cx.transition(T::interact);
@@ -551,7 +554,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
 
     /// Sets the field `path` names to `value`, on every view `path`
     /// starts from, from here to the end of the scope. A set rule
-    /// like [`set`](Self::set), but one that says which field it
+    /// like [`set`](Self::set), but one that names the field it
     /// sets.
     ///
     /// The path may reach into a composite's own parts:
@@ -614,7 +617,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     }
 
     /// Replaces every element `E` built from here to the end of the
-    /// scope with the view `rule` makes of it.
+    /// scope with the view `rule` returns for it.
     ///
     /// The rule receives the element with the set rules in force
     /// applied, and what its call site set in
@@ -653,8 +656,8 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         );
     }
 
-    /// As [`show`](Self::show), for the elements `filter` takes, as
-    /// the rule would receive them. An `E` it does not take is left
+    /// As [`show`](Self::show), for the elements `filter` accepts, as
+    /// the rule would receive them. An `E` it does not accept is left
     /// to the rules before it.
     pub fn show_where<E: Element<B, T>>(
         &mut self,
@@ -679,7 +682,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     }
 
     /// Panics in a [`when`](Self::when) block: a show rule cannot
-    /// wait on a state.
+    /// depend on a state.
     fn refuse_state(&self) {
         assert!(
             self.marks.when.is_none(),
@@ -691,7 +694,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     /// `view` with the set rules in force applied: rules fill what
     /// its call site left unset, defaults first, then outer scopes
     /// before inner.
-    /// Rules waiting on a state are left out: an element puts
+    /// Rules depending on a state are excluded: an element applies
     /// them on top while mounted.
     pub fn resolve<V: Styled>(&self, view: V) -> V {
         let theme = self.theme;
@@ -702,8 +705,8 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     }
 
     /// Builds the replacement of `matched` by the latest show rule
-    /// that takes it, skipping the rules it went through and trying
-    /// defaults last. Gives it back when none takes it.
+    /// that accepts it, skipping the rules it went through and trying
+    /// defaults last. Returns it when none accepts it.
     pub(crate) fn apply_show<E: Element<B, T>>(
         &mut self,
         mut matched: Matched<E>,
@@ -744,7 +747,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
         Err(matched)
     }
 
-    /// Builds what a show rule for an `E` made.
+    /// Builds what a show rule for an `E` returned.
     fn build_replacement<E: 'static>(
         &mut self,
         replacement: AnyView<B, T>,

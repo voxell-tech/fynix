@@ -26,7 +26,7 @@ pub fn element(args: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-/// What `#[element(..)]` takes on the struct.
+/// What `#[element(..)]` accepts on the struct.
 #[derive(Default)]
 struct ElementArgs {
     backend: Option<Type>,
@@ -63,7 +63,7 @@ impl Parse for ElementArgs {
     }
 }
 
-/// What `#[elem(..)]` takes on a field.
+/// What `#[elem(..)]` accepts on a field.
 #[derive(Default)]
 struct PropArgs {
     patch: Option<Type>,
@@ -107,7 +107,7 @@ impl PropArgs {
 }
 
 /// One prop: its field, the value type inside its `Prop<..>`, and
-/// what its `#[elem(..)]` said.
+/// what its `#[elem(..)]` specified.
 struct Prop {
     name: Ident,
     field: Type,
@@ -154,7 +154,7 @@ fn fynix() -> Tokens {
     }
 }
 
-/// The path to the `lenz` crate: through `fynix`, or straight to it
+/// The path to the `lenz` crate: through `fynix`, or directly to it
 /// from `fynix` itself.
 fn lenz(fynix: &Tokens) -> Tokens {
     match crate_name("fynix") {

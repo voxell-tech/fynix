@@ -29,21 +29,21 @@ use crate::views::frame::{Frame, FrameProps};
 use crate::{AnyView, Bevy, Cx, FynixSystems, Styled, View};
 
 /// How far above and below the view rows are built, in logical px,
-/// unless [`VirtualListView::overscan`] says otherwise.
+/// unless [`VirtualListView::overscan`] overrides it.
 const OVERSCAN: f32 = 1000.0;
 
-/// How much of a row, in logical px, has to show for it to count as
-/// showing, so that a row only rounding shows does not.
+/// How much of a row, in logical px, has to be visible for it to
+/// count as visible, so that a row visible only by rounding does not.
 const SHOWN: f64 = 0.5;
 
 /// The most row slots a list builds: a budget of nodes laid out and
 /// drawn every frame, which rows a few pixels high would otherwise
-/// run through with thousands of slots in the overscan. 199 holds a
+/// exceed with thousands of slots in the overscan. 199 covers a
 /// 500 px view and its default overscan down to rows of 13 px, and
 /// shorter rows lose overscan first.
 const MAX_SLOTS: usize = 199;
 
-/// How far the median measured height may stray from the estimate
+/// How far the median measured height may deviate from the estimate
 /// before it replaces it.
 const ESTIMATE_TOLERANCE: RangeInclusive<f32> = 0.8..=1.25;
 
@@ -58,7 +58,7 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// A column of `count` rows, of which it builds only the ones near
-/// what shows. See [`virtual_list`].
+/// the viewport. See [`virtual_list`].
 pub struct VirtualListView<R> {
     pub frame: Frame,
     count: Prop<usize>,
@@ -72,29 +72,29 @@ pub struct VirtualListView<R> {
 /// A scroll area of `count` rows, each `estimate` pixels high until
 /// it has been laid out, built by `row`. Once the median height of
 /// the rows laid out in a frame is below 0.8 or above 1.25 times
-/// `estimate`, the median takes its place, so a few rows much taller
-/// than the rest leave it as it is.
+/// `estimate`, the median replaces it, so a few rows much taller
+/// than the rest leave it unchanged.
 ///
 /// Unless the view [follows the
 /// bottom](VirtualListView::follow_bottom), rows added keep its first
 /// visible row in place, so a list that grows from no rows shows its
 /// first.
 ///
-/// A row that scrolls far out of sight is not despawned but shows
-/// another row instead, so `row` builds the view of a [`RowSlot`]
-/// and binds what it shows to [`RowSlot::index`]. Anything else the
-/// row holds, such as hover or focus, stays with the slot.
+/// A row that scrolls far out of sight is not despawned but is
+/// reused for another row instead, so `row` builds the view of a
+/// [`RowSlot`] and binds its content to [`RowSlot::index`]. Any other
+/// state of the row, such as hover or focus, stays with the slot.
 ///
 /// A row is clipped to the height it is known to have, so on the
 /// frame a row first shows, before it is laid out, it shows only as
-/// much of itself as its estimate. Each row's top and bottom sit on
-/// whole physical pixels, so rows meet without overlapping at any
-/// scale factor.
+/// much of itself as its estimate. Each row's top and bottom are
+/// aligned to whole physical pixels, so rows meet without overlapping
+/// at any scale factor.
 ///
-/// The area takes the free space along its parent's direction and
-/// can shrink below its rows. Its basis is 0, so in a column a
+/// The area grows into the free space along its parent's direction
+/// and can shrink below its rows. Its basis is 0, so in a column a
 /// `height` does not size it: a parent of that height does. A row
-/// takes the area's width. Give the area no padding or border.
+/// is as wide as the area. Give the area no padding or border.
 ///
 /// Inside a scroll or another parent that can shrink, give that
 /// parent `shrink(0.0)`, or the area can shrink to nothing.
@@ -106,8 +106,8 @@ pub struct VirtualListView<R> {
 ///   more than 199 rows high shows a blank band below them.
 /// - Positions are `f32` px, as in Bevy's layout. Past 2^23 px, about
 ///   400,000 rows of 20 px, a [`scroll_to`](VirtualList::scroll_to)
-///   of the last row can land a pixel short, and past 2^24 px rows
-///   can show seams of a few pixels.
+///   of the last row can end a pixel short, and past 2^24 px rows can
+///   show seams of a few pixels.
 pub fn virtual_list<R>(
     count: impl Into<Prop<usize>>,
     estimate: f32,
@@ -138,16 +138,16 @@ pub fn virtual_list<R>(
 }
 
 impl<R> VirtualListView<R> {
-    /// Keeps the view at the bottom while `on` holds and the view is
-    /// at the bottom, as rows are added or grow, including while
+    /// Keeps the view at the bottom while `on` is true and the view
+    /// is at the bottom, as rows are added or grow, including while
     /// every row fits the view. A move that leaves the view above the
     /// bottom stops it: a scroll up by the user, or a
     /// [`scroll_to`](VirtualList::scroll_to),
     /// [`scroll_into_view`](VirtualList::scroll_into_view) or
-    /// [`VirtualList::scroll_range_into_view`] that lands above the
+    /// [`VirtualList::scroll_range_into_view`] that ends above the
     /// bottom. Rows added or measured never stop it. Any frame that
     /// leaves the view at the bottom starts it again: a move to the
-    /// bottom, a `scroll_to` that lands there, rows removed from
+    /// bottom, a `scroll_to` that ends there, rows removed from
     /// under the view, or `on` set while there.
     pub fn follow_bottom(
         mut self,
@@ -261,7 +261,7 @@ impl RowSlot {
     /// The index of the row the slot shows. It is re-read only when
     /// the slot moves to another row, so a slot that keeps its row
     /// reads and writes nothing. It also changes when the slot is
-    /// given another row at the same index, as a splice can do.
+    /// assigned another row at the same index, as a splice can do.
     pub fn index(self) -> Signal<usize> {
         watch_list(self.list, move |state| {
             let placed = state?.slots.get(self.slot)?;
@@ -271,7 +271,8 @@ impl RowSlot {
     }
 }
 
-/// Where a row sits in its list's content, in logical pixels.
+/// Where a row is positioned in its list's content, in logical
+/// pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowSpan {
     /// From the top of the first row.
@@ -280,8 +281,8 @@ pub struct RowSpan {
     pub height: f32,
 }
 
-/// A virtual list's rows: their heights, and which slot shows which.
-/// It sits on the list's scroll area.
+/// A virtual list's rows: their heights, and which slot displays
+/// which row. It is a component on the list's scroll area.
 #[derive(Component)]
 pub struct VirtualList {
     estimate: f32,
@@ -296,12 +297,12 @@ pub struct VirtualList {
     first_visible: usize,
     anchor: Anchor,
     follow: bool,
-    /// Where the view was left when the rows were last placed, so a
-    /// scroll since can be told from the list's own moves.
+    /// The scroll position when the rows were last placed, so a
+    /// scroll since can be distinguished from the list's own moves.
     placed_at: f32,
     /// How far splices above the view moved its rows since they were
-    /// last placed, which the next placing scrolls by to keep them
-    /// still.
+    /// last placed, which the next placement scrolls by to keep them
+    /// in place.
     spliced_above: f64,
     /// The area's width when its rows were measured.
     across: f32,
@@ -317,14 +318,14 @@ pub struct VirtualList {
     sideways_switched: bool,
 }
 
-/// The props the list follows: read each frame into [`VirtualList`].
+/// The props the list tracks: read each frame into [`VirtualList`].
 #[derive(Component)]
 struct Sources {
     count: Prop<usize>,
     follow: Prop<bool>,
 }
 
-/// What the view holds on to as the rows are placed each frame.
+/// What the view stays anchored to as the rows are placed each frame.
 #[derive(Clone, Copy)]
 enum Anchor {
     /// The first visible row keeps its place on screen, as rows above
@@ -333,13 +334,14 @@ enum Anchor {
     /// The view stays at the end of the rows, as the list follows the
     /// bottom.
     End,
-    /// A scroll is on its way to `target`, placed again each frame
-    /// until it lands. `placed` is where the frame before left the
-    /// view, `None` on the frame the scroll was asked for.
+    /// A scroll is in progress toward `target`, placed again each
+    /// frame until it completes. `placed` is the scroll position the
+    /// previous frame set, `None` on the frame the scroll was
+    /// requested.
     Landing { target: Target, placed: Option<f64> },
 }
 
-/// Where a scroll on its way is headed.
+/// The target of a scroll in progress.
 #[derive(Clone, Copy)]
 enum Target {
     /// The row to show first.
@@ -354,7 +356,8 @@ enum Target {
 }
 
 /// Where a reveal moves the least from, fixed on the frame it was
-/// asked for so rows measured on the way do not move it: the row the
+/// requested so rows measured while it is in progress do not move
+/// it: the row the
 /// view was at and how far into it, or the end while the list was
 /// following the bottom.
 #[derive(Clone, Copy)]
@@ -363,24 +366,24 @@ enum RevealFrom {
     End,
 }
 
-/// A row slot: its node once built, the row it shows and the fill
-/// that gave it that row, and where it sits in the content.
+/// A row slot: its node once built, the row it displays and the fill
+/// that assigned it that row, and its position in the content.
 #[derive(Default)]
 struct Placed {
     node: Option<Entity>,
     /// `None` from a splice that removed its row until the next fill
-    /// gives it another, later in the same update.
+    /// assigns it another, later in the same update.
     index: Option<usize>,
-    /// A slot given a row again at the index it had, as a splice can
-    /// do, reads as moved by its stamp.
+    /// A slot assigned a row again at the index it had, as a splice
+    /// can do, reads as moved by its stamp.
     filled_at: u64,
     top: f32,
     height: f32,
 }
 
-/// Where a frame leaves the view: jumped there, as a scroll on its
-/// way lands, or shifted with any wheel ease in flight. `dropped` are
-/// the nodes of the slots the frame let go of.
+/// The scroll position a frame sets: jumped there, as a scroll in
+/// progress completes, or shifted with any wheel ease in progress.
+/// `dropped` are the nodes of the slots the frame released.
 struct Scroll {
     to: f32,
     jump: bool,
@@ -423,10 +426,10 @@ impl VirtualList {
     /// Scrolls so that the row `index` is the first to show, from the
     /// next update, or the view ends at the list's end where the list
     /// cannot scroll that far. Each frame places it again, against
-    /// that frame's rows and heights, until it lands: on a frame
+    /// that frame's rows and heights, until it completes: on a frame
     /// after the first that shows only measured rows or leaves the
     /// view where the frame before did. Rows added until then are
-    /// rows it lands among, not growth to follow. A scroll of the
+    /// rows it ends among, not growth to follow. A scroll of the
     /// view before then stops it.
     pub fn scroll_to(&mut self, index: usize) {
         self.land(Target::First(index));
@@ -442,8 +445,8 @@ impl VirtualList {
     /// Scrolls as little as shows `range` of the row `index`, in
     /// pixels from the row's top, at the next update, the same way
     /// as [`scroll_into_view`](Self::scroll_into_view) shows a whole
-    /// row. `range` is cut to the row's height. Both land the way
-    /// [`scroll_to`](Self::scroll_to) does.
+    /// row. `range` is clamped to the row's height. Both complete the
+    /// way [`scroll_to`](Self::scroll_to) does.
     pub fn scroll_range_into_view(
         &mut self,
         index: usize,
@@ -478,9 +481,9 @@ impl VirtualList {
     ///
     /// A splice wholly above the first visible row keeps the rows on
     /// screen where they are. One that removes the first visible row
-    /// keeps the view's pixel. A [`scroll_to`](Self::scroll_to) or a
-    /// scroll into view still on its way lands on the row it named,
-    /// or on `at` if that row is removed.
+    /// keeps the view's scroll offset. A [`scroll_to`](Self::scroll_to)
+    /// or a scroll into view still in progress ends on the row it
+    /// targeted, or on `at` if that row is removed.
     /// [`first_visible`](Self::first_visible) moves at once, and
     /// [`spawned`](Self::spawned) from the next update.
     ///
@@ -559,7 +562,8 @@ impl VirtualList {
             .then(|| self.heights.index_at(f64::from(y.max(0.0))))
     }
 
-    /// Where the row `index` sits in the list's content, `None` past
+    /// Where the row `index` is positioned in the list's content,
+    /// `None` past
     /// the last row.
     pub fn row_span(&self, index: usize) -> Option<RowSpan> {
         self.heights.row(index).map(|(height, _)| RowSpan {
@@ -568,7 +572,7 @@ impl VirtualList {
         })
     }
 
-    /// The first row more than half a pixel of which shows.
+    /// The first row more than half a pixel of which is visible.
     pub fn first_visible(&self) -> usize {
         self.first_visible
     }
@@ -592,7 +596,7 @@ impl VirtualList {
 
     /// Rows out of sight cannot be measured again, so a change in
     /// the area's width leaves each with the height it had only as an
-    /// estimate, until it shows or the median moves it.
+    /// estimate, until it is visible again or the median changes it.
     fn measured_across(&mut self, across: f32) {
         if self.across != across {
             self.across = across;
@@ -611,9 +615,10 @@ impl VirtualList {
         self.heights.index_at(y + SHOWN)
     }
 
-    /// Takes the heights `measured` this frame, finds where the view
-    /// goes, and fills the slots around it. `view` is the area's
-    /// height, `scroll` where it is, and `end` how far it can scroll.
+    /// Applies the heights `measured` this frame, computes the view's
+    /// scroll position, and fills the slots around it. `view` is the
+    /// area's height, `scroll` its scroll position, and `end` its
+    /// maximum scroll.
     fn place(
         &mut self,
         mut measured: &mut [(usize, f32)],
@@ -725,8 +730,8 @@ impl VirtualList {
         })
     }
 
-    /// Where `target` puts the view this frame, given where it is
-    /// (`at`) and how far it can scroll (`bottom`).
+    /// The scroll position `target` sets this frame, given the
+    /// current position (`at`) and the maximum scroll (`bottom`).
     fn landing(
         &self,
         target: Target,
@@ -767,10 +772,10 @@ impl VirtualList {
         }
     }
 
-    /// Gives the slots the rows within the overscan of the view at
-    /// `scroll`, keeping each slot that already shows one of them,
-    /// and puts each at its row's top and height, on whole physical
-    /// pixels. Returns the nodes of the slots it lets go of.
+    /// Assigns the slots the rows within the overscan of the view at
+    /// `scroll`, keeping each slot that already displays one of them,
+    /// and positions each at its row's top and height, on whole
+    /// physical pixels. Returns the nodes of the slots it releases.
     fn fill(&mut self, scroll: f64, view: f64) -> Vec<Entity> {
         let count = self.heights.len();
         let top = (scroll - self.overscan).max(0.0);
@@ -915,9 +920,9 @@ fn place_rows(
         list.measured_across(across);
         let end = scroll::overflow(area).y;
         let scroll = list.place(&mut measured, view, position.y, end);
-        // A slot let go of is despawned here and not left to `each`,
+        // A released slot is despawned here and not left to `each`,
         // which runs after the mounted effects: a row must not run
-        // against the row its slot no longer has.
+        // against the row its slot is no longer assigned.
         for node in scroll.dropped {
             commands.entity(node).try_despawn();
         }
@@ -958,16 +963,16 @@ fn place_rows(
     }
 }
 
-/// Where a view with `room` to show at `at` moves the least to show
-/// `span`: nowhere while the span is in view, and the least way into
-/// a span longer than the room.
+/// The scroll position closest to `at` at which a view `room` high
+/// shows `span`: `at` while the span is in view, and the least way
+/// into a span longer than the room.
 fn reveal(at: f64, span: (f64, f64), room: f64) -> f64 {
     let (lo, hi) = (span.0, span.1 - room);
     at.clamp(lo.min(hi), lo.max(hi))
 }
 
 /// The node the slots are built under: as wide as the area and
-/// scrolled with it, but left where it is by a sideways scroll, which
+/// scrolled with it, but unaffected by a sideways scroll, which
 /// moves only the rows' sideways cells.
 fn track<T: 'static>() -> AnyView<Bevy, T> {
     AnyView::new(|cx: &mut Cx<'_, Bevy, T>| {
@@ -1002,8 +1007,8 @@ where
         let placed = &mut state.slots[slot];
         placed.node = Some(node);
         let (top, height) = (placed.top, placed.height);
-        // In a block its row keeps its height whatever the slot's,
-        // and that is what the slot measures.
+        // In a block layout its row keeps its own height regardless
+        // of the slot's, and the slot measures that height.
         *cx.world.get_mut::<Node>(node).expect("a node") = Node {
             display: Display::Block,
             position_type: PositionType::Absolute,

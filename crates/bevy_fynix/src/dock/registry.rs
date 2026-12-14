@@ -68,7 +68,7 @@ impl<T> DockRegistry<T> {
         self
     }
 
-    /// Removes the kind `id`, returning whether it was there.
+    /// Removes the kind `id`, returning whether it was registered.
     pub fn unregister(&mut self, id: &str) -> bool {
         let before = self.kinds.len();
         self.kinds.retain(|(known, _)| known != id);

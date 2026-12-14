@@ -62,9 +62,9 @@ macro_rules! node_patch {
     };
 }
 
-/// A [`node_patch!`] for a field that decides how much space the node
-/// takes, which a hold or a collapse writes instead while it runs. A
-/// held node keeps the value for when it is released.
+/// A [`node_patch!`] for a field that determines how much space the
+/// node occupies, which a hold or a collapse writes instead while it
+/// runs. A held node stores the value for when it is released.
 macro_rules! size_patch {
     (
         $(#[$meta:meta])*
@@ -162,8 +162,9 @@ pub const NO_CORNERS: BorderRadius = {
     }
 };
 
-/// The rounding a node is given, kept so `radius` and `corners` can
-/// be written in any order: the corners win while they are set.
+/// The rounding assigned to a node, stored so `radius` and `corners`
+/// can be written in any order: the corners take precedence while
+/// they are set.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rounding {
     pub radius: f32,
@@ -202,7 +203,7 @@ patch!(
 
 /// The colours an element draws with, before its opacity. Bevy has no
 /// opacity of its own for a node, so each colour is written with the
-/// opacity multiplied into its alpha, and kept here to be written
+/// opacity multiplied into its alpha, and stored here to be written
 /// again when the opacity changes.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
@@ -305,9 +306,10 @@ patch!(
     PatchRotation,
     f32,
     |entity, v| {
-        // Bevy cannot clip a node that is turned, and draws one in a
-        // scroll area over what is beside it. Half a turn of an
-        // image is the image flipped both ways, which it can clip.
+        // Bevy cannot clip a node that is rotated, and draws one in a
+        // scroll area over what is beside it. A 180 degree rotation
+        // of an image is the image flipped both ways, which it can
+        // clip.
         let halves = *v / 180.0;
         let flipped = halves.fract() == 0.0 && halves as i64 % 2 != 0;
         let flips = entity.get_mut::<ImageNode>().map(|mut image| {

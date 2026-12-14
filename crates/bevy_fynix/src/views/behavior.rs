@@ -15,7 +15,8 @@ use crate::tokens::Tone;
 use crate::views::{Icon, Label, Rich};
 use crate::{Bevy, Cx, View};
 
-/// A handler run with the whole world and the node it fired on.
+/// A handler run with the whole world and the node it was triggered
+/// on.
 type Handler = Box<dyn Fn(&mut World, Entity) + Send + Sync>;
 
 /// The handlers of a node's [`OnActivate`] wrappers, in build order.
@@ -28,7 +29,7 @@ pub struct OnActivate<V> {
     handler: Handler,
 }
 
-/// A view whose root node carries a component.
+/// A view whose root node has a component.
 pub struct Tagged<V, C> {
     inner: V,
     component: C,
@@ -41,8 +42,8 @@ pub struct Seeded<V, N> {
     bundle: N,
 }
 
-/// A view built under set rules giving every [`Label`], [`Rich`] and
-/// [`Icon`] in it a default tone.
+/// A view built under set rules setting a default tone on every
+/// [`Label`], [`Rich`] and [`Icon`] in it.
 pub struct Toned<V> {
     inner: V,
     tone: Tone,
@@ -105,7 +106,7 @@ where
             entity.insert(bundle);
         });
         let node = self.inner.build(cx);
-        // If the view spawned nothing, no other node takes it.
+        // If the view spawned nothing, no other node receives it.
         cx.world.resource_mut::<Seed>().clear();
         node
     }
@@ -123,7 +124,7 @@ impl<T: 'static, V: View<Bevy, T>> View<Bevy, T> for Toned<V> {
     }
 }
 
-/// The behaviour modifiers any view takes.
+/// The behaviour modifiers available on any view.
 pub trait BehaviorExt: Sized {
     /// This view, running `handler` when its root node is activated.
     fn on_activate(
@@ -134,7 +135,7 @@ pub trait BehaviorExt: Sized {
     }
 
     /// As [`on_activate`](Self::on_activate), with the root node
-    /// handed to `handler` too.
+    /// passed to `handler` too.
     fn on_activate_with(
         self,
         handler: impl Fn(&mut World, Entity) + Send + Sync + 'static,
@@ -154,9 +155,9 @@ pub trait BehaviorExt: Sized {
     }
 
     /// This view, with `bundle` on its root node from the start, so
-    /// a state rule on a component in it holds for the first write
-    /// rather than the next update. It takes the first node the
-    /// view spawns, which is its root. Use
+    /// a state rule on a component in it applies from the first write
+    /// rather than the next update. It is inserted on the first node
+    /// the view spawns, which is its root. Use
     /// [`tagged`](Self::tagged) for a component that need not be
     /// there for the first write.
     fn seeded<N: Bundle>(self, bundle: N) -> Seeded<Self, N> {
@@ -168,7 +169,7 @@ pub trait BehaviorExt: Sized {
 
     /// This view, with `tone` the default for every label, rich text
     /// and icon in it. It is not called `tone`, which each of them
-    /// takes for its own prop.
+    /// uses for its own prop.
     fn toned(self, tone: Tone) -> Toned<Self> {
         Toned { inner: self, tone }
     }

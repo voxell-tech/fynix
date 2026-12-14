@@ -27,12 +27,13 @@ pub trait Styled: Sized + Send + Sync + 'static {
     /// Every prop unset.
     fn unset() -> Self;
 
-    /// This, with each prop it left unset taken from `below`.
+    /// This, with each prop it left unset read from `below`.
     fn over(self, below: Self) -> Self;
 }
 
-/// A view whose props can be put on top of it for a while and taken
-/// off again, without cloning any of them: what a state rule needs.
+/// A view whose props can be applied on top of it temporarily and
+/// removed again, without cloning any of them: what a state rule
+/// requires.
 ///
 /// Props are numbered in declaration order, one bit each. The
 /// [`styled!`](crate::styled) macro writes this and [`Styled`] from a
@@ -147,17 +148,17 @@ macro_rules! styled {
 /// [`Layered`] numbers them. `#[element]` writes this from the
 /// struct.
 pub trait Element<B: Backend, T>: Layered {
-    /// Every prop's [`Slot`](crate::Slot): what is written, and where
-    /// it is heading.
+    /// Every prop's [`Slot`](crate::Slot): what is written, and its
+    /// target value.
     type Shown: Default + Send + Sync + 'static;
 
     /// What the node needs before any prop is written.
     fn prepare(world: &mut B::World, node: B::Node);
 
-    /// Re-reads the props whose bits are in `dirty`, heads each for
-    /// its new value, over the curve `travel` if it blends, and moves
-    /// every prop still travelling on by `tick`. Returns whether any
-    /// still is.
+    /// Re-reads the props whose bits are in `dirty`, sets each one's
+    /// target to its new value, animated over the curve `travel` if
+    /// it blends, and advances every prop still animating by `tick`.
+    /// Returns whether any still is.
     #[allow(clippy::too_many_arguments)]
     fn update(
         &self,
@@ -170,12 +171,12 @@ pub trait Element<B: Backend, T>: Layered {
         travel: Option<Curve>,
     ) -> bool;
 
-    /// Whether anything it holds can change after the build.
+    /// Whether any of its props can change after the build.
     fn is_live(&self) -> bool;
 
     /// The bits of the props that may have changed since the last
-    /// call. Every prop's check runs each call, as each one keeps
-    /// its own memory of the last.
+    /// call. Every prop's check runs each call, as each one stores
+    /// its own state from the last.
     fn changed(&mut self, world: &B::World) -> u64;
 
     /// A hook run right after the element is mounted on `node`.
@@ -190,7 +191,7 @@ pub trait Element<B: Backend, T>: Layered {
     }
 
     /// Its [`Visual`] props, for rules for every kind of element to
-    /// reach. `None` for an element without them.
+    /// access. `None` for an element without them.
     fn visual(&mut self) -> Option<VisualMut<'_, B::World>> {
         None
     }
@@ -207,7 +208,7 @@ impl<B: Backend, T: 'static, E: Element<B, T>> View<B, T> for E {
     }
 }
 
-/// An element a show rule matched, as the rule is handed it: with the
+/// An element a show rule matched, as passed to the rule: with the
 /// set rules in force applied.
 pub struct Matched<E> {
     element: E,

@@ -1,5 +1,5 @@
 //! What the tests share: a theme to build under, a headless app for
-//! it, and the lookups every test module reaches for.
+//! it, and the lookups every test module uses.
 
 use core::time::Duration;
 
@@ -162,7 +162,8 @@ pub fn app() -> App {
     app_with(Plain::default())
 }
 
-/// A headless app under `theme`, whose clock moves 50ms per update.
+/// A headless app under `theme`, whose clock advances 50ms per
+/// update.
 pub fn app_with(theme: Plain) -> App {
     let mut app = App::new();
     app.add_plugins((TimePlugin, FynixPlugin::<Plain>::default()))
@@ -180,8 +181,8 @@ pub fn app_with(theme: Plain) -> App {
     app
 }
 
-/// Stands in for Bevy's visibility propagation, whose plugin needs
-/// more than a headless app has. Navigation passes over what is
+/// Substitutes for Bevy's visibility propagation, whose plugin
+/// requires more than a headless app has. Navigation skips what is
 /// hidden, as every node is until its visibility propagates.
 fn propagate_visibility(
     mut nodes: Query<(Entity, &mut InheritedVisibility)>,
@@ -190,7 +191,7 @@ fn propagate_visibility(
 ) {
     for (node, mut inherited) in &mut nodes {
         // The nearest of it and its ancestors that is not inherited
-        // decides, and with none it shows.
+        // determines it, and with none it is visible.
         let shown = core::iter::once(node)
             .chain(parents.iter_ancestors(node))
             .find_map(|up| match visibilities.get(up) {
@@ -215,7 +216,8 @@ pub fn kids(app: &App, node: Entity) -> Vec<Entity> {
         .unwrap_or_default()
 }
 
-/// Puts the pointer over `node` or takes it off.
+/// Inserts `Hovered` on `node`, as the pointer over it does, or
+/// removes it.
 pub fn hover(app: &mut App, node: Entity, on: bool) {
     let mut node = app.world_mut().entity_mut(node);
     if on {
@@ -251,8 +253,8 @@ pub fn pointer_press(
     });
 }
 
-/// Turns the wheel over `on` by `lines` notches, down when negative,
-/// as picking reports it.
+/// Triggers a wheel scroll of `lines` notches over `on`, down when
+/// negative, as picking reports it.
 pub fn wheel(app: &mut App, on: Entity, lines: f32) {
     let location = Location {
         target: NormalizedRenderTarget::None {
@@ -272,14 +274,15 @@ pub fn wheel(app: &mut App, on: Entity, lines: f32) {
     });
 }
 
-/// Gives `app` a primary window and what routes key presses to the
-/// node holding the focus, as `DefaultPlugins` does.
+/// Adds to `app` a primary window and the plugins that route key
+/// presses to the focused node, as `DefaultPlugins` does.
 pub fn keyboard(app: &mut App) {
     app.add_plugins((InputPlugin, InputDispatchPlugin));
     app.world_mut().spawn((Window::default(), PrimaryWindow));
 }
 
-/// Presses `code` and runs a frame, for an app given [`keyboard`].
+/// Presses `code` and runs a frame, for an app set up with
+/// [`keyboard`].
 pub fn key_down(app: &mut App, code: KeyCode, key: Key) {
     app.world_mut().write_message(KeyboardInput {
         key_code: code,
@@ -292,7 +295,8 @@ pub fn key_down(app: &mut App, code: KeyCode, key: Key) {
     app.update();
 }
 
-/// Puts a pointer button down on `node` or lets it up.
+/// Inserts `Pressed` on `node`, as a pointer button down on it does,
+/// or removes it.
 pub fn press(app: &mut App, node: Entity, on: bool) {
     let mut node = app.world_mut().entity_mut(node);
     if on {

@@ -1,4 +1,4 @@
-//! What the menus and keys run.
+//! The commands the menus and key bindings run.
 
 use bevy::app::App;
 use bevy::ecs::world::World;

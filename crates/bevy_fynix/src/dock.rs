@@ -65,9 +65,9 @@ impl<T> DockTokens for T where
 {
 }
 
-/// The resources and observers the dock needs, for views built with
-/// the theme `T`. [`DockTree`] and [`DockRegistry<T>`] are filled by
-/// the app.
+/// The resources and observers the dock requires, for views built
+/// with the theme `T`. [`DockTree`] and [`DockRegistry<T>`] are
+/// populated by the app.
 pub struct DockPlugin<T>(PhantomData<fn() -> T>);
 
 impl<T> Default for DockPlugin<T> {
@@ -281,7 +281,7 @@ mod tests {
         kids(app, container)
     }
 
-    /// Updates until what animates out is gone.
+    /// Updates until what animates out is despawned.
     fn settle(app: &mut App) {
         for _ in 0..6 {
             app.update();
@@ -599,7 +599,7 @@ mod tests {
     }
 
     /// Opens the list of the "+" button in the area of `leaf`,
-    /// returning the root the button and its list hang under.
+    /// returning the root the button and its list are built under.
     fn open_add(app: &mut App, leaf: NodeId) -> Entity {
         let button = find::<AddButton>(app)
             .into_iter()

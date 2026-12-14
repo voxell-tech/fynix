@@ -34,8 +34,8 @@ use crate::{Bevy, Cx, Styled, View};
 /// it for each span. A new list of spans rewrites only the spans that
 /// differ.
 ///
-/// A span can be an [`Atom`], which takes its place in the line as a
-/// view. Only [`atoms`](Rich::atoms) builds those views.
+/// A span can be an [`Atom`], which occupies its place in the line as
+/// a view. Only [`atoms`](Rich::atoms) builds those views.
 #[element(backend = Bevy, theme = TextTokens, prepare = prepare)]
 pub struct Rich {
     /// The font of a span with none of its own. Bevy's default font
@@ -84,8 +84,8 @@ pub fn rich(spans: impl Into<Prop<Vec<Span>>>) -> Rich {
 own_when!(Rich);
 
 impl Rich {
-    /// This text in a box that also holds the views of its
-    /// [atoms](Span::atom), so they take their places in the lines.
+    /// This text in a box that also contains the views of its
+    /// [atoms](Span::atom), so they occupy their places in the lines.
     pub fn atoms(self) -> RichAtoms {
         RichAtoms {
             frame: Frame::unset(),
@@ -132,8 +132,8 @@ pub struct Span {
     pub atom: Option<Atom>,
 }
 
-/// How a [`Span`] is drawn. Each `None` takes what the [`Rich`] says,
-/// or Bevy's default where it says nothing.
+/// How a [`Span`] is drawn. Each `None` inherits the [`Rich`]'s
+/// value, or Bevy's default where it sets none.
 ///
 /// Colours are raw rather than a [`Tone`], for colours the theme has
 /// no role for, such as syntax colours.
@@ -170,7 +170,7 @@ impl Span {
         }
     }
 
-    /// `atom` in the line, where it takes the space of its view.
+    /// `atom` in the line, where it occupies the space of its view.
     pub fn atom(atom: Atom) -> Self {
         Self {
             atom: Some(atom),
@@ -227,8 +227,8 @@ impl Span {
     }
 }
 
-/// The spans of a [`Rich`]. A clone shares the list, so a list kept
-/// and handed back unchanged compares equal without being walked.
+/// The spans of a [`Rich`]. A clone shares the list, so a list stored
+/// and passed back unchanged compares equal without being traversed.
 #[derive(Clone, Debug, Default)]
 pub struct Spans(Arc<[Span]>);
 
@@ -326,15 +326,15 @@ fn mark<C: Component + Default>(
 }
 
 /// The italic face of each font whose italic is a file of its own,
-/// such as Inter's. Bevy draws only the faces a font's file holds and
-/// slants none, so text in a font missing here is drawn upright
-/// however italic it is asked to be.
+/// such as Inter's. Bevy draws only the faces a font's file contains
+/// and slants none, so text in a font missing here is drawn upright
+/// whatever italic style is requested.
 #[derive(Resource, Default)]
 pub struct ItalicFaces(pub HashMap<AssetId<Font>, Handle<Font>>);
 
 impl ItalicFaces {
     /// The face of `font` to draw in `style`: its italic, when it is
-    /// asked for and there is one.
+    /// requested and there is one.
     pub fn face(
         &self,
         font: FontSource,
@@ -382,9 +382,9 @@ fn draw(
     };
     let size = look.size.unwrap_or(defaults.size);
     // Text too small to read, such as a hidden mark, keeps the line
-    // as high as the text about it: the layout gives text beside it,
-    // a line break among it, its line height, and a line of breaks
-    // alone would have none.
+    // as high as the text around it: the layout assigns text beside
+    // it, a line break among it, its line height, and a line of
+    // breaks alone would have none.
     let line = if size < 1.0 { defaults.size } else { size };
     put(entity, line_height(line));
     put(
@@ -451,8 +451,8 @@ impl Patch<Bevy, Spans> for PatchSpans {
             &spans.0[..]
         };
         let shown = spans_of(world, node);
-        // A kid that cannot show its span goes with every kid after
-        // it, so the kids spawned in their place stay in order.
+        // A kid that cannot show its span is despawned with every kid
+        // after it, so the kids spawned in their place stay in order.
         let mut kept = shown.len();
         for (index, span) in spans.iter().enumerate() {
             if index < kept && !fits(world, shown[index], span) {

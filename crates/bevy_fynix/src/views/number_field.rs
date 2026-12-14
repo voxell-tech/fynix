@@ -47,19 +47,19 @@ const TYPE_CURSOR: EntityCursor =
 pub trait Number: Copy + Send + Sync + 'static {
     /// Whether the value is whole.
     const INTEGER: bool;
-    /// The least the type holds, as an `f64`.
+    /// The least value the type represents, as an `f64`.
     const MIN: f64;
-    /// The most the type holds, as an `f64`.
+    /// The greatest value the type represents, as an `f64`.
     const MAX: f64;
-    /// What one pixel of dragging changes the value by, unless told.
+    /// What one pixel of dragging changes the value by, unless set.
     const STEP: f64;
-    /// How many decimals the value is shown with, unless told.
+    /// How many decimals the value is shown with, unless set.
     const PRECISION: Option<usize>;
 
     fn to_f64(self) -> f64;
 
-    /// The value nearest `value`. A whole number is rounded, and held
-    /// to the range of its type.
+    /// The value nearest `value`. A whole number is rounded, and
+    /// clamped to the range of its type.
     fn from_f64(value: f64) -> Self;
 }
 
@@ -122,9 +122,9 @@ impl Number for f32 {
 /// A number in a [`Frame`], with two modes. In drag mode, which it
 /// starts in, dragging sideways moves the value by a step per pixel.
 /// A click without a drag, or tabbing in, switches to input mode: the
-/// value is typed like a [`TextField`](super::TextField) and read
+/// value is typed like a [`TextField`](super::TextField) and parsed
 /// when Enter is pressed or focus leaves, and dragging does nothing.
-/// What cannot be read as a number puts the old value back.
+/// What cannot be parsed as a number restores the old value.
 ///
 /// A whole number type is rounded when dragged or typed, and shown
 /// with no decimals.
@@ -246,8 +246,8 @@ fn start_typing(world: &mut World, root: Entity, input: Entity) {
     }
 }
 
-/// Puts the field in input mode, where its text takes the pointer
-/// and the cursor, or back in drag mode.
+/// Switches the field to input mode, where its text is pickable and
+/// the root shows the type cursor, or back to drag mode.
 fn typing(world: &mut World, root: Entity, input: Entity, on: bool) {
     if let Ok(mut input) = world.get_entity_mut(input) {
         input.insert(if on {

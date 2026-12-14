@@ -8,7 +8,7 @@ use super::{Fake, Lit, Text, Ui, Warm, World, text, watch};
 use crate::{AnyView, Cx, Prop, ScopedExt, View, ViewExt, keyed};
 
 impl Ui<Warm> {
-    /// Lights `node` or puts it out, reports it as a backend would,
+    /// Sets `node` lit or unlit, marks it dirty as a backend would,
     /// and runs an update.
     fn light(&mut self, node: usize, lit: bool) {
         self.world.light(node, lit);
@@ -21,7 +21,7 @@ impl Ui<Warm> {
     }
 }
 
-/// A root node holding `children`, its rules waiting on [`Lit`].
+/// A root node with `children`, its rules depending on [`Lit`].
 fn lit_root(
     rules: impl FnOnce(&mut Cx<'_, Fake, Warm>) + 'static,
     children: impl FnOnce(&mut Cx<'_, Fake, Warm>) + 'static,

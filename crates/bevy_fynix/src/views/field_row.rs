@@ -36,7 +36,7 @@ pub fn field_row<L, V>(label: L, value: V) -> FieldRow<L, V> {
 }
 
 impl<L, V> FieldRow<L, V> {
-    /// How many folds deep the row sits, each indenting it.
+    /// How many folds deep the row is nested, each indenting it.
     pub fn depth(mut self, depth: u32) -> Self {
         self.depth = depth;
         self
@@ -71,7 +71,7 @@ where
 }
 
 impl Label {
-    /// This label with the accent tone while the node holds
+    /// This label with the accent tone while the node has
     /// [`HasAction`], and [`AnimatedField`] recording the field.
     pub fn animatable<T>(
         self,

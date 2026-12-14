@@ -1,4 +1,4 @@
-//! The core's mounted elements, kept as a resource and updated each
+//! The core's mounted elements, stored as a resource and updated each
 //! frame.
 
 use core::marker::PhantomData;
@@ -39,8 +39,8 @@ impl<T: 'static> DerefMut for Mounts<T> {
 }
 
 /// The despawned and dirty nodes the theme `T`'s mounts have yet to
-/// see. Every theme gets each node, out of the queues all of them
-/// share.
+/// process. Every theme receives each node, from the queues all of
+/// them share.
 #[derive(Resource)]
 pub(crate) struct Pending<T> {
     gone: Vec<Entity>,
@@ -58,7 +58,7 @@ impl<T> Default for Pending<T> {
     }
 }
 
-/// Hands the despawned and dirty nodes to one theme's [`Pending`].
+/// Appends the despawned and dirty nodes to one theme's [`Pending`].
 type Receive = fn(&mut World, &[Entity], &[Entity]);
 
 /// One [`Receive`] per theme an app builds views with.
@@ -91,7 +91,7 @@ fn fan_out(world: &mut World) {
     }
 }
 
-/// Drops the mounts of the nodes despawned since the last drain.
+/// Unmounts the nodes despawned since the last drain.
 fn drain_unmounted<T: Send + Sync + 'static>(
     world: &mut World,
     mounts: &mut Mounts<T>,
@@ -104,8 +104,8 @@ fn drain_unmounted<T: Send + Sync + 'static>(
     }
 }
 
-/// Rebuilds what the world's changes call for, then brings every
-/// mounted element up to date.
+/// Rebuilds what the world's changes require, then updates every
+/// mounted element.
 pub(crate) fn update<T: Send + Sync + 'static>(world: &mut World) {
     let tick = fynix::Tick {
         delta: world.resource::<Time>().delta(),

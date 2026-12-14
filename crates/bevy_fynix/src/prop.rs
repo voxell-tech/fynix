@@ -49,10 +49,10 @@ where
     fynix::each(items, key, build)
 }
 
-/// A read of the world still waiting for its change check.
+/// A read of the world whose change check is not yet set.
 pub type Derived<T> = fynix::Derived<World, T>;
 
-/// A read of whatever `read` returns, to be given its change check
+/// A read of whatever `read` returns, whose change check is set
 /// with [`when`](fynix::Derived::when). It fixes the world's
 /// type, so a closure can use its argument at once.
 pub fn derived<T>(
@@ -68,22 +68,23 @@ pub fn every_frame()
     |_| true
 }
 
-/// The change tick a check saw last.
+/// The change tick a check read last.
 #[derive(Default)]
 struct Seen {
     tick: Option<Tick>,
-    /// Whether a write could still land on `tick`.
+    /// Whether a write could still be recorded with `tick`.
     open: bool,
 }
 
 impl Seen {
-    /// Whether `tick` differs from the one seen before, and takes it
-    /// as seen. `None` is an absent source.
+    /// Whether `tick` differs from the one recorded before, and
+    /// records it. `None` is an absent source.
     fn fires(&mut self, world: &World, tick: Option<Tick>) -> bool {
         let fires = self.open || self.tick != tick;
         self.tick = tick;
-        // A write made without a system running in between gets the
-        // same tick as the one seen, and would go unnoticed.
+        // A write made without a system running in between is
+        // assigned the same tick as the one recorded, and would go
+        // undetected.
         self.open = tick == Some(world.read_change_tick());
         fires
     }
@@ -107,8 +108,8 @@ pub fn resource<R: Resource, T>(
 }
 
 /// A signal reading the component `C` of `entity`, re-read when `C`
-/// changes, or is added or removed. `read` gets `None` while `C` is
-/// absent.
+/// changes, or is added or removed. `read` receives `None` while `C`
+/// is absent.
 pub fn component<C: Component, T>(
     entity: Entity,
     read: impl Fn(Option<&C>) -> T + Send + Sync + 'static,
@@ -151,8 +152,8 @@ impl<T: 'static> Binding<T> {
         }
     }
 
-    /// This, shown as a `U`: `to` turns what it holds into what is
-    /// shown, and `from` turns what the user asks for back.
+    /// This, shown as a `U`: `to` converts its value into what is
+    /// shown, and `from` converts what the user asks for back.
     pub fn map<U>(
         self,
         to: impl Fn(T) -> U + Send + Sync + 'static,
@@ -168,7 +169,7 @@ impl<T: 'static> Binding<T> {
     }
 }
 
-/// A [`Binding`] to the field `path` walks to in a resource, as in
+/// A [`Binding`] to the field `path` resolves to in a resource, as in
 /// `bind_resource(Shape::cursor().radius())`. It is re-read when the
 /// resource changes, which has to be in the world. Through an absent
 /// `Option` it reads as the default and drops writes.
@@ -194,7 +195,7 @@ where
     )
 }
 
-/// A [`Binding`] to the field `path` walks to in a component of
+/// A [`Binding`] to the field `path` resolves to in a component of
 /// `entity`, as in `bind_component(entity,
 /// Health::cursor().current())`. It is re-read when the component
 /// changes, or is added or removed. While the component or an
@@ -251,7 +252,7 @@ mod tests {
         (binding.write)(&mut world, 5.0);
         assert_eq!(world.get::<Health>(entity).unwrap().current, 5.0);
 
-        // Gone, it reads as the default and a write goes nowhere.
+        // Removed, it reads as the default and a write is discarded.
         world.entity_mut(entity).remove::<Health>();
         assert_eq!(binding.value.get(&world), Some(0.0));
         (binding.write)(&mut world, 7.0);

@@ -1,4 +1,4 @@
-//! Views dropped by `keyed` and `each` animating out, against the
+//! Views removed by `keyed` and `each` animating out, against the
 //! fake backend.
 
 use core::time::Duration;
@@ -18,8 +18,8 @@ impl World {
     }
 }
 
-/// An `each` over `list` whose rows have a transition, and come and
-/// go over Warm's curve when `present`, and its container.
+/// An `each` over `list` whose rows have a transition, and enter and
+/// leave over Warm's curve when `present`, and its container.
 fn rows(list: &[u32], present: bool) -> (Ui<Warm>, usize) {
     let mut ui = Ui::new(Warm);
     ui.world.list(list);

@@ -18,7 +18,7 @@ use crate::transition::{blend_color, blend_f32};
 use crate::{Bevy, Styled};
 
 /// A bevy_ui [`Node`](bevy::ui::Node) with a fill and a border,
-/// holding no views of its own.
+/// with no child views of its own.
 ///
 /// Each prop is written on its own, and only when it changes, so
 /// whatever else edits the node keeps the fields a frame's props did
@@ -39,7 +39,7 @@ pub struct Frame {
     pub width: Prop<Val>,
     #[elem(patch = PatchHeight)]
     pub height: Prop<Val>,
-    /// The floor `width` can shrink to. `px(0.0)` lets a flex item
+    /// The minimum `width` can shrink to. `px(0.0)` lets a flex item
     /// shrink below its content.
     #[elem(patch = PatchMinWidth)]
     pub min_width: Prop<Val>,
@@ -57,11 +57,11 @@ pub struct Frame {
     pub justify: Prop<JustifyContent>,
     #[elem(patch = PatchAlign)]
     pub align: Prop<AlignItems>,
-    /// Absolute for a frame that places itself, with `inset` saying
-    /// where.
+    /// Absolute for a frame that positions itself, with `inset`
+    /// setting where.
     #[elem(patch = PatchPosition)]
     pub position: Prop<PositionType>,
-    /// How far each edge sits from the parent's, for an absolute
+    /// How far each edge is from the parent's, for an absolute
     /// frame. `Auto` on an edge leaves that one to the layout.
     #[elem(default = UiRect::all(Val::Auto), patch = PatchInset)]
     pub inset: Prop<UiRect>,
@@ -74,17 +74,17 @@ pub struct Frame {
     /// `Display::None` hides it and takes it out of the layout.
     #[elem(patch = PatchDisplay)]
     pub display: Prop<Display>,
-    /// Transparent when unset, for a frame that only wants the
+    /// Transparent when unset, for a frame that only needs the
     /// layout.
     #[elem(default = Color::NONE, patch = PatchFill, blend = blend_color)]
     pub fill: Prop<Color>,
     #[elem(patch = PatchRadius, blend = blend_f32)]
     pub radius: Prop<f32>,
-    /// Independent corners, which win over `radius` while set.
+    /// Independent corners, which override `radius` while set.
     #[elem(default = NO_CORNERS, patch = PatchCorners)]
     pub corners: Prop<BorderRadius>,
-    /// The width of a border on every edge. It needs `border_color`
-    /// to show.
+    /// The width of a border on every edge. It requires
+    /// `border_color` to be visible.
     #[elem(patch = PatchBorder, blend = blend_f32)]
     pub border: Prop<f32>,
     #[elem(
@@ -93,9 +93,9 @@ pub struct Frame {
         blend = blend_color
     )]
     pub border_color: Prop<Color>,
-    /// Where it sits in the window's stack, for a frame that has to
-    /// be above what it does not sit inside. `None`, as when unset,
-    /// leaves it in its parent's.
+    /// Its position in the window's stacking order, for a frame that
+    /// has to be above nodes it is not a descendant of. `None`, as
+    /// when unset, leaves it in its parent's.
     #[elem(patch = PatchZ)]
     pub z: Prop<Option<i32>>,
     /// How opaque it is, 1.0 when unset.

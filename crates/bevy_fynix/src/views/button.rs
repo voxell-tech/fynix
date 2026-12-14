@@ -1,16 +1,16 @@
 //! A clickable [`Frame`] around one content view.
 //!
-//! Like a [`Stack`](super::Stack), it holds its frame and takes the
+//! Like a [`Stack`](super::Stack), it contains its frame and accepts the
 //! frame's props through [`FrameProps`]. Everything else is rules:
 //! its defaults (fill, radius, centred content, hover and pressed
 //! fills and a transition) are defaults for its root frame alone, so
 //! an app's `set::<Frame>` and a call site's
-//! `.when::<Hovered, _>(..)` both beat them, and none of them reach
-//! the content.
+//! `.when::<Hovered, _>(..)` both override them, and none of them
+//! apply to the content.
 //!
 //! The looks a button comes in are rule bundles, applied with
 //! `.rules(..)`. Each sets a resting, a hovered and a pressed look
-//! from the theme's tokens, and travels between them over
+//! from the theme's tokens, and transitions between them over
 //! [`MotionTokens::interact`]:
 //!
 //! | Bundle | Look |
@@ -75,7 +75,8 @@ where
 }
 
 /// A root frame filled with `rest`, `hover` while the pointer is on
-/// it and `pressed` while a button is down, travelling between them.
+/// it and `pressed` while a button is down, transitioning between
+/// them.
 fn surface<T>(
     rest: fn(&T) -> Color,
     hover: fn(&T) -> Color,
@@ -408,7 +409,7 @@ mod tests {
     const ACCENT: Color = Color::srgb(0.9, 0.5, 0.1);
     const ON_ACCENT: Color = Color::srgb(0.1, 0.1, 0.1);
 
-    /// How many times [`Hovered`] was taken off a node.
+    /// How many times [`Hovered`] was removed from a node.
     #[derive(Resource, Default)]
     struct Releases(usize);
 
@@ -447,7 +448,8 @@ mod tests {
         }
     }
 
-    /// Puts the mouse over `entity` alone, then runs an update.
+    /// Sets the hover map to the mouse over `entity` alone, then runs
+    /// an update.
     fn point_at(app: &mut App, entity: Option<Entity>) {
         let mut map = HoverMap::default();
         if let Some(entity) = entity {
@@ -529,7 +531,8 @@ mod tests {
         assert_eq!(app.world().resource::<Releases>().0, 1);
     }
 
-    /// Hovers `node`, or lets go, and runs the transition out.
+    /// Hovers `node`, or removes the hover, and runs the transition
+    /// out.
     fn settle(app: &mut App, node: Entity, on: bool) {
         hover(app, node, on);
         app.update();
@@ -540,7 +543,7 @@ mod tests {
         Plain::default().pressed()
     }
 
-    /// Puts the pointer on `node`, and a button down on it, as asked,
+    /// Hovers `node`, and presses a button on it, as requested,
     /// and runs the transitions out.
     fn feel(app: &mut App, node: Entity, over: bool, down: bool) {
         hover(app, node, over);

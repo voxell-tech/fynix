@@ -1,10 +1,10 @@
 //! A toy backend for the README's examples: a flat list of nodes
-//! holding text.
+//! containing text.
 
 use core::any::TypeId;
 use core::time::Duration;
 
-// `#[element]` finds these at the root of the crate it is used in.
+// `#[element]` resolves these at the root of the crate it is used in.
 pub use fynix::{
     AnyView, Backend, Condition, Curve, Cx, Element, Mounted, Patch,
     Prop, ScopedExt, Slot, Styled, Tick, View, ViewExt, element,

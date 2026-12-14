@@ -31,7 +31,7 @@ use crate::{
     AnyView, Bevy, Cx, Dragging, ScopedExt, ViewExt, ViewSeq, each,
 };
 
-/// The least a pane keeps when its split is dragged, in logical
+/// The minimum size of a pane when its split is dragged, in logical
 /// pixels.
 const MIN_PANE: f32 = 48.0;
 
@@ -204,8 +204,8 @@ fn shell<T: DockTokens, C: ViewSeq<Bevy, T> + 'static>(
     })
 }
 
-/// The pane of one tab's window. Switching tabs flips its display and
-/// keeps what the window built.
+/// The pane of one tab's window. Switching tabs toggles its display
+/// and retains what the window built.
 fn content<T: DockTokens>(
     leaf: NodeId,
     tab: TabId,
@@ -245,7 +245,7 @@ fn content<T: DockTokens>(
 
 /// The fraction of a split a handle at `cursor` makes, for panes
 /// spanning `start` to `end` with a `handle` thick line between them.
-/// Neither pane gets less than [`MIN_PANE`] when the span allows it.
+/// Neither pane is smaller than [`MIN_PANE`] when the span allows it.
 fn fraction_at(
     cursor: f32,
     start: f32,
@@ -273,8 +273,8 @@ fn handle_of(
         .find(|&node| is_handle(node))
 }
 
-/// Holds the handle's resize cursor and marks it [`Dragging`] while
-/// it is dragged.
+/// Overrides the cursor with the handle's resize cursor and inserts
+/// [`Dragging`] on it while it is dragged.
 pub(super) fn grab_handle(
     start: On<PointerDragStart>,
     handles: Query<&EntityCursor, With<SplitHandle>>,
@@ -295,8 +295,8 @@ pub(super) fn grab_handle(
     }
 }
 
-/// Lets go of the cursor held and the [`Dragging`] mark of a handle
-/// that was dragged.
+/// Clears the cursor override and removes the [`Dragging`] mark of a
+/// handle that was dragged.
 pub(super) fn release_handle(
     end: On<PointerDragEnd>,
     handles: Query<(), With<SplitHandle>>,

@@ -28,7 +28,7 @@ use crate::{
 
 /// How long the pointer rests on a source before its tooltip shows,
 /// and how long it stays away from the source and the tooltip before
-/// the tooltip goes.
+/// the tooltip hides.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooltipTiming {
     pub show: Duration,
@@ -52,7 +52,7 @@ pub struct Tooltip<V, F, W> {
     content: PhantomData<fn() -> W>,
 }
 
-/// What any view can be given a tooltip with.
+/// What adds a tooltip to any view.
 pub trait TooltipExt: Sized {
     /// This view, showing the view `build` returns near the pointer
     /// on a menu surface, once the pointer has rested on it for
@@ -78,8 +78,8 @@ pub trait TooltipExt: Sized {
 
 impl<V> TooltipExt for V {}
 
-/// On a source node: the node its tooltip hangs from, and how long
-/// the pointer has been resting on it, or away.
+/// On a source node: the node its tooltip is anchored to, and how
+/// long the pointer has been resting on it, or away.
 #[derive(Component)]
 pub(crate) struct Source {
     anchor: Entity,
@@ -339,7 +339,7 @@ mod tests {
             "it fades out where it was"
         );
 
-        // It fades out, then its space closes.
+        // It fades out, then its space collapses.
         for _ in 0..8 {
             app.update();
         }

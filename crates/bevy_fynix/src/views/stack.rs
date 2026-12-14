@@ -1,6 +1,6 @@
 //! Composites laying their children out in a line.
 //!
-//! A [`Stack`] holds a [`Frame`] and takes its props through
+//! A [`Stack`] contains a [`Frame`] and accepts its props through
 //! [`FrameProps`], so `row((a, b)).gap(8.0)` styles the frame
 //! directly and a call site can still set every prop.
 
@@ -18,8 +18,8 @@ use crate::tokens::SpacingTokens;
 use crate::views::frame::{Frame, FrameProps};
 use crate::{Bevy, Cx, Styled, View, ViewSeq};
 
-/// Components a view puts on its root node, in the order they were
-/// given: nothing, or more of them and then a bundle.
+/// Components a view inserts on its root node, in the order they
+/// were passed: nothing, or more of them and then a bundle.
 pub trait Extra {
     fn insert(self, entity: &mut EntityWorldMut);
 }
@@ -64,7 +64,7 @@ pub fn column<C>(children: C) -> Stack<C> {
 /// A column that scrolls what does not fit, by wheel or trackpad. It
 /// can shrink below its content, which is what leaves something to
 /// scroll. What scrolls is clipped inside its padding, and a wheel
-/// notch eases to where it leads.
+/// notch eases to its target offset.
 pub fn scroll<C>(children: C) -> Stack<C, ((), ScrollGoal)> {
     column(children)
         .overflow(Overflow::scroll())
@@ -77,7 +77,7 @@ pub fn scroll<C>(children: C) -> Stack<C, ((), ScrollGoal)> {
 /// A stack the size of its parent and out of its layout, for what
 /// positions itself against the window or a panel instead of among
 /// its siblings. The pointer passes through it unless
-/// `.with(Pickable::default())` says otherwise.
+/// `.with(Pickable::default())` overrides it.
 pub fn overlay<C>(children: C) -> Stack<C, ((), Pickable)> {
     row(children)
         .position(PositionType::Absolute)
@@ -88,8 +88,8 @@ pub fn overlay<C>(children: C) -> Stack<C, ((), Pickable)> {
 }
 
 impl<C, X> Stack<C, X> {
-    /// This, with `bundle` on its node too. A component given again
-    /// replaces the one given before.
+    /// This, with `bundle` on its node too. A component passed again
+    /// replaces the one passed before.
     pub fn with<N: Bundle>(self, bundle: N) -> Stack<C, (X, N)> {
         Stack {
             frame: self.frame,

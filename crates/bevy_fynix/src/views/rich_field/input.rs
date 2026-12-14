@@ -1,5 +1,5 @@
-//! What reaches a rich field: keys, the pointer, focus and an input
-//! method.
+//! The input a rich field handles: keys, the pointer, focus and an
+//! input method.
 
 use core::time::Duration;
 
@@ -39,7 +39,7 @@ pub(super) fn key(
     let Ok(mut field) = fields.get_mut(node) else {
         return;
     };
-    // An input method has the keys while it composes.
+    // An input method receives the keys while it composes.
     if field.preedit.is_some() {
         key.propagate(false);
         return;
@@ -65,8 +65,8 @@ pub(super) fn key(
             key.propagate(false);
             return;
         }
-        // Escape belongs to what the field is in as well: the focus
-        // leaves, and the press goes on.
+        // Escape also applies to the field's ancestors: the focus is
+        // cleared, and the press propagates.
         Key::Escape => {
             field.pending.push(Edit::Collapse);
             focus.clear();
@@ -80,8 +80,9 @@ pub(super) fn key(
     }
 }
 
-/// The point of the text at `position` in the window, as the layout
-/// has it: in physical pixels from its origin, held to the text.
+/// The point of the text at `position` in the window, in the layout's
+/// coordinates: in physical pixels from its origin, clamped to the
+/// text.
 fn point(
     nodes: &Query<(
         &ComputedNode,
@@ -124,7 +125,7 @@ pub(super) fn press(
     }
     let scale = ui_scale.map_or(1.0, |scale| scale.0);
     // A press counts with the ones before it only near where they
-    // were: picking counts quick presses anywhere.
+    // were: bevy_picking counts quick presses anywhere.
     let position = press.pointer.position;
     let taps = match field.last_press {
         Some((last, taps))
@@ -201,8 +202,8 @@ pub(super) fn lost(
     }
 }
 
-/// Hands what an input method composes, and what it commits, to the
-/// field that has the focus.
+/// Passes what an input method composes, and what it commits, to the
+/// focused field.
 pub(super) fn ime(
     events: Option<MessageReader<Ime>>,
     focus: Res<InputFocus>,

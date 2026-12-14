@@ -19,21 +19,21 @@ pub struct Bevy;
 #[derive(Resource, Default, Debug)]
 pub struct Unmounted(pub Vec<Entity>);
 
-/// A child its parent spawned for itself, kept when the views under
-/// the parent are put in order.
+/// A child its parent spawned for itself, retained when the views
+/// under the parent are reordered.
 #[derive(Component, Default)]
 pub(crate) struct Kept;
 
 /// A change to a node as it is spawned.
 type Sow = Box<dyn FnOnce(&mut EntityWorldMut) + Send + Sync>;
 
-/// What the next node spawned is given before anything is written to
-/// it, put there by [`Seeded`](crate::views::Seeded).
+/// What is applied to the next node spawned before anything is
+/// written to it, pushed by [`Seeded`](crate::views::Seeded).
 #[derive(Resource, Default)]
 pub(crate) struct Seed(Vec<Sow>);
 
 impl Seed {
-    /// Has `seed` run on the next node spawned.
+    /// Queues `seed` to run on the next node spawned.
     pub(crate) fn push(
         &mut self,
         seed: impl FnOnce(&mut EntityWorldMut) + Send + Sync + 'static,
@@ -41,14 +41,15 @@ impl Seed {
         self.0.push(Box::new(seed));
     }
 
-    /// Forgets what the next node would have been given.
+    /// Clears what would have been applied to the next node.
     pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
 }
 
 /// Queues every despawned [`Node`]. Only a queue, as the mounts are
-/// out of the world while they update, and a despawn can happen then.
+/// removed from the world while they update, and a despawn can happen
+/// then.
 pub(crate) fn queue_unmounted(
     despawn: On<Despawn<Node>>,
     mut queue: ResMut<Unmounted>,
@@ -96,7 +97,7 @@ impl fynix::Backend for Bevy {
         children: &[Entity],
     ) {
         // Ahead of the views, where it was spawned: what the node
-        // made for itself.
+        // spawned for itself.
         let kept = world
             .get::<Children>(parent)
             .into_iter()

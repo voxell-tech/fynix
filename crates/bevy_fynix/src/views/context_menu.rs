@@ -46,7 +46,7 @@ pub struct ContextMenu<V, F, S> {
     rows: PhantomData<fn() -> S>,
 }
 
-/// What any view can be given a context menu with.
+/// The extension that adds a context menu to any view.
 pub trait ContextMenuExt: Sized {
     /// This view, opening a menu of the rows `items` returns, under
     /// the pointer, on a right-click. `items` runs each time the
@@ -100,7 +100,7 @@ fn open(
             },
             Openings(serial),
         ))
-        // A button is pressed by any pointer button, and letting go
+        // A button is pressed by any pointer button, and releasing it
         // would activate it under its own menu.
         .remove::<Pressed>();
 }
@@ -124,7 +124,7 @@ pub(crate) fn dismiss(
         return;
     }
     event.propagate(false);
-    // The anchor holds the popup of one opening.
+    // The anchor contains the popup of one opening.
     let stale = anchors
         .iter_descendants(anchor)
         .find_map(|node| stamps.get(node).ok())
@@ -169,7 +169,7 @@ where
     }
 }
 
-/// The rows on a surface, placed against the point they open at,
+/// The rows on a surface, positioned at the point they open at, on
 /// whichever corner has room, for the opening `serial`.
 fn menu<T, S>(serial: u32, rows: S) -> AnyView<Bevy, T>
 where
@@ -358,8 +358,8 @@ mod tests {
         let source = source(&mut app);
         press(&mut app, source, PointerButton::Secondary, Vec2::ZERO);
 
-        // The press takes the focus from the open menu, which asks
-        // to close once the new position is set.
+        // The press moves the focus off the open menu, which sends a
+        // close request once the new position is set.
         let old = popups(&mut app)[0];
         send_press(
             &mut app,

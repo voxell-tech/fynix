@@ -50,18 +50,20 @@ use crate::{
     icons,
 };
 
-/// Where a menu sits in the window's stack, above the interface.
+/// A menu's z-index in the window's stacking order, above the
+/// interface.
 pub const MENU_Z: i32 = 1000;
 
-/// Where a tooltip sits in the window's stack, above menus.
+/// A tooltip's z-index in the window's stacking order, above menus.
 pub const TOOLTIP_Z: i32 = 1100;
 
 /// The width of a menu surface's border.
 const HAIRLINE: f32 = 1.0;
 
 /// The rules making a frame a menu surface: panel fill, hairline
-/// border, menu radius and padding, and a place above the interface.
-/// They reach the root of the view they are set for alone.
+/// border, menu radius and padding, and a z-index above the
+/// interface. They apply only to the root of the view they are set
+/// for.
 pub fn menu_surface<T>(cx: &mut Cx<'_, Bevy, T>)
 where
     T: SurfaceTokens + SpacingTokens + 'static,
@@ -83,8 +85,8 @@ where
     });
 }
 
-/// One row of a menu: `content` in a frame that lights up under the
-/// pointer and can be activated, by pointer or keyboard.
+/// One row of a menu: `content` in a frame that is highlighted under
+/// the pointer and can be activated, by pointer or keyboard.
 pub struct MenuItem<C> {
     pub frame: Frame,
     pub content: C,
@@ -140,8 +142,8 @@ where
             let node = cx.build(self.frame);
             cx.world.entity_mut(node).insert((
                 MenuItemBehavior,
-                // Focus is what keeps a popup open, so a row takes
-                // it.
+                // Focus is what keeps a popup open, so a row is
+                // focusable.
                 TabIndex(0),
                 EntityCursor(SystemCursorIcon::Pointer),
             ));
@@ -180,14 +182,14 @@ impl<C, F, S> FrameProps for Submenu<C, F, S> {
     }
 }
 
-/// On the node a popup is built and dropped under, laid over the
-/// node the popup hangs from.
+/// On the node a popup is built and dropped under, positioned over
+/// the node the popup is anchored to.
 #[derive(Component)]
 pub(crate) struct Slot;
 
 /// A node laid over its parent, for a `keyed` or an `each` to build
-/// a popup under: the popup is placed against it as against the
-/// parent.
+/// a popup under: the popup is positioned relative to it as
+/// relative to the parent.
 pub(crate) fn slot<T>() -> impl View<Bevy, T> + 'static
 where
     T: SpacingTokens + Send + Sync + 'static,
@@ -239,7 +241,8 @@ where
                 let rows = items();
                 AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
                     // Closed, so the focus stays in the menu the row
-                    // is in: it opens and shuts with the row's hover.
+                    // is in: it opens and closes with the row's
+                    // hover.
                     let node = cx.build(menu_popup(
                         rows,
                         min_width,
@@ -306,8 +309,8 @@ fn beside(gap: f32) -> Vec<PopoverPlacement> {
 }
 
 /// A column of `items` on a menu surface, at least `min_width` wide,
-/// that `positions` place against its parent and that closes when it
-/// loses focus. Its focus state starts as `focus`.
+/// that `positions` place relative to its parent and that closes when
+/// it loses focus. Its focus state starts as `focus`.
 pub(crate) fn menu_popup<T, S>(
     items: S,
     min_width: Val,
@@ -340,14 +343,14 @@ where
     })
 }
 
-/// On a popup that takes the keyboard focus once it shows, on its
-/// first row or its last.
+/// On a popup that receives the keyboard focus once it is visible,
+/// on its first row or its last.
 #[derive(Component)]
 pub(crate) struct FocusOn(pub(crate) NavAction);
 
-/// Gives a row of each popup marked [`FocusOn`] the focus, which is
-/// what keeps it open. Navigation passes over hidden rows, so a popup
-/// held hidden as it enters waits until it shows.
+/// Focuses a row of each popup marked [`FocusOn`], which is what
+/// keeps it open. Navigation skips hidden rows, so a popup held
+/// hidden as it enters waits until it is visible.
 pub(crate) fn focus_first(
     popups: Query<(Entity, &FocusOn, &InheritedVisibility)>,
     mut states: Query<&mut MenuFocusState>,
@@ -369,8 +372,8 @@ pub(crate) fn focus_first(
     }
 }
 
-/// Closes every open popup a press lands outside of, and takes the
-/// focus out of it. A press on the node a popup hangs from, such as
+/// Closes every open popup a press is outside of, and removes the
+/// focus from it. A press on the node a popup hangs from, such as
 /// a dropdown's button, is left to that node.
 ///
 /// `bevy_ui_widgets` closes a popup when the focus leaves it, but
@@ -395,8 +398,8 @@ pub(crate) fn close_on_outside_press(
         if matches!(state, MenuFocusState::Closed) {
             continue;
         }
-        // Past the slot it was built under, which only stands in for
-        // the node it hangs from.
+        // Past the slot it was built under, which is only a proxy for
+        // the node it is anchored to.
         let owner = parents
             .iter_ancestors(popup)
             .find(|&up| !slots.contains(up))
@@ -416,7 +419,7 @@ pub(crate) fn close_on_outside_press(
 }
 
 /// Closes the popup of a row that has the focus when Escape goes
-/// down, and gives the focus back to its owner. `bevy_ui_widgets`
+/// down, and returns the focus to its owner. `bevy_ui_widgets`
 /// only reads Escape when the popup itself has the focus, which a
 /// popup with rows never does.
 pub(crate) fn close_on_escape(
@@ -440,7 +443,7 @@ pub(crate) fn close_on_escape(
     }
 }
 
-/// On a node built for a source node, which it follows to the grave.
+/// On a node built for a source node, despawned once the source is.
 #[derive(Component)]
 pub(crate) struct Floating(pub Entity);
 
@@ -457,10 +460,10 @@ pub(crate) fn despawn_orphans(
     }
 }
 
-/// A node at the point the component `C` of `source` names, out of
-/// the layout, for what floats to hang from. It stays at the last
-/// point once `C` is gone, so what still fades out under it does not
-/// jump.
+/// A node at the point the component `C` of `source` specifies, out
+/// of the layout, for floating views to anchor to. It keeps the last
+/// point once `C` is removed, so what still fades out under it does
+/// not jump.
 fn anchor<T, C>(
     source: Entity,
     at: fn(&C) -> Vec2,
@@ -493,9 +496,9 @@ where
 }
 
 /// One view per item of `items`, under an anchor at the point
-/// `source`'s `C` names, which hangs at the root of the window
-/// instead of where it was built, coming and going over the curve
-/// `presence` picks, or at once. The anchor is returned.
+/// `source`'s `C` specifies, which is parented at the root of the
+/// window instead of where it was built, animating in and out over
+/// the curve `presence` selects, or at once. The anchor is returned.
 pub(crate) fn float<T, C, I, K>(
     cx: &mut Cx<'_, Bevy, T>,
     source: Entity,
@@ -519,7 +522,7 @@ where
     cx.at_root(|cx| {
         cx.scope(|cx| {
             // Still under the rules of where it was built, whose
-            // transition would ease it in from an unset look.
+            // transition would ease it in from an unset style.
             cx.transition(|_| Curve {
                 duration: Duration::ZERO,
                 ease: ease::linear,

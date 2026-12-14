@@ -1,4 +1,4 @@
-//! A value a view is handed.
+//! A value passed to a view.
 
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -21,7 +21,7 @@ pub struct Signal<W, T> {
 }
 
 impl<W, T> Signal<W, T> {
-    /// A signal reading with `read`, whose `changed` says whether
+    /// A signal reading with `read`, whose `changed` returns whether
     /// that read may differ from the one before.
     pub fn new(
         read: impl Fn(&W) -> T + Send + Sync + 'static,
@@ -67,7 +67,8 @@ pub struct Derived<W, T> {
 }
 
 impl<W, T> Derived<W, T> {
-    /// The [`Signal`] of this read, re-read when `changed` says so.
+    /// The [`Signal`] of this read, re-read when `changed` returns
+    /// true.
     pub fn when(
         self,
         changed: impl FnMut(&W) -> bool + Send + Sync + 'static,
@@ -79,7 +80,8 @@ impl<W, T> Derived<W, T> {
     }
 }
 
-/// A read of whatever `read` returns, to be given its change check.
+/// A read of whatever `read` returns, to be assigned its change
+/// check.
 pub fn derived<W, T>(
     read: impl Fn(&W) -> T + Send + Sync + 'static,
 ) -> Derived<W, T> {

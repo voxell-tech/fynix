@@ -1,4 +1,5 @@
-//! A surface floating over everything else, hung off what opened it.
+//! A surface floating over everything else, anchored to what opened
+//! it.
 
 use bevy::app::App;
 use bevy::ecs::component::Component;
@@ -27,7 +28,7 @@ use crate::views::menu::{MENU_Z, menu_surface};
 use crate::views::stack::{column, overlay, row};
 use crate::{Bevy, Cx, ScopedExt, Styled, View, ViewSeq};
 
-/// What runs when a [`Popup`] is dismissed, given its root.
+/// What runs when a [`Popup`] is dismissed, passed its root.
 type Dismiss = fn(&mut World, Entity);
 
 /// The scope of an open [`Popup`].
@@ -82,12 +83,12 @@ pub(crate) fn plugin(app: &mut App) {
     );
 }
 
-/// `content` in a column on a menu surface, hung off an anchor in its
-/// parent and placed by [`Popover`] where the window cuts off least
-/// of it, over a backdrop filling the parent. A press on the backdrop
-/// runs the dismiss handler, which despawns the popup unless set,
-/// and so does [`DISMISS`], which Escape is bound to. Its frame
-/// styles the surface.
+/// `content` in a column on a menu surface, positioned against an
+/// anchor in its parent and placed by [`Popover`] where the window
+/// clips least of it, over a backdrop filling the parent. A press on
+/// the backdrop runs the dismiss handler, which despawns the popup
+/// unless set, and so does [`DISMISS`], which Escape is bound to. Its
+/// frame styles the surface.
 pub struct Popup<C> {
     pub frame: Frame,
     content: C,
@@ -114,8 +115,8 @@ pub fn popup<C>(anchor: Rect, content: C) -> Popup<C> {
 }
 
 impl<C> Popup<C> {
-    /// Where the surface may sit against its anchor, the one the
-    /// window cuts off least winning. [`corners`] when unset.
+    /// Where the surface may be placed against its anchor, the one
+    /// the window clips least being chosen. [`corners`] when unset.
     pub fn placements(
         mut self,
         placements: Vec<PopoverPlacement>,
