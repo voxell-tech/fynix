@@ -122,6 +122,7 @@ impl Plugin for CorePlugin {
             shortcut::plugin,
             scroll::plugin,
             views::popup_plugin,
+            views::button_plugin,
             views::virtual_list_plugin,
             views::atom_plugin,
             views::rich_field_plugin,

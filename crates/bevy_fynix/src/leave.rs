@@ -328,7 +328,7 @@ pub(crate) fn collapse(
     // A floating node (a tooltip, a menu, a popover: absolutely
     // positioned, or by a `Popover`) is out of its parent's flow, so
     // collapsing it frees no space and only squeezes its content as
-    // it leaves. A held one is restored to its saved position and
+    // it leaves. A held one is restored to its saved layout and
     // visibility.
     let position =
         held.map(|before| before.position_type).or_else(|| {
@@ -341,11 +341,7 @@ pub(crate) fn collapse(
     {
         if let Some(before) = held {
             if let Some(mut ui) = world.get_mut::<Node>(node) {
-                ui.position_type = before.position_type;
-                ui.left = before.inset.left;
-                ui.right = before.inset.right;
-                ui.top = before.inset.top;
-                ui.bottom = before.inset.bottom;
+                before.put(&mut ui);
             }
             if let Some(mut visibility) =
                 world.get_mut::<Visibility>(node)
@@ -645,6 +641,32 @@ mod tests {
                 before.overflow
             ),
             "out of flow, so not collapsed"
+        );
+    }
+
+    #[test]
+    fn a_held_node_made_floating_gets_its_saved_layout_back() {
+        let mut app = app();
+        let root = list(&mut app);
+        let two = rows(&app, root)[1];
+        let saved = {
+            let mut ui =
+                app.world_mut().get_mut::<Node>(two).unwrap();
+            ui.height = Val::Px(20.0);
+            ui.clone()
+        };
+        hold(app.world_mut(), two);
+        collapse(app.world_mut(), two, 1.0);
+        write_held(&mut app.world_mut().entity_mut(two), |ui| {
+            ui.position_type = PositionType::Absolute;
+        });
+
+        collapse(app.world_mut(), two, 0.5);
+
+        let ui = app.world().get::<Node>(two).unwrap();
+        assert_eq!(
+            (ui.position_type, ui.height, ui.overflow),
+            (PositionType::Absolute, saved.height, saved.overflow)
         );
     }
 

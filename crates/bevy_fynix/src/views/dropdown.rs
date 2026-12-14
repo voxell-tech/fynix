@@ -257,9 +257,9 @@ where
             let options = options.clone();
             let faces = faces.unwrap_or_default();
             selected.map(move |at| {
-                faces
+                options
                     .get(at)
-                    .or(options.get(at))
+                    .map(|option| faces.get(at).unwrap_or(option))
                     .cloned()
                     .unwrap_or_else(|| placeholder.clone())
             })

@@ -26,11 +26,17 @@
 //! For a look of your own, build a [`Style`] and apply its
 //! [`bundle`](Style::bundle).
 
+use bevy::app::App;
 use bevy::asset::Handle;
 use bevy::color::Color;
+use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
-use bevy::ecs::hierarchy::Children;
-use bevy::ecs::world::World;
+use bevy::ecs::event::EntityEvent;
+use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::lifecycle::Add;
+use bevy::ecs::observer::On;
+use bevy::ecs::query::With;
+use bevy::ecs::system::{Commands, Query};
 use bevy::image::Image;
 use bevy::picking::Pickable;
 use bevy::ui::{AlignItems, JustifyContent, UiRect, percent, px};
@@ -375,27 +381,39 @@ where
             let node = cx.build(self.frame);
             cx.world.entity_mut(node).insert((
                 ButtonBehavior,
+                PickedWhole,
                 EntityCursor(SystemCursorIcon::Pointer),
             ));
             cx.under(node, |cx| cx.build(self.content));
-            ignore_below(cx.world, node);
             node
         })
     }
 }
 
-/// What is inside a button is not picked: the button is, whole. A
-/// press and its release have to land on the same thing to click, and
-/// a finger that shifts a point between a button's icon and its
-/// padding would otherwise press one and release the other.
-fn ignore_below(world: &mut World, node: Entity) {
-    let below = world
-        .get::<Children>(node)
-        .map(|kids| kids.iter().copied().collect::<Vec<_>>())
-        .unwrap_or_default();
-    for child in below {
-        world.entity_mut(child).insert(Pickable::IGNORE);
-        ignore_below(world, child);
+pub(crate) fn plugin(app: &mut App) {
+    app.add_observer(ignore_under_buttons);
+}
+
+/// On a button's root: the button is picked as a whole, and no node
+/// under it is pickable. A press and its release have to hit the same
+/// entity to click, and a finger that shifts a point between a
+/// button's icon and its padding would otherwise hit one on the press
+/// and the other on the release.
+#[derive(Component)]
+struct PickedWhole;
+
+/// Inserts [`Pickable::IGNORE`] on each node parented under a
+/// [`PickedWhole`] button, including nodes a `keyed` or `each` builds
+/// after the button.
+fn ignore_under_buttons(
+    added: On<Add<ChildOf>>,
+    parents: Query<&ChildOf>,
+    whole: Query<(), With<PickedWhole>>,
+    mut commands: Commands,
+) {
+    let node = added.event_target();
+    if parents.iter_ancestors(node).any(|up| whole.contains(up)) {
+        commands.entity(node).insert(Pickable::IGNORE);
     }
 }
 
@@ -647,5 +665,23 @@ mod tests {
             app.world().get::<TextFont>(content).unwrap().font_size,
             FontSize::Px(20.0)
         );
+    }
+
+    #[test]
+    fn a_node_built_under_a_button_later_is_not_pickable() {
+        let mut app = app();
+        let root =
+            mount::<Plain>(app.world_mut(), button(label("Go")));
+        let label = app.world().get::<Children>(root).unwrap()[0];
+        let later = app.world_mut().spawn(ChildOf(label)).id();
+        app.update();
+
+        for node in [label, later] {
+            assert_eq!(
+                app.world().get::<Pickable>(node),
+                Some(&Pickable::IGNORE)
+            );
+        }
+        assert_eq!(app.world().get::<Pickable>(root), None);
     }
 }

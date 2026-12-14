@@ -17,14 +17,17 @@ use bevy::ecs::component::Component;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
-use bevy::ecs::system::{Commands, Query, Res};
+use bevy::ecs::system::{Commands, Query, Res, ResMut};
 use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit};
 use bevy::math::{BVec2, Vec2};
-use bevy::picking::events::{PointerDrag, PointerScroll};
-use bevy::picking::pointer::PointerButton;
+use bevy::picking::events::{
+    PointerCancel, PointerDrag, PointerDragEnd, PointerScroll,
+};
+use bevy::picking::pointer::{PointerButton, PointerId};
 use bevy::time::Time;
 use bevy::ui::{
     ComputedNode, Node, OverflowAxis, Pressed, ScrollPosition,
+    UiScale,
 };
 use bevy::ui_widgets::Button;
 
@@ -36,7 +39,10 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<ScrollMotion>()
         .init_resource::<MouseScrollPixelsPerLine>()
         .add_observer(on_scroll)
+        .init_resource::<TouchDrags>()
         .add_observer(on_touch_drag)
+        .add_observer(on_touch_drag_end)
+        .add_observer(on_touch_cancel)
         .add_systems(Update, ease);
 }
 
@@ -196,13 +202,19 @@ fn on_scroll(
 /// lifts.
 const TOUCH_SLOP: f32 = 10.0;
 
-/// A finger dragging over a scroll area takes it along, as a wheel
-/// would (there is no wheel under a finger). A button under it is let
-/// go: a press that became a drag was not a tap, and must not act as
-/// the finger lifts.
+/// The touch pointers whose drag has passed [`TOUCH_SLOP`], until the
+/// drag ends or is cancelled.
+#[derive(Resource, Default)]
+struct TouchDrags(Vec<PointerId>);
+
+/// A finger dragging over a scroll area scrolls it, as a wheel would.
+/// A button under it is released without activating: a press that
+/// became a drag is not a tap.
 fn on_touch_drag(
     mut drag: On<PointerDrag>,
     mut commands: Commands,
+    mut dragging: ResMut<TouchDrags>,
+    ui_scale: Option<Res<UiScale>>,
     pressed: Query<(), (With<Button>, With<Pressed>)>,
     mut areas: Query<(
         &Node,
@@ -211,20 +223,31 @@ fn on_touch_drag(
         &mut ScrollGoal,
     )>,
 ) {
-    if !drag.pointer.id.is_touch()
-        || drag.button != PointerButton::Primary
-        || drag.distance.length() <= TOUCH_SLOP
-    {
+    let id = drag.pointer.id;
+    if !id.is_touch() || drag.button != PointerButton::Primary {
         return;
     }
+    if !dragging.0.contains(&id) {
+        if drag.distance.length() <= TOUCH_SLOP {
+            return;
+        }
+        dragging.0.push(id);
+    }
     if pressed.contains(drag.entity) {
-        commands.entity(drag.entity).remove::<Pressed>();
+        // Bevy's marker suppresses the activation, fynix's the
+        // pressed look.
+        commands
+            .entity(drag.entity)
+            .remove::<(Pressed, crate::state::Pressed)>();
     }
     let Ok((node, computed, mut position, mut goal)) =
         areas.get_mut(drag.entity)
     else {
         return;
     };
+    // The pointer moves in logical pixels, the scroll position in UI
+    // units.
+    let scale = ui_scale.map_or(1.0, |scale| scale.0);
     let scrolls = |axis| axis == OverflowAxis::Scroll;
     let delta = Vec2::new(
         if scrolls(node.overflow.x) {
@@ -237,14 +260,31 @@ fn on_touch_drag(
         } else {
             0.0
         },
-    );
-    // What this area can't scroll, turned the other way or past its
-    // end, is left to an area around it.
+    ) / scale;
+    // The finger takes over from a wheel ease in progress, at the
+    // position shown.
+    goal.0 = None;
+    // A delta this area cannot scroll, reversed or past its end,
+    // propagates to an enclosing area.
     let before = goal.settled(&position);
     goal.scroll_by(&mut position, delta, overflow(computed), false);
     if goal.settled(&position) != before {
         drag.propagate(false);
     }
+}
+
+fn on_touch_drag_end(
+    end: On<PointerDragEnd>,
+    mut dragging: ResMut<TouchDrags>,
+) {
+    dragging.0.retain(|id| *id != end.pointer.id);
+}
+
+fn on_touch_cancel(
+    cancel: On<PointerCancel>,
+    mut dragging: ResMut<TouchDrags>,
+) {
+    dragging.0.retain(|id| *id != cancel.pointer.id);
 }
 
 pub(crate) fn ease(
@@ -414,6 +454,22 @@ mod tests {
         assert_eq!(at(&app, area), 0.0, "a mouse drags no area");
         drag(&mut app, area, PointerId::Touch(0), -40.0, -30.0);
         assert_eq!(at(&app, area), 30.0);
+        drag(&mut app, area, PointerId::Touch(0), -5.0, 35.0);
+        assert_eq!(at(&app, area), 0.0, "back within the slop");
+    }
+
+    #[test]
+    fn a_finger_takes_over_from_a_wheel_ease_where_it_is_shown() {
+        let mut app = tests::app();
+        let area = area(&mut app, flung(400.0));
+        app.world_mut().get_mut::<Node>(area).unwrap().overflow =
+            Overflow::scroll_y();
+        app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y =
+            100.0;
+
+        drag(&mut app, area, PointerId::Touch(0), -20.0, -20.0);
+
+        assert_eq!(at(&app, area), 120.0);
     }
 
     #[test]
