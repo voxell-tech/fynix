@@ -87,12 +87,12 @@ impl<B: Backend> Copy for ScopeEntry<B> {}
 
 impl<B: Backend> ScopeEntry<B> {
     /// Whether the rule applies to a view resolved now.
-    pub fn reaches(&self) -> bool {
+    pub fn applies_now(&self) -> bool {
         !self.root_only || self.root.is_none()
     }
 
     /// The kind of element a show or show-set rule matches.
-    pub fn shows(&self) -> Option<TypeId> {
+    pub fn show_target(&self) -> Option<TypeId> {
         match self.kind {
             RuleKind::Show => Some(self.view),
             RuleKind::ShowSet(element) => Some(element),

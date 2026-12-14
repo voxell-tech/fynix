@@ -330,7 +330,7 @@ fn shown(app: &App, list: Entity) -> Vec<String> {
 }
 
 #[test]
-fn an_each_view_keeps_the_entity_of_a_kept_key() {
+fn an_each_view_retains_the_entity_of_a_retained_key() {
     let mut app = themed_app(Plain::default());
     app.insert_resource(Ids(vec![1, 2, 3]));
     let list = mount::<Plain>(app.world_mut(), ids());

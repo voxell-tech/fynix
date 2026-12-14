@@ -31,9 +31,9 @@ pub struct World {
     /// Bumped by every change to `count`.
     version: u32,
     /// The nodes despawned since the last update.
-    gone: Vec<usize>,
+    despawned: Vec<usize>,
     /// A number the structural views key on.
-    pick: u32,
+    key: u32,
     /// The list `each` shows.
     list: Vec<u32>,
     /// The nodes a state rule is read on.
@@ -49,7 +49,7 @@ struct Node {
     text: String,
     size: f32,
     /// The fake backend's one state.
-    lit: bool,
+    active: bool,
     leaving: bool,
     /// How far the space it occupies has collapsed, once it has
     /// begun.
@@ -87,16 +87,16 @@ impl Backend for Fake {
     }
 
     fn despawn(world: &mut World, node: usize) {
-        let Some(gone) = world.nodes[node].take() else {
+        let Some(removed) = world.nodes[node].take() else {
             return;
         };
-        world.gone.push(node);
-        if let Some(parent) = gone.parent
+        world.despawned.push(node);
+        if let Some(parent) = removed.parent
             && let Some(parent) = world.nodes[parent].as_mut()
         {
             parent.children.retain(|&child| child != node);
         }
-        for child in gone.children {
+        for child in removed.children {
             Self::despawn(world, child);
         }
     }
@@ -170,8 +170,9 @@ impl World {
         self.nodes[node].is_some()
     }
 
-    fn light(&mut self, node: usize, lit: bool) {
-        self.nodes[node].as_mut().expect("a live node").lit = lit;
+    fn set_active(&mut self, node: usize, active: bool) {
+        self.nodes[node].as_mut().expect("a live node").active =
+            active;
     }
 }
 
@@ -250,12 +251,12 @@ impl Patch<Fake, f32> for WriteSize {
     }
 }
 
-/// The fake backend's one state: a node is lit.
-struct Lit;
+/// The fake backend's one state: a node is active.
+struct Active;
 
-impl Condition<Fake> for Lit {
+impl Condition<Fake> for Active {
     fn holds(world: &World, node: usize) -> bool {
-        world.node(node).lit
+        world.node(node).active
     }
 
     fn watch(world: &mut World, node: usize) {
@@ -319,8 +320,8 @@ impl<T: 'static> Ui<T> {
 
     /// Unmounts what was despawned since the last call, as a backend
     /// does.
-    fn unmount_gone(&mut self) {
-        for node in mem::take(&mut self.world.gone) {
+    fn unmount_despawned(&mut self) {
+        for node in mem::take(&mut self.world.despawned) {
             self.mounted.unmount(node);
         }
     }
@@ -331,10 +332,10 @@ impl<T: 'static> Ui<T> {
         delta: Duration,
         reduced_motion: bool,
     ) -> bool {
-        self.unmount_gone();
+        self.unmount_despawned();
         self.mounted.run_effects(&mut self.world);
         self.mounted.update_structure(&mut self.world, &self.theme);
-        self.unmount_gone();
+        self.unmount_despawned();
         self.mounted.update_elements(
             &mut self.world,
             &self.theme,
@@ -387,7 +388,7 @@ fn a_set_rule_fills_only_what_the_call_site_left_unset() {
 }
 
 #[test]
-fn an_inner_scope_wins_and_ends_with_its_scope() {
+fn an_inner_scope_overrides_and_ends_with_its_scope() {
     let mut ui = Ui::new(Warm);
     let [inner, after] = ui.under(|cx| {
         cx.set::<Text>(|t, _| t.size(20.0));
@@ -533,7 +534,7 @@ fn counted() -> AnyView<Fake, Warm> {
 }
 
 #[test]
-fn an_update_says_whether_anything_still_moves() {
+fn an_update_returns_whether_anything_still_animates() {
     let mut ui = Ui::new(Warm);
     ui.build(counted());
     assert!(!ui.update(Duration::ZERO, false), "nothing changed");
@@ -545,7 +546,7 @@ fn an_update_says_whether_anything_still_moves() {
 }
 
 #[test]
-fn an_interrupted_transition_starts_from_where_it_got_to() {
+fn an_interrupted_transition_starts_from_its_current_value() {
     let mut ui = Ui::new(Warm);
     ui.world.set(0);
     let node = ui.build(counted());
@@ -643,7 +644,7 @@ fn a_path_reaches_one_part_of_a_composite() {
 }
 
 #[test]
-fn a_composite_part_rule_beats_a_rule_for_the_part_s_kind() {
+fn a_composite_part_rule_overrides_a_rule_for_the_part_s_kind() {
     let mut ui = Ui::new(Warm);
     let [card] = ui.under(|cx| {
         cx.set_field(Card::cursor().title().size(), 30.0);

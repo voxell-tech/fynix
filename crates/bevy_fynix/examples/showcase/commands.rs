@@ -27,9 +27,9 @@ pub fn plugin(app: &mut App) {
         key,
         mods: Mods::PRIMARY,
     };
-    let shifted = |key| Chord {
+    let primary_shift = |key| Chord {
         key,
-        mods: Mods::PRIMARY.with(Mods::SHIFT),
+        mods: Mods::PRIMARY.union(Mods::SHIFT),
     };
     for (id, label, run, chord) in [
         (
@@ -41,7 +41,12 @@ pub fn plugin(app: &mut App) {
         (REWIND, "Back to start", rewind, Chord::key(KeyCode::Home)),
         (RENDER, "Render", render, primary(KeyCode::KeyR)),
         (NEW_LAYER, "New layer", new_layer, primary(KeyCode::KeyN)),
-        (REVERSE, "Reverse layers", reverse, shifted(KeyCode::KeyR)),
+        (
+            REVERSE,
+            "Reverse layers",
+            reverse,
+            primary_shift(KeyCode::KeyR),
+        ),
         (
             DELETE,
             "Delete the top layer",
@@ -52,7 +57,7 @@ pub fn plugin(app: &mut App) {
             REDUCE_MOTION,
             "Reduce motion",
             reduce_motion,
-            shifted(KeyCode::KeyM),
+            primary_shift(KeyCode::KeyM),
         ),
         (FOLLOW, "Follow the log", follow, primary(KeyCode::KeyL)),
         (JUMP, "Jump to row 50,000", jump, primary(KeyCode::KeyJ)),

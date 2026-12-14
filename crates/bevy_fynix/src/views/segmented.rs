@@ -50,7 +50,7 @@ impl FrameProps for Segmented {
 /// On a [`Segmented`]'s root node: what runs when a segment is
 /// selected.
 #[derive(Component)]
-struct Segments {
+struct SelectHandler {
     on_select: Write<usize>,
 }
 
@@ -58,7 +58,7 @@ struct Segments {
 #[derive(Component)]
 struct Active;
 
-/// The room between the track and the segments inside it.
+/// The padding between the track and the segments inside it.
 const TRACK_INSET: f32 = 3.0;
 
 /// A segment: rounded all round and inset from the track's edge. At
@@ -73,9 +73,8 @@ where
     style::<T>()
         .frame(|frame, theme| {
             frame
-                .height(px(
-                    (theme.row() - 2.0 * TRACK_INSET).max(20.0)
-                ))
+                .height(px((theme.row_height() - 2.0 * TRACK_INSET)
+                    .max(20.0)))
                 .radius((theme.radius() - TRACK_INSET).max(2.0))
                 .grow(1.0)
                 .border(1.0)
@@ -105,7 +104,7 @@ fn select(world: &mut World, root: Entity, index: usize) {
     let Some(segments) = world
         .get_entity_mut(root)
         .ok()
-        .and_then(|mut entity| entity.take::<Segments>())
+        .and_then(|mut entity| entity.take::<SelectHandler>())
     else {
         return;
     };
@@ -145,7 +144,7 @@ where
             });
             let chosen = self.active.get(cx.world);
             let root = cx.build(self.frame);
-            cx.world.entity_mut(root).insert(Segments {
+            cx.world.entity_mut(root).insert(SelectHandler {
                 on_select: self.on_select,
             });
             cx.under(root, |cx| {
@@ -160,21 +159,21 @@ where
                     // Active from the start, so the first write
                     // renders it active.
                     if chosen == Some(index) {
-                        cx.build(segment.seeded(Active));
+                        cx.build(segment.spawned_with(Active));
                     } else {
                         cx.build(segment);
                     }
                 }
             });
-            cx.effect(root, self.active, choose);
+            cx.effect(root, self.active, set_active);
             root
         })
     }
 }
 
 /// Inserts [`Active`] on the segment of the [`Segmented`] at `root`
-/// at the index `now`, and removes it from every other.
-fn choose(world: &mut World, root: Entity, &now: &usize) {
+/// at the index `active`, and removes it from every other.
+fn set_active(world: &mut World, root: Entity, &active: &usize) {
     let Some(segments) = world
         .get::<Children>(root)
         .map(|children| children.iter().copied().collect::<Vec<_>>())
@@ -185,7 +184,7 @@ fn choose(world: &mut World, root: Entity, &now: &usize) {
         let Ok(mut entity) = world.get_entity_mut(segment) else {
             continue;
         };
-        match (index == now, entity.contains::<Active>()) {
+        match (index == active, entity.contains::<Active>()) {
             (true, false) => {
                 entity.insert(Active);
             }
@@ -218,7 +217,7 @@ mod tests {
 
     /// The segment the app sets as active.
     #[derive(Resource)]
-    struct Which(usize);
+    struct ActiveIndex(usize);
 
     /// The indices the row reported, in order.
     #[derive(Resource, Default)]
@@ -231,7 +230,8 @@ mod tests {
             on_accent: Some(ON_ACCENT),
             ..Plain::default()
         });
-        app.insert_resource(Which(1)).init_resource::<Picked>();
+        app.insert_resource(ActiveIndex(1))
+            .init_resource::<Picked>();
         app
     }
 
@@ -239,7 +239,7 @@ mod tests {
         segmented(
             ["a", "b", "c"],
             Binding::new(
-                resource::<Which, _>(|which| which.0),
+                resource::<ActiveIndex, _>(|which| which.0),
                 |world, index| {
                     world.resource_mut::<Picked>().0.push(index);
                 },
@@ -285,7 +285,7 @@ mod tests {
         let mut app = app();
         let root = mount::<Plain>(app.world_mut(), row_of_three());
         let nodes = segments(&app, root);
-        let inks = |app: &App| {
+        let text_colors = |app: &App| {
             nodes
                 .iter()
                 .map(|&node| {
@@ -294,12 +294,12 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(inks(&app), [dim, accent, dim]);
+        assert_eq!(text_colors(&app), [dim, accent, dim]);
 
-        app.world_mut().resource_mut::<Which>().0 = 0;
+        app.world_mut().resource_mut::<ActiveIndex>().0 = 0;
         app.update();
 
-        assert_eq!(inks(&app), [accent, dim, dim]);
+        assert_eq!(text_colors(&app), [accent, dim, dim]);
     }
 
     #[test]
@@ -325,7 +325,7 @@ mod tests {
         let root = mount::<Plain>(app.world_mut(), row_of_three());
         let before = segments(&app, root);
 
-        app.world_mut().resource_mut::<Which>().0 = 2;
+        app.world_mut().resource_mut::<ActiveIndex>().0 = 2;
         app.update();
 
         assert_eq!(segments(&app, root), before, "same nodes");
@@ -340,7 +340,8 @@ mod tests {
     }
 
     #[test]
-    fn hover_lights_a_resting_segment_and_leaves_the_active_one() {
+    fn hover_highlights_an_inactive_segment_and_leaves_the_active_one()
+     {
         let mut app = app();
         let root = mount::<Plain>(app.world_mut(), row_of_three());
         let nodes = segments(&app, root);

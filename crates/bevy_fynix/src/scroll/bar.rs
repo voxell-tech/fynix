@@ -33,7 +33,7 @@ use bevy::ui::{
 };
 
 use super::{ScrollGoal, overflow};
-use crate::backend::Kept;
+use crate::backend::Retained;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ScrollbarStyle>()
@@ -44,7 +44,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             PostUpdate,
             (
-                keep_room.in_set(UiSystems::Prepare),
+                reserve_scrollbar_space.in_set(UiSystems::Prepare),
                 place_thumbs
                     .in_set(UiSystems::Layout)
                     .after(ui_layout_system),
@@ -89,12 +89,12 @@ pub struct ScrollbarStyle {
     pub min_length: f32,
     pub rest: Color,
     /// A bar under the pointer, or dragged.
-    pub hot: Color,
+    pub highlight: Color,
     /// How near its edge the pointer has to be to show a bar again,
     /// for [`ScrollbarVisibility::WhenActive`].
-    pub reach: f32,
+    pub reveal_distance: f32,
     /// How long such a bar stays visible once it is idle.
-    pub linger: Duration,
+    pub hide_delay: Duration,
     /// How long a bar takes to fade in or out.
     pub fade: Duration,
 }
@@ -108,9 +108,9 @@ impl Default for ScrollbarStyle {
             inset: 2.0,
             min_length: 24.0,
             rest: Color::WHITE.with_alpha(0.16),
-            hot: Color::WHITE.with_alpha(0.4),
-            reach: 16.0,
-            linger: Duration::from_millis(800),
+            highlight: Color::WHITE.with_alpha(0.4),
+            reveal_distance: 16.0,
+            hide_delay: Duration::from_millis(800),
             fade: Duration::from_millis(150),
         }
     }
@@ -123,7 +123,7 @@ impl ScrollbarStyle {
     }
 
     /// The space an area reserves along an edge for a bar.
-    fn room(&self) -> f32 {
+    fn reserved_space(&self) -> f32 {
         let shown = self.visibility != ScrollbarVisibility::Hidden;
         if shown && !self.floating {
             self.width + 2.0 * self.inset
@@ -135,25 +135,25 @@ impl ScrollbarStyle {
 
 /// The way a bar scrolls its area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
-    Across,
-    Down,
+enum Axis {
+    Horizontal,
+    Vertical,
 }
 
-impl Way {
-    /// `along` this way and `beside` it, as a vector.
-    fn vec(self, along: f32, beside: f32) -> Vec2 {
+impl Axis {
+    /// `main` along this axis and `cross` across it, as a vector.
+    fn vec(self, main: f32, cross: f32) -> Vec2 {
         match self {
-            Self::Across => Vec2::new(along, beside),
-            Self::Down => Vec2::new(beside, along),
+            Self::Horizontal => Vec2::new(main, cross),
+            Self::Vertical => Vec2::new(cross, main),
         }
     }
 
     /// The part of `vec` along this way.
     fn of(self, vec: Vec2) -> f32 {
         match self {
-            Self::Across => vec.x,
-            Self::Down => vec.y,
+            Self::Horizontal => vec.x,
+            Self::Vertical => vec.y,
         }
     }
 }
@@ -161,7 +161,7 @@ impl Way {
 /// A bar of the scroll area it is a child of.
 #[derive(Component)]
 #[require(
-    Kept,
+    Retained,
     ComputedNode,
     ComputedUiTargetCamera,
     ComputedUiRenderTargetInfo,
@@ -174,26 +174,26 @@ impl Way {
     Hovered
 )]
 struct ScrollThumb {
-    way: Way,
+    axis: Axis,
     dragged: bool,
     /// How far the area was scrolled when the bar was last placed.
     scrolled: f32,
     /// How long the bar has been idle.
     idle: Duration,
     /// How far it has faded in, from 0 to 1.
-    shown: f32,
+    opacity: f32,
 }
 
 fn add_thumbs(added: On<Add<ScrollGoal>>, mut commands: Commands) {
-    for way in [Way::Across, Way::Down] {
+    for axis in [Axis::Horizontal, Axis::Vertical] {
         commands.spawn((
             ScrollThumb {
-                way,
+                axis,
                 dragged: false,
                 scrolled: 0.0,
                 // It has not been active yet.
                 idle: Duration::MAX,
-                shown: 0.0,
+                opacity: 0.0,
             },
             ChildOf(added.entity),
         ));
@@ -201,7 +201,7 @@ fn add_thumbs(added: On<Add<ScrollGoal>>, mut commands: Commands) {
 }
 
 /// Reserves space in each area for the bars that occupy some.
-fn keep_room(
+fn reserve_scrollbar_space(
     style: Res<ScrollbarStyle>,
     mut areas: Query<
         (&mut Node, Option<&OwnScrollbar>),
@@ -209,9 +209,9 @@ fn keep_room(
     >,
 ) {
     for (mut node, own) in &mut areas {
-        let room = style.or(own).room();
-        if node.scrollbar_width != room {
-            node.scrollbar_width = room;
+        let reserved_space = style.or(own).reserved_space();
+        if node.scrollbar_width != reserved_space {
+            node.scrollbar_width = reserved_space;
         }
     }
 }
@@ -222,9 +222,9 @@ fn keep_room(
 struct Bar {
     length: f32,
     /// From the start of the area to the start of the bar.
-    at: f32,
+    offset: f32,
     /// How far the content scrolls as the bar moves a pixel.
-    gearing: f32,
+    scroll_ratio: f32,
 }
 
 impl Bar {
@@ -233,12 +233,12 @@ impl Bar {
         node: &Node,
         area: &ComputedNode,
         style: &ScrollbarStyle,
-        way: Way,
+        way: Axis,
     ) -> Option<Self> {
         let scrolls = OverflowAxis::Scroll
             == match way {
-                Way::Across => node.overflow.x,
-                Way::Down => node.overflow.y,
+                Axis::Horizontal => node.overflow.x,
+                Axis::Vertical => node.overflow.y,
             };
         // The size available to the content, without the space
         // reserved for the other bar.
@@ -259,18 +259,18 @@ impl Bar {
         let length = (track * visible / (visible + range))
             .max(style.min_length * scale)
             .min(track);
-        let travel = track - length;
-        let (at, gearing) = if range > 0.0 && travel > 0.0 {
+        let thumb_range = track - length;
+        let (at, scroll_ratio) = if range > 0.0 && thumb_range > 0.0 {
             let scrolled =
                 way.of(area.scroll_position).clamp(0.0, range);
-            (scrolled / range * travel, range / travel)
+            (scrolled / range * thumb_range, range / thumb_range)
         } else {
             (0.0, 0.0)
         };
         Some(Self {
             length,
-            at: inset + at,
-            gearing,
+            offset: inset + at,
+            scroll_ratio,
         })
     }
 }
@@ -313,7 +313,7 @@ fn place_thumbs(
         let placed = areas.get(parent.parent()).ok().and_then(
             |(node, area, at, own)| {
                 let style = style.or(own);
-                Bar::of(node, area, style, thumb.way)
+                Bar::of(node, area, style, thumb.axis)
                     .map(|bar| (bar, area, at, style))
             },
         );
@@ -323,15 +323,15 @@ fn place_thumbs(
         };
         let scale = area.inverse_scale_factor().recip();
         let half = area.size() / 2.0;
-        let (along, beside) = match thumb.way {
-            Way::Across => (half.x, half.y),
-            Way::Down => (half.y, half.x),
+        let (half_main, half_cross) = match thumb.axis {
+            Axis::Horizontal => (half.x, half.y),
+            Axis::Vertical => (half.y, half.x),
         };
 
         // Kept active by a scroll, a drag, or a pointer near its
         // edge.
-        let scrolled = thumb.way.of(area.scroll_position);
-        let by_edge = || {
+        let scrolled = thumb.axis.of(area.scroll_position);
+        let pointer_near_edge = || {
             let inverse = at.affine().inverse();
             pointers
                 .iter()
@@ -342,48 +342,49 @@ fn place_thumbs(
                     )
                 })
                 .any(|point| {
-                    let (a, b) = match thumb.way {
-                        Way::Across => (point.x, point.y),
-                        Way::Down => (point.y, point.x),
+                    let (a, b) = match thumb.axis {
+                        Axis::Horizontal => (point.x, point.y),
+                        Axis::Vertical => (point.y, point.x),
                     };
-                    a.abs() <= along
-                        && b <= beside
-                        && b >= beside - style.reach * scale
+                    a.abs() <= half_main
+                        && b <= half_cross
+                        && b >= half_cross
+                            - style.reveal_distance * scale
                 })
         };
-        let kept = scrolled != thumb.scrolled
+        let active = scrolled != thumb.scrolled
             || thumb.dragged
             || hovered.0
-            || by_edge();
+            || pointer_near_edge();
         thumb.scrolled = scrolled;
-        thumb.idle = if kept {
+        thumb.idle = if active {
             Duration::ZERO
         } else {
             thumb.idle.saturating_add(time.delta())
         };
         let showing = style.visibility
             != ScrollbarVisibility::WhenActive
-            || thumb.idle < style.linger;
+            || thumb.idle < style.hide_delay;
         let step = if style.fade.is_zero() {
             1.0
         } else {
             time.delta_secs() / style.fade.as_secs_f32()
         };
-        thumb.shown = if showing {
-            (thumb.shown + step).min(1.0)
+        thumb.opacity = if showing {
+            (thumb.opacity + step).min(1.0)
         } else {
-            (thumb.shown - step).max(0.0)
+            (thumb.opacity - step).max(0.0)
         };
         // Hidden once it has faded out, out of the way of what is
         // under it.
-        if thumb.shown <= 0.0 {
+        if thumb.opacity <= 0.0 {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
         visibility.set_if_neq(Visibility::Inherited);
 
         let thick = style.width * scale;
-        let size = thumb.way.vec(bar.length, thick);
+        let size = thumb.axis.vec(bar.length, thick);
         if computed.size != size {
             computed.size = size;
             computed.unrounded_size = size;
@@ -399,9 +400,9 @@ fn place_thumbs(
         }
         // From the middle of the area to the middle of the bar,
         // which lies along the far edge.
-        let middle = thumb.way.vec(
-            -along + bar.at + bar.length / 2.0,
-            beside - style.inset * scale - thick / 2.0,
+        let middle = thumb.axis.vec(
+            -half_main + bar.offset + bar.length / 2.0,
+            half_cross - style.inset * scale - thick / 2.0,
         );
         let to = at.affine() * Affine2::from_translation(middle);
         if transform.affine() != to {
@@ -409,11 +410,11 @@ fn place_thumbs(
         }
 
         let color = if thumb.dragged || hovered.0 {
-            style.hot
+            style.highlight
         } else {
             style.rest
         };
-        let color = color.with_alpha(color.alpha() * thumb.shown);
+        let color = color.with_alpha(color.alpha() * thumb.opacity);
         if fill.0 != color {
             fill.0 = color;
         }
@@ -453,11 +454,12 @@ fn on_thumb_drag(
         return;
     };
     let style = style.or(own);
-    let Some(bar) = Bar::of(node, area, style, thumb.way) else {
+    let Some(bar) = Bar::of(node, area, style, thumb.axis) else {
         return;
     };
-    let delta =
-        thumb.way.vec(thumb.way.of(drag.delta) * bar.gearing, 0.0);
+    let delta = thumb
+        .axis
+        .vec(thumb.axis.of(drag.delta) * bar.scroll_ratio, 0.0);
     goal.scroll_by(&mut position, delta, overflow(area), false);
 }
 

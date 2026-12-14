@@ -46,14 +46,14 @@ pub struct PopupBackdrop;
 /// On a popup's root: what dismisses it, and its place among the
 /// popups opened.
 #[derive(Component, Clone, Copy)]
-struct Dismisses {
+struct DismissHandler {
     run: Dismiss,
-    opened: u64,
+    open_order: u64,
 }
 
 /// How many popups have been opened.
 #[derive(Resource, Default)]
-struct Opened(u64);
+struct OpenCount(u64);
 
 /// Registers the popup's scope and binds Escape to its dismissal.
 pub(crate) fn plugin(app: &mut App) {
@@ -70,10 +70,12 @@ pub(crate) fn plugin(app: &mut App) {
             scope: POPUP,
             run: |world, _| {
                 let newest = world
-                    .try_query::<(Entity, &Dismisses)>()
+                    .try_query::<(Entity, &DismissHandler)>()
                     .and_then(|mut open| {
                         open.iter(world)
-                            .max_by_key(|(_, dismiss)| dismiss.opened)
+                            .max_by_key(|(_, dismiss)| {
+                                dismiss.open_order
+                            })
                             .map(|(root, dismiss)| {
                                 (root, dismiss.run)
                             })
@@ -172,8 +174,9 @@ where
         } = self;
         let window_margin = cx.theme().menu_margin();
         let opened = {
-            let mut opened =
-                cx.world.get_resource_or_insert_with(Opened::default);
+            let mut opened = cx
+                .world
+                .get_resource_or_insert_with(OpenCount::default);
             opened.0 += 1;
             opened.0
         };
@@ -183,9 +186,9 @@ where
                     Pickable::default(),
                     PopupBackdrop,
                     Scope(POPUP),
-                    Dismisses {
+                    DismissHandler {
                         run: on_dismiss,
-                        opened,
+                        open_order: opened,
                     },
                 ))
                 .z(Some(MENU_Z - 1)),
@@ -258,7 +261,7 @@ mod tests {
     #[derive(Resource, Default)]
     struct Dismissed(u32);
 
-    fn kids(app: &App, node: Entity) -> Vec<Entity> {
+    fn children(app: &App, node: Entity) -> Vec<Entity> {
         app.world().get::<Children>(node).unwrap().iter().collect()
     }
 
@@ -281,16 +284,16 @@ mod tests {
                     world.resource_mut::<Dismissed>().0 += 1;
                 }),
         );
-        let anchor = kids(app, root)[0];
-        (root, kids(app, anchor)[0])
+        let anchor = children(app, root)[0];
+        (root, children(app, anchor)[0])
     }
 
     #[test]
-    fn the_surface_hangs_off_its_anchor() {
+    fn the_anchor_is_positioned_at_the_given_rect() {
         let mut app = tests::app();
         let (root, _) = mounted(&mut app);
 
-        let anchor = kids(&app, root)[0];
+        let anchor = children(&app, root)[0];
         let ui = app.world().get::<Node>(anchor).unwrap();
         assert_eq!((ui.left, ui.top), (px(10.0), px(20.0)));
         assert_eq!((ui.width, ui.height), (px(30.0), px(24.0)));

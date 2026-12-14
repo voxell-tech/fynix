@@ -100,7 +100,7 @@ impl<W> VisualMut<'_, W> {
     }
 
     /// Sets each prop left unset to its value in `below`.
-    pub fn fill(&mut self, below: Visual<W>) {
+    pub fn fill_unset(&mut self, below: Visual<W>) {
         let Visual { opacity, scale } = below;
         let unset = |prop: &mut Prop<W, f32>, below| {
             if prop.is_unset() {

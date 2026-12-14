@@ -100,13 +100,13 @@ struct Leaving {
 /// A built view's root, kept while it animates in: it waits for the
 /// views that left in its place, then its space expands, then it is
 /// released and its elements transition from their entering state.
-struct Arriving<N> {
+struct Entering<N> {
     curve: Curve,
     elapsed: Duration,
     /// The roots whose leaving it waits for.
     after: Vec<N>,
     /// Whether a layout has had the chance to run since it was held.
-    settled: bool,
+    laid_out: bool,
     expanding: bool,
 }
 
@@ -148,7 +148,7 @@ pub struct Mounted<B: Backend, T> {
     /// The roots of dropped views still animating out.
     leaving: HashMap<B::Node, Leaving>,
     /// The roots of built views still animating in.
-    arriving: HashMap<B::Node, Arriving<B::Node>>,
+    entering: HashMap<B::Node, Entering<B::Node>>,
     /// What each node runs whenever a bound value changes, in the
     /// order they were registered.
     effects: HashMap<B::Node, Vec<EffectFn<B>>>,
@@ -170,7 +170,7 @@ impl<B: Backend, T> Default for Mounted<B, T> {
             hooks: HashMap::new(),
             readers: HashMap::new(),
             leaving: HashMap::new(),
-            arriving: HashMap::new(),
+            entering: HashMap::new(),
             effects: HashMap::new(),
             slots: BTreeMap::new(),
             containers: HashMap::new(),
@@ -187,7 +187,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         world: &mut B::World,
         node: B::Node,
         mut element: E,
-        shown: E::Shown,
+        shown: E::Slots,
         mut live: Live<B, E>,
     ) {
         if self.kinds.insert(TypeId::of::<E>()) {
@@ -205,7 +205,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         // write already covers.
         element.changed(world);
         live.changed::<T>(world);
-        for on in live.read_on(node) {
+        for on in live.other_state_nodes(node) {
             let readers = self.readers.entry(on).or_default();
             if !readers.contains(&node) {
                 readers.push(node);
@@ -219,7 +219,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
                 element,
                 live,
                 shown,
-                moving: false,
+                animating: false,
                 dirty: false,
                 marker: PhantomData,
             },
@@ -277,12 +277,12 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         }
         self.readers.remove(&node);
         self.leaving.remove(&node);
-        self.arriving.remove(&node);
+        self.entering.remove(&node);
         self.effects.remove(&node);
         if let Some(id) = self.containers.remove(&node) {
             let mut groups = vec![id];
             if let Some(slot) = self.slots.remove(&id) {
-                self.forget(slot, &mut groups);
+                self.release_slot(slot, &mut groups);
             }
             for group in groups {
                 self.drop_group(group);
@@ -299,10 +299,10 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         node: B::Node,
         curve: Option<Curve>,
     ) -> bool {
-        let arriving = self.arriving.remove(&node);
+        let arriving = self.entering.remove(&node);
         // A view still held was never visible.
-        let seen = arriving.as_ref().is_none_or(|a| a.expanding);
-        let Some(curve) = curve.filter(|_| seen) else {
+        let visible = arriving.as_ref().is_none_or(|a| a.expanding);
+        let Some(curve) = curve.filter(|_| visible) else {
             B::despawn(world, node);
             return false;
         };
@@ -347,13 +347,13 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
             return;
         };
         B::hold(world, node);
-        self.arriving.insert(
+        self.entering.insert(
             node,
-            Arriving {
+            Entering {
                 curve,
                 elapsed: Duration::ZERO,
                 after: after.to_vec(),
-                settled: false,
+                laid_out: false,
                 expanding: false,
             },
         );
@@ -361,7 +361,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
 
     /// Whether `node` is the root of a view still animating in.
     pub fn is_entering(&self, node: B::Node) -> bool {
-        self.arriving.contains_key(&node)
+        self.entering.contains_key(&node)
     }
 
     /// Advances every leaving view by `tick`.
@@ -399,9 +399,9 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
     }
 
     /// Advances every view animating in by `tick`.
-    fn update_arriving(&mut self, world: &mut B::World, tick: Tick) {
+    fn update_entering(&mut self, world: &mut B::World, tick: Tick) {
         let leaving = &self.leaving;
-        self.arriving.retain(|&node, arriving| {
+        self.entering.retain(|&node, arriving| {
             if tick.reduced_motion {
                 B::release(world, node);
                 return false;
@@ -409,7 +409,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
             if !arriving.expanding {
                 // The first tick is the one that built it, before any
                 // layout could run.
-                if !core::mem::replace(&mut arriving.settled, true)
+                if !core::mem::replace(&mut arriving.laid_out, true)
                     || arriving
                         .after
                         .iter()
@@ -466,9 +466,9 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
     /// Drops every structural view built in `group`, and in the
     /// groups those made.
     pub(crate) fn drop_group(&mut self, group: Group) {
-        let mut dead = vec![group];
+        let mut to_drop = vec![group];
         let mut next = 0;
-        while let Some(&group) = dead.get(next) {
+        while let Some(&group) = to_drop.get(next) {
             next += 1;
             let built = self
                 .slots
@@ -478,16 +478,16 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
                 .collect::<Vec<_>>();
             for id in built {
                 if let Some(slot) = self.slots.remove(&id) {
-                    self.forget(slot, &mut dead);
+                    self.release_slot(slot, &mut to_drop);
                 }
-                dead.push(id);
+                to_drop.push(id);
             }
         }
     }
 
     /// Releases what `slot` holds, and adds the groups it built
     /// views in to `dead`, for those to be dropped too.
-    fn forget(
+    fn release_slot(
         &mut self,
         mut slot: Slot<B, T>,
         dead: &mut Vec<Group>,
@@ -534,15 +534,15 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         theme: &T,
         tick: Tick,
     ) -> bool {
-        let mut moving = false;
+        let mut animating = false;
         for update in &self.updates {
-            moving |= update(&mut self.table, world, theme, tick);
+            animating |= update(&mut self.table, world, theme, tick);
         }
         self.update_leaving(world, tick);
-        self.update_arriving(world, tick);
-        moving
+        self.update_entering(world, tick);
+        animating
             || !self.leaving.is_empty()
-            || !self.arriving.is_empty()
+            || !self.entering.is_empty()
     }
 
     /// The rules stored for the scopes and captures alive.
@@ -569,9 +569,9 @@ struct Mount<B: Backend, T, E: Element<B, T>> {
     live: Live<B, E>,
     /// Each prop's value as written, and the value it is
     /// transitioning to.
-    shown: E::Shown,
+    shown: E::Slots,
     /// Whether any prop is still transitioning.
-    moving: bool,
+    animating: bool,
     /// Whether to re-read at the next update whatever the checks
     /// return.
     dirty: bool,
@@ -584,12 +584,12 @@ fn update_kind<B: Backend, T: 'static, E: Element<B, T>>(
     theme: &T,
     tick: Tick,
 ) -> bool {
-    let mut moving = false;
+    let mut animating = false;
     for (&node, mount) in table.iter_mut::<Mount<B, T, E>>() {
         mount.update(world, node, theme, tick);
-        moving |= mount.moving;
+        animating |= mount.animating;
     }
-    moving
+    animating
 }
 
 fn mark<B: Backend, T: 'static, E: Element<B, T>>(
@@ -627,10 +627,10 @@ impl<B: Backend, T, E: Element<B, T>> Mount<B, T, E> {
                 layered => layered,
             };
         }
-        if dirty == 0 && !self.moving {
+        if dirty == 0 && !self.animating {
             return;
         }
-        self.moving = self.live.update(
+        self.animating = self.live.update(
             &mut self.element,
             &mut self.shown,
             dirty,

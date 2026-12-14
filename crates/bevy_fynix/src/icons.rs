@@ -23,7 +23,7 @@ pub type Lines = &'static [&'static [(f32, f32)]];
 /// Pixels per unit of the 16 unit square an icon is drawn in.
 const SCALE: f32 = 4.0;
 /// The pen's width, in units.
-const PEN: f32 = 1.5;
+const STROKE_WIDTH: f32 = 1.5;
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(PreStartup, draw);
@@ -66,12 +66,13 @@ pub fn line_icon(lines: Lines) -> Image {
     for y in 0..side {
         for x in 0..side {
             let at = (Vec2::new(x as f32, y as f32) + 0.5) / SCALE;
-            let near = segments
+            let min_distance = segments
                 .iter()
                 .map(|&(a, b)| distance(at, a, b))
                 .fold(f32::INFINITY, f32::min);
-            let ink = (PEN / 2.0 - near) * SCALE + 0.5;
-            let alpha = (ink.clamp(0.0, 1.0) * 255.0) as u8;
+            let coverage =
+                (STROKE_WIDTH / 2.0 - min_distance) * SCALE + 0.5;
+            let alpha = (coverage.clamp(0.0, 1.0) * 255.0) as u8;
             data.extend([255, 255, 255, alpha]);
         }
     }

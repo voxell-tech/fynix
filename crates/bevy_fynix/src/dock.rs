@@ -90,11 +90,11 @@ impl<T: DockTokens> Plugin for DockPlugin<T> {
             .add_observer(drag::end)
             .add_systems(Update, tabs::show_close);
         // Once, whatever the number of themes.
-        let known = app
+        let registered = app
             .world()
             .get_resource::<CommandList>()
             .is_some_and(|list| list.get(drag::CANCEL.id).is_some());
-        if !known {
+        if !registered {
             app.add_scope(drag::DRAG).add_command(
                 drag::CANCEL,
                 &[Chord::key(KeyCode::Escape)],
@@ -172,7 +172,7 @@ mod tests {
 
     use super::tabs::AddButton;
     use super::*;
-    use crate::tests::{self, Plain, kids};
+    use crate::tests::{self, Plain, children};
     use crate::tokens::{SurfaceTokens, TextTokens, Tone};
     use crate::views::{Open, label};
     use crate::{Dragging, mount};
@@ -222,7 +222,7 @@ mod tests {
         let mut all = vec![node];
         let mut next = 0;
         while next < all.len() {
-            all.extend(kids(app, all[next]));
+            all.extend(children(app, all[next]));
             next += 1;
         }
         all
@@ -275,14 +275,14 @@ mod tests {
 
     /// The panes of the content container of `area`, in order.
     fn contents(app: &App, area: Entity) -> Vec<Entity> {
-        let [_, container] = kids(app, area)[..] else {
+        let [_, container] = children(app, area)[..] else {
             panic!("a bar and the contents");
         };
-        kids(app, container)
+        children(app, container)
     }
 
     /// Updates until what animates out is despawned.
-    fn settle(app: &mut App) {
+    fn finish_animations(app: &mut App) {
         for _ in 0..6 {
             app.update();
         }
@@ -293,15 +293,15 @@ mod tests {
         let (mut app, left, right) = app();
         let root = find::<DockRoot>(&mut app)[0].0;
 
-        let [layout] = kids(&app, root)[..] else {
+        let [layout] = children(&app, root)[..] else {
             panic!("the layout");
         };
-        let [split] = kids(&app, layout)[..] else {
+        let [split] = children(&app, layout)[..] else {
             panic!("one split");
         };
         let ui = app.world().get::<Node>(split).unwrap();
         assert_eq!(ui.flex_direction, FlexDirection::Row);
-        let [first, _, second] = kids(&app, split)[..] else {
+        let [first, _, second] = children(&app, split)[..] else {
             panic!("two panes and a handle");
         };
         assert_eq!(width(&app, first), Val::Percent(50.0));
@@ -309,8 +309,8 @@ mod tests {
 
         let left_area = area_of(&mut app, left);
         let right_area = area_of(&mut app, right);
-        assert_eq!(kids(&app, first), [left_area]);
-        assert_eq!(kids(&app, second), [right_area]);
+        assert_eq!(children(&app, first), [left_area]);
+        assert_eq!(children(&app, second), [right_area]);
         assert_eq!(contents(&app, left_area).len(), 2);
         assert_eq!(contents(&app, right_area).len(), 1);
         assert_eq!(
@@ -335,7 +335,11 @@ mod tests {
         app.update();
 
         let area = area_of(&mut app, left);
-        assert_eq!(kids(&app, area).len(), 1, "only the contents");
+        assert_eq!(
+            children(&app, area).len(),
+            1,
+            "only the contents"
+        );
         assert!(texts(&app, area).iter().all(|text| text != "+"));
     }
 
@@ -359,7 +363,7 @@ mod tests {
             .find(|(_, handle)| handle.split == inner)
             .map(|(entity, _)| entity)
             .unwrap();
-        let [first, _, second] = kids(
+        let [first, _, second] = children(
             &app,
             app.world().get::<ChildOf>(handle).unwrap().parent(),
         )[..] else {
@@ -409,14 +413,14 @@ mod tests {
         let right_area = area_of(&mut app, right);
         let right_before = subtree(&app, right_area);
         let left_before = subtree(&app, left_area);
-        let whole = subtree(&app, root);
+        let root_before = subtree(&app, root);
 
         let added = app
             .world_mut()
             .resource_mut::<DockTree>()
             .add_tab(left, "extra")
             .unwrap();
-        settle(&mut app);
+        finish_animations(&mut app);
 
         assert_eq!(subtree(&app, right_area), right_before);
         let left_now = subtree(&app, left_area);
@@ -429,10 +433,10 @@ mod tests {
             texts(&app, left_area).contains(&"extra body".into())
         );
         let after = subtree(&app, root);
-        assert!(whole.iter().all(|node| after.contains(node)));
+        assert!(root_before.iter().all(|node| after.contains(node)));
 
         app.world_mut().resource_mut::<DockTree>().remove_tab(added);
-        settle(&mut app);
+        finish_animations(&mut app);
 
         assert_eq!(subtree(&app, right_area), right_before);
         assert_eq!(subtree(&app, left_area), left_before);
@@ -470,7 +474,7 @@ mod tests {
             app.world().get::<ChildOf>(cross).unwrap().parent();
 
         app.world_mut().trigger(Activate { entity: close });
-        settle(&mut app);
+        finish_animations(&mut app);
 
         let remaining = app
             .world()
@@ -509,16 +513,16 @@ mod tests {
         let [(one, _), (two, _), ..] = tabs[..] else {
             panic!("two tabs");
         };
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(visibility(&app, one), Visibility::Hidden);
 
         tests::hover(&mut app, one, true);
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(visibility(&app, one), Visibility::Inherited);
         assert_eq!(visibility(&app, two), Visibility::Hidden);
 
         tests::hover(&mut app, one, false);
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(visibility(&app, one), Visibility::Hidden);
     }
 
@@ -557,14 +561,14 @@ mod tests {
         assert!(marked(&app, one) && !marked(&app, two));
         // Lit from the first write, not from the next update.
         assert_eq!(fill(&app, one), Color::srgb(0.2, 0.2, 0.2));
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(fill(&app, one), Color::srgb(0.2, 0.2, 0.2));
         assert_eq!(fill(&app, two).alpha(), 0.0);
 
         app.world_mut()
             .resource_mut::<DockTree>()
             .set_active(left, tab_ids[1]);
-        settle(&mut app);
+        finish_animations(&mut app);
 
         assert!(!marked(&app, one) && marked(&app, two));
         assert_eq!(fill(&app, one).alpha(), 0.0);
@@ -575,8 +579,8 @@ mod tests {
     fn closing_the_last_tab_of_an_area_builds_the_layout_again() {
         let (mut app, left, right) = app();
         let root = find::<DockRoot>(&mut app)[0].0;
-        let layout = kids(&app, root)[0];
-        let before = kids(&app, layout);
+        let layout = children(&app, root)[0];
+        let before = children(&app, layout);
         let tab = app
             .world()
             .resource::<DockTree>()
@@ -586,9 +590,9 @@ mod tests {
             .id;
 
         app.world_mut().resource_mut::<DockTree>().remove_tab(tab);
-        settle(&mut app);
+        finish_animations(&mut app);
 
-        let after = kids(&app, layout);
+        let after = children(&app, layout);
         assert_eq!(after.len(), 1);
         assert_ne!(after, before, "a new layout without the split");
         assert!(
@@ -623,7 +627,7 @@ mod tests {
             source: button,
             action: MenuAction::Toggle,
         });
-        settle(app);
+        finish_animations(app);
         app.world().get::<ChildOf>(button).unwrap().parent()
     }
 
@@ -648,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    fn picking_a_row_adds_the_window_and_shuts_the_list() {
+    fn picking_a_row_adds_the_window_and_closes_the_list() {
         let (mut app, left, _) = app();
         let root = open_add(&mut app, left);
         let row = subtree(&app, root)
@@ -657,7 +661,7 @@ mod tests {
             .expect("a row");
 
         app.world_mut().trigger(Activate { entity: row });
-        settle(&mut app);
+        finish_animations(&mut app);
 
         let tree = app.world().resource::<DockTree>();
         assert!(tree.leaf(left).unwrap().has_window("extra"));
@@ -740,7 +744,7 @@ mod tests {
         app.update();
     }
 
-    fn lay(app: &mut App, node: Entity, rect: Rect) {
+    fn set_rect(app: &mut App, node: Entity, rect: Rect) {
         app.world_mut().entity_mut(node).insert((
             ComputedNode {
                 size: rect.size(),
@@ -755,20 +759,20 @@ mod tests {
     fn lay_out(app: &mut App, left: NodeId, right: NodeId) {
         for (leaf, x) in [(left, 0.0), (right, 200.0)] {
             let area = area_of(app, leaf);
-            lay(app, area, Rect::new(x, 0.0, x + 200.0, 200.0));
-            let bar = kids(app, area)[0];
-            lay(app, bar, Rect::new(x, 0.0, x + 200.0, 20.0));
-            let row = kids(app, bar)[0];
+            set_rect(app, area, Rect::new(x, 0.0, x + 200.0, 200.0));
+            let bar = children(app, area)[0];
+            set_rect(app, bar, Rect::new(x, 0.0, x + 200.0, 20.0));
+            let row = children(app, bar)[0];
             // The row is a scroll area: its thumbs are not tabs.
-            let tabs = kids(app, row)
+            let tabs = children(app, row)
                 .into_iter()
-                .filter(|&kid| {
-                    app.world().get::<DockTab>(kid).is_some()
+                .filter(|&child| {
+                    app.world().get::<DockTab>(child).is_some()
                 })
                 .collect::<Vec<_>>();
             for (index, tab) in tabs.into_iter().enumerate() {
                 let x = x + 62.0 * index as f32;
-                lay(app, tab, Rect::new(x, 0.0, x + 60.0, 20.0));
+                set_rect(app, tab, Rect::new(x, 0.0, x + 60.0, 20.0));
             }
         }
     }
@@ -816,18 +820,22 @@ mod tests {
             .map(|(entity, handle)| (entity, handle.split))
             .next()
             .unwrap();
-        let [first, _, second] = kids(
+        let [first, _, second] = children(
             &app,
             app.world().get::<ChildOf>(handle).unwrap().parent(),
         )[..] else {
             panic!("two panes and a handle");
         };
-        lay(&mut app, first, Rect::new(0.0, 0.0, 98.0, 100.0));
-        lay(&mut app, second, Rect::new(102.0, 0.0, 200.0, 100.0));
+        set_rect(&mut app, first, Rect::new(0.0, 0.0, 98.0, 100.0));
+        set_rect(
+            &mut app,
+            second,
+            Rect::new(102.0, 0.0, 200.0, 100.0),
+        );
 
         // A quarter of the 196px the panes share, past the handle's
         // own half, dragged by the wider strip that grabs it.
-        let strip = kids(&app, handle)[0];
+        let strip = children(&app, handle)[0];
         drag_to(&mut app, strip, Vec2::new(51.0, 50.0));
 
         let fraction = app
@@ -842,22 +850,24 @@ mod tests {
         assert!((percent_of(&app, first) - 25.0).abs() < 1e-3);
     }
 
-    fn forced(app: &App) -> Option<bevy::window::SystemCursorIcon> {
+    fn cursor_override(
+        app: &App,
+    ) -> Option<bevy::window::SystemCursorIcon> {
         app.world().resource::<OverrideCursor>().0
     }
 
     #[test]
-    fn a_handle_drag_holds_its_resize_cursor_until_it_ends() {
+    fn a_handle_drag_sets_the_resize_cursor_until_it_ends() {
         let (mut app, _, _) = app();
         let handle = find::<layout::SplitHandle>(&mut app)[0].0;
         let resize =
             *app.world().get::<crate::EntityCursor>(handle).unwrap();
 
         press(&mut app, handle, Vec2::ZERO);
-        assert_eq!(forced(&app), Some(resize.0));
+        assert_eq!(cursor_override(&app), Some(resize.0));
 
         release(&mut app, handle, Vec2::ZERO);
-        assert_eq!(forced(&app), None);
+        assert_eq!(cursor_override(&app), None);
     }
 
     fn fill_of(app: &App, node: Entity) -> Color {
@@ -865,34 +875,34 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_is_clear_until_hovered_or_dragged() {
+    fn a_handle_is_transparent_until_hovered_or_dragged() {
         let (mut app, _, _) = app();
         let handle = find::<layout::SplitHandle>(&mut app)[0].0;
         let accent = Plain::default().accent();
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(fill_of(&app, handle), Color::NONE);
         assert_eq!(
             width(&app, handle),
-            px(Plain::default().divider()),
+            px(Plain::default().divider_thickness()),
             "still to grab"
         );
 
         tests::hover(&mut app, handle, true);
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(fill_of(&app, handle), accent);
         tests::hover(&mut app, handle, false);
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(fill_of(&app, handle), Color::NONE);
 
         press(&mut app, handle, Vec2::ZERO);
         app.update();
         assert!(app.world().get::<Dragging>(handle).is_some());
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(fill_of(&app, handle), accent, "while dragged");
 
         release(&mut app, handle, Vec2::ZERO);
         assert!(app.world().get::<Dragging>(handle).is_none());
-        settle(&mut app);
+        finish_animations(&mut app);
         assert_eq!(fill_of(&app, handle), Color::NONE);
     }
 
@@ -902,13 +912,13 @@ mod tests {
             close: Some(Handle::default()),
             add: Some(Handle::default()),
         }));
-        let marks = app
+        let icons = app
             .world_mut()
             .query_filtered::<Entity, With<ImageNode>>()
             .iter(app.world())
             .collect::<Vec<_>>();
-        assert_eq!(marks.len(), 5, "three crosses and two pluses");
-        settle(&mut app);
+        assert_eq!(icons.len(), 5, "three crosses and two pluses");
+        finish_animations(&mut app);
         let all = find::<DockRoot>(&mut app)[0].0;
         let text = texts(&app, all);
         assert!(text.iter().all(|text| text != "x" && text != "+"));
@@ -918,51 +928,51 @@ mod tests {
         };
         let dim = Plain::default().tone(Tone::Dim);
         let body = Plain::default().tone(Tone::Body);
-        let hot = [Tone::Critical, Tone::Accent];
+        let hover_tones = [Tone::Critical, Tone::Accent];
         let mut dims = 0;
-        for mark in marks {
+        for icon in icons {
             let button =
-                app.world().get::<ChildOf>(mark).unwrap().parent();
+                app.world().get::<ChildOf>(icon).unwrap().parent();
             // The cross of an active tab is lit with the rest of it,
             // and a plus rests in the body tone.
-            let rest = tint(&app, mark);
+            let rest = tint(&app, icon);
             assert!(rest == dim || rest == body);
             dims += usize::from(rest == dim);
             tests::hover(&mut app, button, true);
-            settle(&mut app);
+            finish_animations(&mut app);
             assert_eq!(fill_of(&app, button), Color::NONE);
-            let lit = tint(&app, mark);
+            let hovered_tint = tint(&app, icon);
             assert!(
-                hot.iter()
-                    .any(|&tone| lit == Plain::default().tone(tone))
+                hover_tones.iter().any(|&tone| hovered_tint
+                    == Plain::default().tone(tone))
             );
             tests::hover(&mut app, button, false);
-            settle(&mut app);
-            assert_eq!(tint(&app, mark), rest);
+            finish_animations(&mut app);
+            assert_eq!(tint(&app, icon), rest);
         }
         assert_eq!(dims, 1, "the inactive cross");
     }
 
     #[test]
-    fn a_tab_drag_holds_the_grabbing_cursor_until_it_ends() {
+    fn a_tab_drag_sets_the_grabbing_cursor_until_it_ends() {
         let (mut app, left, right) = app();
         lay_out(&mut app, left, right);
         let one = tab_node(&mut app, left, 0);
 
         press(&mut app, one, Vec2::new(10.0, 10.0));
-        assert_eq!(forced(&app), None, "not yet a drag");
+        assert_eq!(cursor_override(&app), None, "not yet a drag");
         drag_to(&mut app, one, Vec2::new(230.0, 10.0));
         assert_eq!(
-            forced(&app),
+            cursor_override(&app),
             Some(bevy::window::SystemCursorIcon::Grabbing)
         );
 
         release(&mut app, one, Vec2::new(230.0, 10.0));
-        assert_eq!(forced(&app), None);
+        assert_eq!(cursor_override(&app), None);
     }
 
     #[test]
-    fn cancelling_a_tab_drag_lets_go_of_the_cursor() {
+    fn cancelling_a_tab_drag_releases_the_cursor() {
         let (mut app, left, right) = app();
         lay_out(&mut app, left, right);
         tests::keyboard(&mut app);
@@ -972,7 +982,7 @@ mod tests {
 
         tests::key_down(&mut app, KeyCode::Escape, Key::Escape);
 
-        assert_eq!(forced(&app), None);
+        assert_eq!(cursor_override(&app), None);
     }
 
     #[test]
@@ -994,7 +1004,8 @@ mod tests {
     }
 
     #[test]
-    fn dragging_a_tab_shows_a_ghost_and_a_hint_and_hides_the_tab() {
+    fn dragging_a_tab_shows_a_ghost_and_an_indicator_and_hides_the_tab()
+     {
         let (mut app, left, right) = app();
         lay_out(&mut app, left, right);
         let one = tab_node(&mut app, left, 0);
@@ -1005,7 +1016,7 @@ mod tests {
 
         let DockDrag::Dragging {
             ghost,
-            hint,
+            indicator,
             target,
             ..
         } = *app.world().resource::<DockDrag>()
@@ -1022,9 +1033,10 @@ mod tests {
         let ghost_ui = app.world().get::<Node>(ghost).unwrap();
         assert_eq!(ghost_ui.left, px(231.0 - 40.0));
         assert_eq!(texts(&app, ghost), ["One"]);
-        let hint_ui = app.world().get::<Node>(hint.unwrap()).unwrap();
-        assert_eq!(hint_ui.left, px(230.0));
-        assert_eq!(hint_ui.width, px(30.0));
+        let indicator_ui =
+            app.world().get::<Node>(indicator.unwrap()).unwrap();
+        assert_eq!(indicator_ui.left, px(230.0));
+        assert_eq!(indicator_ui.width, px(30.0));
         assert_eq!(
             app.world().get::<Visibility>(one),
             Some(&Visibility::Hidden)
@@ -1041,7 +1053,7 @@ mod tests {
         drag_to(&mut app, one, Vec2::new(210.0, 10.0));
         drag_to(&mut app, one, Vec2::new(215.0, 10.0));
         release(&mut app, one, Vec2::new(215.0, 10.0));
-        settle(&mut app);
+        finish_animations(&mut app);
 
         assert_eq!(windows(&app, left), ["two"]);
         assert_eq!(windows(&app, right), ["one", "three"]);
@@ -1064,7 +1076,7 @@ mod tests {
         drag_to(&mut app, one, Vec2::new(115.0, 10.0));
         drag_to(&mut app, one, Vec2::new(118.0, 10.0));
         release(&mut app, one, Vec2::new(118.0, 10.0));
-        settle(&mut app);
+        finish_animations(&mut app);
 
         assert_eq!(windows(&app, left), ["two", "one"]);
     }
@@ -1087,7 +1099,7 @@ mod tests {
         drag_to(&mut app, two, Vec2::new(390.0, 100.0));
         drag_to(&mut app, two, Vec2::new(392.0, 100.0));
         release(&mut app, two, Vec2::new(392.0, 100.0));
-        settle(&mut app);
+        finish_animations(&mut app);
 
         let tree = app.world().resource::<DockTree>();
         assert_ne!(tree.shape(), before);
@@ -1109,12 +1121,13 @@ mod tests {
         drag_to(&mut app, one, Vec2::new(100.0, 100.0));
         drag_to(&mut app, one, Vec2::new(101.0, 100.0));
 
-        let DockDrag::Dragging { hint, target, .. } =
-            *app.world().resource::<DockDrag>()
+        let DockDrag::Dragging {
+            indicator, target, ..
+        } = *app.world().resource::<DockDrag>()
         else {
             panic!("dragging");
         };
-        assert_eq!((hint, target), (None, None));
+        assert_eq!((indicator, target), (None, None));
         release(&mut app, one, Vec2::new(101.0, 100.0));
         assert_eq!(windows(&app, left), ["one", "two"]);
     }
@@ -1129,8 +1142,9 @@ mod tests {
         press(&mut app, one, Vec2::new(10.0, 10.0));
         drag_to(&mut app, one, Vec2::new(230.0, 10.0));
         drag_to(&mut app, one, Vec2::new(231.0, 10.0));
-        let DockDrag::Dragging { ghost, hint, .. } =
-            *app.world().resource::<DockDrag>()
+        let DockDrag::Dragging {
+            ghost, indicator, ..
+        } = *app.world().resource::<DockDrag>()
         else {
             panic!("dragging");
         };
@@ -1143,7 +1157,7 @@ mod tests {
             DockDrag::Idle
         ));
         assert!(app.world().get_entity(ghost).is_err());
-        assert!(app.world().get_entity(hint.unwrap()).is_err());
+        assert!(app.world().get_entity(indicator.unwrap()).is_err());
         assert_eq!(
             app.world().get::<Visibility>(one),
             Some(&Visibility::Inherited)

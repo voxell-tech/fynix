@@ -62,7 +62,9 @@ pub fn scene() -> AnyView<Bevy, Monokai> {
 
 /// A row that highlights its label and icon under the pointer, over
 /// the theme's curve.
-fn lit(view: impl View<Bevy, Monokai>) -> impl View<Bevy, Monokai> {
+fn highlight_on_hover(
+    view: impl View<Bevy, Monokai>,
+) -> impl View<Bevy, Monokai> {
     view.when::<Hovered, _>(|cx: &mut Build| {
         cx.set::<Label>(|label, _| label.tone(Tone::Accent));
         cx.set::<Icon>(|icon, _| icon.tone(Tone::Accent));
@@ -71,7 +73,7 @@ fn lit(view: impl View<Bevy, Monokai>) -> impl View<Bevy, Monokai> {
 }
 
 fn asset(path: &'static str) -> AnyView<Bevy, Monokai> {
-    lit(label(path).tone(Tone::Dim))
+    highlight_on_hover(label(path).tone(Tone::Dim))
         .context_menu(move || {
             (menu_item(label("Add as a layer"))
                 .on_activate(commands::run(commands::NEW_LAYER)),)
@@ -80,23 +82,28 @@ fn asset(path: &'static str) -> AnyView<Bevy, Monokai> {
 }
 
 fn layer(id: u32) -> impl View<Bevy, Monokai> {
-    lit(row((
-        icon(icons::LAYER).size(12.0).tone(Tone::Dim),
-        label(format!("Layer {id}")),
-    ))
-    .gap(8.0)
-    .align(AlignItems::Center)
-    .padding(UiRect::vertical(px(2.0))))
+    highlight_on_hover(
+        row((
+            icon(icons::LAYER).size(12.0).tone(Tone::Dim),
+            label(format!("Layer {id}")),
+        ))
+        .gap(8.0)
+        .align(AlignItems::Center)
+        .padding(UiRect::vertical(px(2.0))),
+    )
     .context_menu(move || {
         (
             menu_item(label("Duplicate"))
                 .on_activate(move |world| duplicate(world, id)),
             submenu(label("Move"), move || {
                 (
-                    menu_item(label("To the top"))
-                        .on_activate(move |world| to(world, id, 0)),
+                    menu_item(label("To the top")).on_activate(
+                        move |world| move_layer(world, id, 0),
+                    ),
                     menu_item(label("To the bottom")).on_activate(
-                        move |world| to(world, id, usize::MAX),
+                        move |world| {
+                            move_layer(world, id, usize::MAX)
+                        },
                     ),
                 )
             }),
@@ -110,14 +117,14 @@ fn duplicate(world: &mut World, id: u32) {
     let mut layers = world.resource_mut::<Layers>();
     let copy = layers.next;
     layers.next += 1;
-    let at = layers.ids.iter().position(|&each| each == id);
+    let at = layers.ids.iter().position(|&layer| layer == id);
     layers.ids.insert(at.map_or(0, |at| at + 1), copy);
 }
 
 /// Moves the layer `id` to `at`, or to the bottom past the end.
-fn to(world: &mut World, id: u32, at: usize) {
+fn move_layer(world: &mut World, id: u32, at: usize) {
     let mut layers = world.resource_mut::<Layers>();
-    layers.ids.retain(|&each| each != id);
+    layers.ids.retain(|&layer| layer != id);
     let at = at.min(layers.ids.len());
     layers.ids.insert(at, id);
 }
@@ -126,5 +133,5 @@ fn delete(world: &mut World, id: u32) {
     world
         .resource_mut::<Layers>()
         .ids
-        .retain(|&each| each != id);
+        .retain(|&layer| layer != id);
 }

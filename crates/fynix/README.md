@@ -236,8 +236,8 @@ fn main() {
 }
 ```
 
-Add `.transition(pick)` to a view and its changes animate over the
-`Curve` that `pick` takes from the theme: a token like
+Add `.transition(curve)` to a view and its changes animate over the
+`Curve` that `curve` takes from the theme: a token like
 `T::interact`, or any `|theme: &Warm| ..`. Fynix names no kinds of
 movement itself. A theme gives whatever curves its views ask for.
 

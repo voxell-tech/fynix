@@ -16,8 +16,9 @@ impl Interpolation<BevyMarker> for Color {
     fn interp(a: &Self, b: &Self, t: f32) -> Self {
         let (a, b) = (Oklaba::from(*a), Oklaba::from(*b));
         let alpha = a.alpha + (b.alpha - a.alpha) * t;
-        let share = if alpha > 0.0 { b.alpha * t / alpha } else { t };
-        a.mix(&b, share).with_alpha(alpha).into()
+        let mix_factor =
+            if alpha > 0.0 { b.alpha * t / alpha } else { t };
+        a.mix(&b, mix_factor).with_alpha(alpha).into()
     }
 }
 
@@ -43,13 +44,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_colour_fading_from_clear_keeps_its_hue() {
+    fn a_colour_fading_from_transparent_keeps_its_hue() {
         let cream = Color::srgb(0.9, 0.8, 0.6);
 
         let half = blend_color(&Color::NONE, &cream, 0.5);
 
-        let off = half.to_srgba().to_vec4()
+        let diff = half.to_srgba().to_vec4()
             - cream.with_alpha(0.5).to_srgba().to_vec4();
-        assert!(off.abs().max_element() < 1e-4, "{half:?}");
+        assert!(diff.abs().max_element() < 1e-4, "{half:?}");
     }
 }

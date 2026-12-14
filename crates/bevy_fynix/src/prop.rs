@@ -73,19 +73,19 @@ pub fn every_frame()
 struct Seen {
     tick: Option<Tick>,
     /// Whether a write could still be recorded with `tick`.
-    open: bool,
+    same_tick: bool,
 }
 
 impl Seen {
     /// Whether `tick` differs from the one recorded before, and
     /// records it. `None` is an absent source.
     fn fires(&mut self, world: &World, tick: Option<Tick>) -> bool {
-        let fires = self.open || self.tick != tick;
+        let fires = self.same_tick || self.tick != tick;
         self.tick = tick;
         // A write made without a system running in between is
         // assigned the same tick as the one recorded, and would go
         // undetected.
-        self.open = tick == Some(world.read_change_tick());
+        self.same_tick = tick == Some(world.read_change_tick());
         fires
     }
 }
@@ -162,8 +162,8 @@ impl<T: 'static> Binding<T> {
         let Self { value, write } = self;
         Binding {
             value: value.map(to),
-            write: Box::new(move |world, asked| {
-                write(world, from(asked))
+            write: Box::new(move |world, requested| {
+                write(world, from(requested))
             }),
         }
     }

@@ -50,7 +50,7 @@ pub(crate) fn tab(
     {
         return;
     }
-    let mods = keys.as_deref().map_or(Mods::NONE, Mods::held);
+    let mods = keys.as_deref().map_or(Mods::NONE, Mods::pressed);
     if mods != Mods::NONE && mods != Mods::SHIFT {
         return;
     }
@@ -61,14 +61,14 @@ pub(crate) fn tab(
         return;
     };
     // Nothing in a group under something hidden is on screen.
-    let shown = parents.iter_ancestors(group).all(|above| {
-        stops.get(above).is_ok_and(|(_, ui, visible, _)| {
+    let visible = parents.iter_ancestors(group).all(|ancestor| {
+        stops.get(ancestor).is_ok_and(|(_, ui, visible, _)| {
             !ui.is_some_and(|ui| ui.display == Display::None)
                 && visible != Some(&Visibility::Hidden)
         })
     });
     let mut found = Vec::new();
-    gather(group, shown, &groups, &stops, &mut found);
+    collect_focusable(group, visible, &groups, &stops, &mut found);
     let Some(at) =
         found.iter().position(|&(node, _)| node == focused)
     else {
@@ -87,12 +87,12 @@ pub(crate) fn tab(
 }
 
 /// The nodes under `node` that accept the focus, in tree order, each
-/// with whether it is on screen: `shown`, and neither it nor anything
-/// over it out of the layout or hidden. A group of its own is
-/// skipped.
-fn gather(
+/// with whether it is on screen: `ancestors_visible`, and neither it
+/// nor anything over it out of the layout or hidden. A group of its
+/// own is skipped.
+fn collect_focusable(
     node: Entity,
-    shown: bool,
+    ancestors_visible: bool,
     groups: &Query<(), With<TabGroup>>,
     stops: &Query<Stop>,
     found: &mut Vec<(Entity, bool)>,
@@ -100,15 +100,21 @@ fn gather(
     let Ok((index, ui, visible, children)) = stops.get(node) else {
         return;
     };
-    let shown = shown
+    let node_visible = ancestors_visible
         && !ui.is_some_and(|ui| ui.display == Display::None)
         && visible != Some(&Visibility::Hidden);
     if index.is_some_and(|index| index.0 >= 0) {
-        found.push((node, shown));
+        found.push((node, node_visible));
     }
     for &child in children.into_iter().flatten() {
         if !groups.contains(child) {
-            gather(child, shown, groups, stops, found);
+            collect_focusable(
+                child,
+                node_visible,
+                groups,
+                stops,
+                found,
+            );
         }
     }
 }
@@ -120,7 +126,7 @@ mod tests {
 
     use super::*;
     use crate::mount;
-    use crate::tests::{self, Plain, kids};
+    use crate::tests::{self, Plain, children};
     use crate::views::{BehaviorExt, FrameProps, column, frame};
 
     #[test]
@@ -137,7 +143,7 @@ mod tests {
             )),
         );
         app.update();
-        let [first, _, last] = kids(&app, root)[..] else {
+        let [first, _, last] = children(&app, root)[..] else {
             panic!("three children");
         };
         let focused =
@@ -190,7 +196,7 @@ mod tests {
             column((field(), field())),
         );
         app.update();
-        let first = kids(&app, root)[0];
+        let first = children(&app, root)[0];
         app.world_mut()
             .resource_mut::<InputFocus>()
             .set(first, FocusCause::Navigated);

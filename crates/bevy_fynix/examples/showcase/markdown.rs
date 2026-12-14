@@ -8,7 +8,7 @@ use bevy::color::Color;
 use bevy::text::{FontStyle, FontWeight};
 use bevy::ui::px;
 use bevy_fynix::views::{
-    FrameProps, Look, Mark, MarkKind, Piece, rich_field,
+    FrameProps, Mark, MarkKind, Piece, SpanStyle, rich_field,
 };
 use bevy_fynix::{Bevy, View};
 
@@ -31,14 +31,14 @@ pub fn markdown() -> impl View<Bevy, Monokai> {
         .width(px(420.0))
 }
 
-fn hidden(range: Range<usize>, shown_in: Range<usize>) -> Mark {
+fn hidden(range: Range<usize>, reveal_range: Range<usize>) -> Mark {
     Mark {
         range,
-        kind: MarkKind::Hidden { shown_in },
+        kind: MarkKind::Hidden { reveal_range },
     }
 }
 
-fn look(range: Range<usize>, look: Look) -> Mark {
+fn look(range: Range<usize>, look: SpanStyle) -> Mark {
     Mark {
         range,
         kind: MarkKind::Look(look),
@@ -56,19 +56,20 @@ fn marks(text: &str) -> Vec<Mark> {
             && rest.len() > 1
             && rest.starts_with(' ')
         {
-            let signs = start..start + hashes + 1;
-            marks.push(hidden(signs.clone(), signs.clone()));
+            let delimiters = start..start + hashes + 1;
+            marks
+                .push(hidden(delimiters.clone(), delimiters.clone()));
             marks.push(look(
-                signs.end..end,
-                Look {
+                delimiters.end..end,
+                SpanStyle {
                     size: Some(24.0 - 3.0 * hashes as f32),
                     weight: Some(FontWeight::BOLD),
-                    ..Look::default()
+                    ..SpanStyle::default()
                 },
             ));
         } else if line.len() > 2 && line.starts_with("> ") {
-            let signs = start..start + 2;
-            marks.push(hidden(signs.clone(), signs));
+            let delimiters = start..start + 2;
+            marks.push(hidden(delimiters.clone(), delimiters));
             marks.push(Mark {
                 range: start..end,
                 kind: MarkKind::Bar {
@@ -79,9 +80,9 @@ fn marks(text: &str) -> Vec<Mark> {
             });
             marks.push(look(
                 start..end,
-                Look {
+                SpanStyle {
                     color: Some(DIM),
-                    ..Look::default()
+                    ..SpanStyle::default()
                 },
             ));
         }
@@ -106,20 +107,20 @@ fn code(
             break;
         };
         let close = open + 1 + close;
-        let whole = open..close + 1;
+        let span = open..close + 1;
         if close > open + 1 {
-            marks.push(hidden(open..open + 1, whole.clone()));
+            marks.push(hidden(open..open + 1, span.clone()));
             marks.push(look(
                 open + 1..close,
-                Look {
+                SpanStyle {
                     background: Some(CODE),
-                    ..Look::default()
+                    ..SpanStyle::default()
                 },
             ));
-            marks.push(hidden(close..whole.end, whole.clone()));
+            marks.push(hidden(close..span.end, span.clone()));
         }
-        spans.push(whole.clone());
-        at = whole.end;
+        spans.push(span.clone());
+        at = span.end;
     }
     spans
 }
@@ -144,48 +145,50 @@ fn emphasis(
         text[at..].chars().next().is_some_and(char::is_alphanumeric)
     };
     // Each open run: its sign, where it starts, and how long it is.
-    let mut open = Vec::<(u8, usize, usize)>::new();
+    let mut delimiter_stack = Vec::<(u8, usize, usize)>::new();
     let mut at = line.start;
     // The code spans are in order, so the one that may contain `at`
     // only moves forward.
     let mut span = 0;
     while at < line.end {
-        let sign = bytes[at];
+        let delimiter = bytes[at];
         while code.get(span).is_some_and(|s| s.end <= at) {
             span += 1;
         }
-        if !matches!(sign, b'*' | b'_')
+        if !matches!(delimiter, b'*' | b'_')
             || code.get(span).is_some_and(|s| s.contains(&at))
         {
             at += 1;
             continue;
         }
         let mut end = at;
-        while end < line.end && bytes[end] == sign {
+        while end < line.end && bytes[end] == delimiter {
             end += 1;
         }
         let len = end - at;
-        let closes = open
+        let opener = delimiter_stack
             .iter()
-            .rposition(|(was, _, long)| *was == sign && *long == len)
-            .filter(|_| sign == b'*' || !word_after(end));
-        match closes {
+            .rposition(|(was, _, run_len)| {
+                *was == delimiter && *run_len == len
+            })
+            .filter(|_| delimiter == b'*' || !word_after(end));
+        match opener {
             Some(index) => {
-                let (_, start, _) = open[index];
-                open.truncate(index);
-                let whole = start..end;
+                let (_, start, _) = delimiter_stack[index];
+                delimiter_stack.truncate(index);
+                let full_span = start..end;
                 if at > start + len && len <= 3 {
                     marks.push(hidden(
                         start..start + len,
-                        whole.clone(),
+                        full_span.clone(),
                     ));
                     marks
                         .push(look(start + len..at, emphasized(len)));
-                    marks.push(hidden(at..end, whole));
+                    marks.push(hidden(at..end, full_span));
                 }
             }
-            None if sign == b'*' || !word_before(at) => {
-                open.push((sign, at, len));
+            None if delimiter == b'*' || !word_before(at) => {
+                delimiter_stack.push((delimiter, at, len));
             }
             None => {}
         }
@@ -193,10 +196,10 @@ fn emphasis(
     }
 }
 
-fn emphasized(signs: usize) -> Look {
-    Look {
-        weight: (signs >= 2).then_some(FontWeight::BOLD),
-        style: (signs != 2).then_some(FontStyle::Italic),
-        ..Look::default()
+fn emphasized(delimiter_count: usize) -> SpanStyle {
+    SpanStyle {
+        weight: (delimiter_count >= 2).then_some(FontWeight::BOLD),
+        style: (delimiter_count != 2).then_some(FontStyle::Italic),
+        ..SpanStyle::default()
     }
 }

@@ -20,7 +20,7 @@ use super::field::build_field;
 use super::frame::{Frame, FrameProps};
 use super::text_input::{
     Entry, NumberChange, NumberSpec, TextInput, call, focus,
-    is_editing, show,
+    is_editing, refresh_display,
 };
 use crate::cursor::{EntityCursor, OverrideCursor};
 use crate::prop::Binding;
@@ -39,7 +39,7 @@ const VISIBLE_WIDTH: f32 = 8.0;
 
 const DRAG_CURSOR: EntityCursor =
     EntityCursor(SystemCursorIcon::EwResize);
-const TYPE_CURSOR: EntityCursor =
+const TEXT_CURSOR: EntityCursor =
     EntityCursor(SystemCursorIcon::Text);
 
 /// A number a [`NumberField`] can edit. The field works on `f64`
@@ -63,7 +63,7 @@ pub trait Number: Copy + Send + Sync + 'static {
     fn from_f64(value: f64) -> Self;
 }
 
-macro_rules! whole_numbers {
+macro_rules! impl_integer_number {
     ($($int:ty),*) => {$(
         impl Number for $int {
             const INTEGER: bool = true;
@@ -83,7 +83,7 @@ macro_rules! whole_numbers {
     )*};
 }
 
-whole_numbers!(i32, i64, u32, u64, usize);
+impl_integer_number!(i32, i64, u32, u64, usize);
 
 impl Number for f64 {
     const INTEGER: bool = false;
@@ -247,8 +247,13 @@ fn start_typing(world: &mut World, root: Entity, input: Entity) {
 }
 
 /// Switches the field to input mode, where its text is pickable and
-/// the root shows the type cursor, or back to drag mode.
-fn typing(world: &mut World, root: Entity, input: Entity, on: bool) {
+/// the root shows the text cursor, or back to drag mode.
+fn set_input_mode(
+    world: &mut World,
+    root: Entity,
+    input: Entity,
+    on: bool,
+) {
     if let Ok(mut input) = world.get_entity_mut(input) {
         input.insert(if on {
             Pickable::default()
@@ -257,7 +262,7 @@ fn typing(world: &mut World, root: Entity, input: Entity, on: bool) {
         });
     }
     if let Ok(mut root) = world.get_entity_mut(root) {
-        root.insert(if on { TYPE_CURSOR } else { DRAG_CURSOR });
+        root.insert(if on { TEXT_CURSOR } else { DRAG_CURSOR });
     }
 }
 
@@ -285,14 +290,14 @@ where
             .observe(
                 move |_: On<FocusGained>, mut commands: Commands| {
                     commands.queue(move |world: &mut World| {
-                        typing(world, root, input, true);
+                        set_input_mode(world, root, input, true);
                     });
                 },
             )
             .observe(
                 move |_: On<FocusLost>, mut commands: Commands| {
                     commands.queue(move |world: &mut World| {
-                        typing(world, root, input, false);
+                        set_input_mode(world, root, input, false);
                     });
                 },
             );
@@ -336,7 +341,7 @@ where
                     });
                 },
             );
-        show(world, input);
+        refresh_display(world, input);
         root
     }
 }
@@ -392,12 +397,12 @@ mod tests {
 
         drag(&mut app, root, 10.0);
         assert_eq!(changes(&app), [10.0]);
-        assert_eq!(shown(&app, input), "10");
+        assert_eq!(displayed_text(&app, input), "10");
 
         drag(&mut app, root, 4.0);
         assert_eq!(changes(&app), [10.0, 7.0], "from where it began");
         assert_eq!(level(&app), 7.0);
-        assert_eq!(shown(&app, input), "7");
+        assert_eq!(displayed_text(&app, input), "7");
     }
 
     #[test]
@@ -421,29 +426,32 @@ mod tests {
         let input = input_of(&app, root);
 
         drag(&mut app, root, 10.0);
-        assert_eq!(shown(&app, input), "5");
+        assert_eq!(displayed_text(&app, input), "5");
 
         type_into(&mut app, input, "7");
         enter(&mut app);
-        assert_eq!(shown(&app, input), "5");
+        assert_eq!(displayed_text(&app, input), "5");
     }
 
     #[test]
-    fn a_drag_holds_the_resize_cursor_until_it_ends() {
+    fn a_drag_sets_the_resize_cursor_until_it_ends() {
         let mut app = app();
         let root = field(&mut app, |f| f.step(1.0));
-        let forced =
+        let cursor_override =
             |app: &App| app.world().resource::<OverrideCursor>().0;
 
         drag(&mut app, root, 10.0);
-        assert_eq!(forced(&app), Some(SystemCursorIcon::EwResize));
+        assert_eq!(
+            cursor_override(&app),
+            Some(SystemCursorIcon::EwResize)
+        );
 
         drag_end(&mut app, root);
-        assert_eq!(forced(&app), None);
+        assert_eq!(cursor_override(&app), None);
     }
 
     #[test]
-    fn a_wobble_under_the_slop_changes_nothing() {
+    fn a_move_under_the_slop_changes_nothing() {
         let mut app = app();
         let root = field(&mut app, |f| f.step(1.0));
 
@@ -470,7 +478,7 @@ mod tests {
         drag(&mut app, root, 20.0);
 
         assert!(changes(&app).is_empty());
-        assert_eq!(shown(&app, input), "5");
+        assert_eq!(displayed_text(&app, input), "5");
     }
 
     #[test]
@@ -502,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_reads_the_typed_number_and_drops_focus() {
+    fn enter_reads_the_typed_number_and_clears_focus() {
         let mut app = app();
         let root = field(&mut app, |f| f);
         let input = input_of(&app, root);
@@ -510,7 +518,7 @@ mod tests {
         type_into(&mut app, input, "7.5");
         enter(&mut app);
         assert_eq!(changes(&app), [7.5]);
-        assert_eq!(shown(&app, input), "7.5");
+        assert_eq!(displayed_text(&app, input), "7.5");
         assert_eq!(focused(&app), None);
     }
 
@@ -536,13 +544,13 @@ mod tests {
         enter(&mut app);
 
         assert!(changes(&app).is_empty());
-        assert_eq!(shown(&app, input), "5.0");
+        assert_eq!(displayed_text(&app, input), "5.0");
 
         type_into(&mut app, input, "nan");
         blur(&mut app);
 
         assert!(changes(&app).is_empty());
-        assert_eq!(shown(&app, input), "5.0");
+        assert_eq!(displayed_text(&app, input), "5.0");
     }
 
     #[test]
@@ -581,19 +589,19 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_number_steps_by_one_and_shows_no_decimals() {
+    fn an_integer_steps_by_one_and_shows_no_decimals() {
         let mut app = app();
         let root = typed_field(&mut app, 5_i32, |f| f.precision(3));
         let input = input_of(&app, root);
-        assert_eq!(shown(&app, input), "5");
+        assert_eq!(displayed_text(&app, input), "5");
 
         drag(&mut app, root, 7.0);
         assert_eq!(count::<i32>(&app), 12);
-        assert_eq!(shown(&app, input), "12");
+        assert_eq!(displayed_text(&app, input), "12");
     }
 
     #[test]
-    fn a_typed_fraction_is_rounded_for_a_whole_number() {
+    fn a_typed_fraction_is_rounded_for_an_integer() {
         let mut app = app();
         let root = typed_field(&mut app, 5_usize, |f| f);
         let input = input_of(&app, root);
@@ -602,11 +610,11 @@ mod tests {
         enter(&mut app);
 
         assert_eq!(count::<usize>(&app), 8);
-        assert_eq!(shown(&app, input), "8");
+        assert_eq!(displayed_text(&app, input), "8");
     }
 
     #[test]
-    fn a_whole_number_field_holds_to_its_range() {
+    fn an_integer_field_clamps_to_its_range() {
         let mut app = app();
         let root = typed_field(&mut app, 5_u64, |f| f.range(2, 9));
         let input = input_of(&app, root);
@@ -628,10 +636,10 @@ mod tests {
         let mut app = app();
         let root = typed_field(&mut app, 0.1_f32, |f| f.step(0.1));
         let input = input_of(&app, root);
-        assert_eq!(shown(&app, input), "0.1");
+        assert_eq!(displayed_text(&app, input), "0.1");
 
         drag(&mut app, root, 3.0);
         assert!((count::<f32>(&app) - 0.4).abs() < 1e-6);
-        assert_eq!(shown(&app, input), "0.4");
+        assert_eq!(displayed_text(&app, input), "0.4");
     }
 }

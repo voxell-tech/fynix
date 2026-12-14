@@ -1,5 +1,6 @@
 //! Dragging a tab to the bar of an area, the middle of an area, or
-//! one of its edges, with a hint showing where it will be dropped.
+//! one of its edges, with an indicator showing where it will be
+//! dropped.
 
 use bevy::camera::visibility::Visibility;
 use bevy::ecs::entity::Entity;
@@ -42,16 +43,16 @@ use crate::tokens::Tone;
 const THRESHOLD: f32 = 5.0;
 
 /// The outer share of an area on each side that drops on an edge.
-const EDGE: f32 = 0.25;
+const EDGE_FRACTION: f32 = 0.25;
 
-/// The width of the hint over an empty bar.
-const EMPTY_HINT: f32 = 40.0;
+/// The width of the indicator over an empty bar.
+const EMPTY_BAR_INDICATOR_WIDTH: f32 = 40.0;
 
 /// The ghost's offset from the pointer.
-const GRAB: Vec2 = Vec2::new(40.0, 12.0);
+const GHOST_OFFSET: Vec2 = Vec2::new(40.0, 12.0);
 
 const GHOST_Z: i32 = 200;
-const HINT_Z: i32 = 190;
+const INDICATOR_Z: i32 = 190;
 
 /// What a tab dropped now would do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,7 +80,7 @@ pub enum DockDrag {
         node: Entity,
         tab: DockTab,
         ghost: Entity,
-        hint: Option<Entity>,
+        indicator: Option<Entity>,
         target: Option<DropTarget>,
     },
 }
@@ -95,20 +96,21 @@ struct Bar {
 /// a scroll area, so it also contains scroll thumbs, which are not
 /// tabs and sit at the origin while hidden.
 fn tab_rects<K>(
-    kids: impl IntoIterator<Item = K>,
+    children: impl IntoIterator<Item = K>,
     is_tab: impl Fn(K) -> bool,
     rect_of: impl Fn(K) -> Option<Rect>,
 ) -> Vec<Rect>
 where
     K: Copy,
 {
-    kids.into_iter()
-        .filter(|&kid| is_tab(kid))
+    children
+        .into_iter()
+        .filter(|&child| is_tab(child))
         .filter_map(rect_of)
         .collect()
 }
 
-/// What dropping at `cursor` does, and the rect to hint it with.
+/// What dropping at `cursor` does, and the rect to indicate it with.
 fn target_at(
     cursor: Vec2,
     bars: &[Bar],
@@ -129,8 +131,8 @@ fn target_at(
     })
 }
 
-/// A slot beside the tab nearest `cursor`, hinted with that side of
-/// the tab.
+/// A slot beside the tab nearest `cursor`, indicated with that side
+/// of the tab.
 fn over_bar(cursor: Vec2, bar: &Bar) -> (DropTarget, Rect) {
     let nearest =
         bar.tabs.iter().enumerate().min_by(|(_, a), (_, b)| {
@@ -142,7 +144,7 @@ fn over_bar(cursor: Vec2, bar: &Bar) -> (DropTarget, Rect) {
         let hint = Rect::new(
             bar.rect.min.x,
             bar.rect.min.y,
-            bar.rect.min.x + EMPTY_HINT,
+            bar.rect.min.x + EMPTY_BAR_INDICATOR_WIDTH,
             bar.rect.max.y,
         );
         let target = DropTarget::Tabs {
@@ -168,13 +170,13 @@ fn over_bar(cursor: Vec2, bar: &Bar) -> (DropTarget, Rect) {
 /// The edge of `rect` the cursor is in the outer share of, if any.
 fn edge_of(rect: Rect, cursor: Vec2) -> Option<Edge> {
     let from_centre = (cursor - rect.center()) / rect.size();
-    if from_centre.x < -EDGE {
+    if from_centre.x < -EDGE_FRACTION {
         Some(Edge::Left)
-    } else if from_centre.x > EDGE {
+    } else if from_centre.x > EDGE_FRACTION {
         Some(Edge::Right)
-    } else if from_centre.y > EDGE {
+    } else if from_centre.y > EDGE_FRACTION {
         Some(Edge::Bottom)
-    } else if from_centre.y < -EDGE {
+    } else if from_centre.y < -EDGE_FRACTION {
         Some(Edge::Top)
     } else {
         None
@@ -219,7 +221,7 @@ pub(super) fn start(
 }
 
 /// Starts the drag once the pointer has moved far enough, then keeps
-/// the ghost under the pointer and the hint on the drop target.
+/// the ghost under the pointer and the indicator on the drop target.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn moved<T: DockTokens>(
     mut drag: On<PointerDrag>,
@@ -234,7 +236,7 @@ pub(super) fn moved<T: DockTokens>(
     areas: Query<(&DockArea, &ComputedNode, &UiGlobalTransform)>,
     rects: Query<(&ComputedNode, &UiGlobalTransform)>,
     mut nodes: Query<&mut Node>,
-    mut forced: ResMut<OverrideCursor>,
+    mut cursor_override: ResMut<OverrideCursor>,
     mut commands: Commands,
 ) {
     let cursor = logical(drag.pointer.position, scale);
@@ -264,12 +266,12 @@ pub(super) fn moved<T: DockTokens>(
             let ghost =
                 spawn_ghost(&mut commands, name, cursor, &theme.0.0);
             commands.entity(node).insert(Visibility::Hidden);
-            forced.0 = Some(SystemCursorIcon::Grabbing);
+            cursor_override.0 = Some(SystemCursorIcon::Grabbing);
             *state = DockDrag::Dragging {
                 node,
                 tab,
                 ghost,
-                hint: None,
+                indicator: None,
                 target: None,
             };
         }
@@ -277,7 +279,7 @@ pub(super) fn moved<T: DockTokens>(
             node,
             tab,
             ghost,
-            hint,
+            indicator,
             target,
         } => {
             if drag.event_target() != *node {
@@ -285,8 +287,8 @@ pub(super) fn moved<T: DockTokens>(
             }
             drag.propagate(false);
             if let Ok(mut ghost) = nodes.get_mut(*ghost) {
-                ghost.left = px(cursor.x - GRAB.x);
-                ghost.top = px(cursor.y - GRAB.y);
+                ghost.left = px(cursor.x - GHOST_OFFSET.x);
+                ghost.top = px(cursor.y - GHOST_OFFSET.y);
             }
 
             let bars = bars
@@ -299,10 +301,10 @@ pub(super) fn moved<T: DockTokens>(
                         rect: logical_rect(computed, transform),
                         tabs: tab_rects(
                             children.iter().copied(),
-                            |kid| tab_nodes.contains(kid),
-                            |kid| {
+                            |child| tab_nodes.contains(child),
+                            |child| {
                                 let (computed, transform) =
-                                    rects.get(kid).ok()?;
+                                    rects.get(child).ok()?;
                                 Some(logical_rect(
                                     computed, transform,
                                 ))
@@ -317,36 +319,37 @@ pub(super) fn moved<T: DockTokens>(
                     (area.leaf, logical_rect(computed, transform))
                 })
                 .collect::<Vec<_>>();
-            let lone = tree
+            let is_only_tab = tree
                 .leaf(tab.leaf)
                 .is_some_and(|leaf| leaf.windows.len() == 1);
             let next = target_at(cursor, &bars, &areas).filter(
                 |(next, _)| match *next {
                     DropTarget::Area(leaf) => leaf != tab.leaf,
                     DropTarget::Edge { leaf, .. } => {
-                        !(leaf == tab.leaf && lone)
+                        !(leaf == tab.leaf && is_only_tab)
                     }
                     DropTarget::Tabs { .. } => true,
                 },
             );
 
             *target = next.map(|(next, _)| next);
-            match (*hint, next) {
+            match (*indicator, next) {
                 (None, Some((_, rect))) => {
-                    *hint = Some(spawn_hint(
+                    *indicator = Some(spawn_drop_indicator(
                         &mut commands,
                         rect,
                         &theme.0.0,
                     ));
                 }
-                (Some(shown), Some((_, rect))) => {
-                    if let Ok(mut shown) = nodes.get_mut(shown) {
-                        place(&mut shown, rect);
+                (Some(entity), Some((_, rect))) => {
+                    if let Ok(mut node_style) = nodes.get_mut(entity)
+                    {
+                        set_rect(&mut node_style, rect);
                     }
                 }
-                (Some(shown), None) => {
-                    commands.entity(shown).try_despawn();
-                    *hint = None;
+                (Some(entity), None) => {
+                    commands.entity(entity).try_despawn();
+                    *indicator = None;
                 }
                 (None, None) => {}
             }
@@ -359,22 +362,22 @@ pub(super) fn end(
     _: On<PointerDragEnd>,
     mut state: ResMut<DockDrag>,
     mut tree: ResMut<DockTree>,
-    mut forced: ResMut<OverrideCursor>,
+    mut cursor_override: ResMut<OverrideCursor>,
     mut commands: Commands,
 ) {
     let DockDrag::Dragging {
         node,
         tab,
         ghost,
-        hint,
+        indicator,
         target,
     } = core::mem::take(&mut *state)
     else {
         *state = DockDrag::Idle;
         return;
     };
-    forced.0 = None;
-    clean_up(&mut commands, node, ghost, hint);
+    cursor_override.0 = None;
+    clean_up(&mut commands, node, ghost, indicator);
     match target {
         Some(DropTarget::Tabs { leaf, index }) => {
             tree.insert_tab(tab.tab, leaf, true, Some(index));
@@ -408,27 +411,30 @@ pub(super) const CANCEL: CommandSpec = CommandSpec {
         let state =
             core::mem::take(&mut *world.resource_mut::<DockDrag>());
         if let DockDrag::Dragging {
-            node, ghost, hint, ..
+            node,
+            ghost,
+            indicator,
+            ..
         } = state
         {
             world.resource_mut::<OverrideCursor>().0 = None;
-            clean_up(&mut world.commands(), node, ghost, hint);
+            clean_up(&mut world.commands(), node, ghost, indicator);
         }
     },
     enabled: |_| true,
     repeat: false,
 };
 
-/// Removes the ghost and the hint, and shows the tab again.
+/// Removes the ghost and the indicator, and shows the tab again.
 fn clean_up(
     commands: &mut Commands,
     node: Entity,
     ghost: Entity,
-    hint: Option<Entity>,
+    indicator: Option<Entity>,
 ) {
     commands.entity(ghost).try_despawn();
-    if let Some(hint) = hint {
-        commands.entity(hint).try_despawn();
+    if let Some(indicator) = indicator {
+        commands.entity(indicator).try_despawn();
     }
     commands.entity(node).try_insert(Visibility::Inherited);
 }
@@ -443,9 +449,9 @@ fn spawn_ghost<T: DockTokens>(
     let mut ghost = commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            left: px(cursor.x - GRAB.x),
-            top: px(cursor.y - GRAB.y),
-            height: px(theme.row()),
+            left: px(cursor.x - GHOST_OFFSET.x),
+            top: px(cursor.y - GHOST_OFFSET.y),
+            height: px(theme.row_height()),
             padding: UiRect::horizontal(px(theme.tab_padding())),
             align_items: AlignItems::Center,
             border_radius: BorderRadius::all(px(theme.radius())),
@@ -474,7 +480,7 @@ fn spawn_ghost<T: DockTokens>(
     ghost.id()
 }
 
-fn spawn_hint<T: DockTokens>(
+fn spawn_drop_indicator<T: DockTokens>(
     commands: &mut Commands,
     rect: Rect,
     theme: &T,
@@ -484,19 +490,19 @@ fn spawn_hint<T: DockTokens>(
         border_radius: BorderRadius::all(px(theme.radius())),
         ..Node::default()
     };
-    place(&mut node, rect);
+    set_rect(&mut node, rect);
     commands
         .spawn((
             node,
             BackgroundColor(theme.selection()),
-            GlobalZIndex(HINT_Z),
+            GlobalZIndex(INDICATOR_Z),
             Pickable::IGNORE,
         ))
         .id()
 }
 
 /// Positions `node` over `rect`.
-fn place(node: &mut Node, rect: Rect) {
+fn set_rect(node: &mut Node, rect: Rect) {
     node.left = px(rect.min.x);
     node.top = px(rect.min.y);
     node.width = px(rect.width());

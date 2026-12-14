@@ -16,20 +16,20 @@ use crate::{
 };
 
 impl World {
-    fn pick(&mut self, pick: u32) {
-        self.pick = pick;
+    fn set_pick(&mut self, pick: u32) {
+        self.key = pick;
         self.version += 1;
     }
 
-    fn show(&mut self, list: &[u32]) {
+    fn set_list(&mut self, list: &[u32]) {
         self.list = list.to_vec();
         self.version += 1;
     }
 }
 
-/// A text of the world's `pick` key, built again when it changes.
+/// A text of the world's `key`, built again when it changes.
 fn picked() -> Keyed<Fake, Warm, u32> {
-    keyed(watch(|world: &World| world.pick), |&pick| {
+    keyed(watch(|world: &World| world.key), |&pick| {
         text(pick.to_string()).boxed()
     })
 }
@@ -77,7 +77,7 @@ fn a_keyed_view_rebuilds_when_its_key_changes() {
     };
     let old = only_child(&ui, container);
 
-    ui.world.pick(1);
+    ui.world.set_pick(1);
     ui.update(Duration::ZERO, false);
 
     assert!(!ui.world.is_alive(old));
@@ -100,7 +100,7 @@ fn a_keyed_view_does_not_rebuild_for_an_equal_key() {
     ui.update(Duration::ZERO, false);
 
     assert_eq!(only_child(&ui, container), child);
-    assert!(ui.world.gone.is_empty());
+    assert!(ui.world.despawned.is_empty());
 }
 
 #[test]
@@ -114,12 +114,12 @@ fn a_set_rule_outside_a_keyed_view_applies_to_what_it_rebuilds() {
         panic!("a container");
     };
 
-    ui.world.pick(1);
+    ui.world.set_pick(1);
     ui.update(Duration::ZERO, false);
 
-    let shown = only_child(&ui, container);
+    let wrapper = only_child(&ui, container);
     assert_eq!(texts(&ui, container), ["shown"], "show rules too");
-    let child = ui.world.node(only_child(&ui, shown));
+    let child = ui.world.node(only_child(&ui, wrapper));
     assert_eq!(child.size, 20.0);
     assert_eq!(child.text, "1");
 }
@@ -134,7 +134,7 @@ fn a_show_set_rule_of_a_container_applies_to_a_rebuild() {
         panic!("a container");
     };
 
-    ui.world.pick(1);
+    ui.world.set_pick(1);
     ui.update(Duration::ZERO, false);
 
     assert_eq!(ui.world.node(only_child(&ui, container)).size, 30.0);
@@ -151,7 +151,7 @@ fn a_scoped_rule_of_an_enclosing_composite_applies_to_a_rebuild() {
     };
     let container = only_child(&ui, panel);
 
-    ui.world.pick(1);
+    ui.world.set_pick(1);
     ui.update(Duration::ZERO, false);
 
     assert_eq!(ui.world.node(only_child(&ui, container)).size, 30.0);
@@ -163,7 +163,7 @@ fn rebuilding_a_keyed_view_does_not_grow_the_rule_arena() {
     let mut ui = Ui::new(Warm);
     let [container] = ui.under(|cx| {
         cx.set::<Text>(|t, _| t.size(20.0));
-        cx.build(keyed(watch(|world: &World| world.pick), |&pick| {
+        cx.build(keyed(watch(|world: &World| world.key), |&pick| {
             AnyView::new(move |cx: &mut Cx<'_, Fake, Warm>| {
                 cx.set::<Text>(|t, _| t.size(40.0));
                 cx.show::<Text>(wrap("shown"));
@@ -181,13 +181,13 @@ fn rebuilding_a_keyed_view_does_not_grow_the_rule_arena() {
     assert_eq!(built, 1, "only the rule outside is kept");
 
     for pick in 1..=100 {
-        ui.world.pick(pick);
+        ui.world.set_pick(pick);
         ui.update(Duration::ZERO, false);
         assert_eq!(ui.mounted.rules().len(), built);
     }
-    let shown = only_child(&ui, container);
+    let wrapper = only_child(&ui, container);
     assert_eq!(texts(&ui, container), ["shown"]);
-    assert_eq!(texts(&ui, shown), ["100"]);
+    assert_eq!(texts(&ui, wrapper), ["100"]);
 
     ui.mounted.unmount(container);
     assert!(ui.mounted.rules().is_empty(), "released with its view");
@@ -198,7 +198,7 @@ fn rebuilding_a_keyed_view_does_not_grow_the_rule_arena() {
 fn a_nested_keyed_view_rebuilds_on_its_own_and_with_its_outer() {
     let mut ui = Ui::new(Warm);
     let [outer] = ui.under(|cx| {
-        cx.build(keyed(watch(|world: &World| world.pick), |&pick| {
+        cx.build(keyed(watch(|world: &World| world.key), |&pick| {
             keyed(watch(|world: &World| world.count), move |&count| {
                 text(format!("{pick}:{count}")).boxed()
             })
@@ -218,7 +218,7 @@ fn a_nested_keyed_view_rebuilds_on_its_own_and_with_its_outer() {
     // Both change at once: the outer removes the inner before it
     // updates.
     ui.world.set(2);
-    ui.world.pick(5);
+    ui.world.set_pick(5);
     ui.update(Duration::ZERO, false);
     assert!(!ui.world.is_alive(inner));
     let inner = only_child(&ui, outer);
@@ -242,7 +242,7 @@ fn listed() -> Each<Fake, Warm, u32, u32> {
 /// An `each` over `list` under a root, and its container.
 fn list_ui(list: &[u32]) -> (Ui<Warm>, usize) {
     let mut ui = Ui::new(Warm);
-    ui.world.show(list);
+    ui.world.set_list(list);
     let [container] = ui.under(|cx| {
         cx.set::<Text>(|t, _| t.size(20.0));
         cx.build(listed());
@@ -253,11 +253,11 @@ fn list_ui(list: &[u32]) -> (Ui<Warm>, usize) {
 }
 
 #[test]
-fn an_each_view_removes_items_whose_key_left() {
+fn an_each_view_removes_items_whose_key_was_removed() {
     let (mut ui, container) = list_ui(&[1, 2, 3]);
     let second = ui.world.children(container)[1];
 
-    ui.world.show(&[1, 3]);
+    ui.world.set_list(&[1, 3]);
     ui.update(Duration::ZERO, false);
 
     assert_eq!(texts(&ui, container), ["1", "3"]);
@@ -268,11 +268,11 @@ fn an_each_view_removes_items_whose_key_left() {
 fn an_each_view_reorders_its_children() {
     let (mut ui, container) = list_ui(&[1, 2, 3]);
 
-    ui.world.show(&[3, 1, 2]);
+    ui.world.set_list(&[3, 1, 2]);
     ui.update(Duration::ZERO, false);
     assert_eq!(texts(&ui, container), ["3", "1", "2"]);
 
-    ui.world.show(&[2, 1, 3, 4]);
+    ui.world.set_list(&[2, 1, 3, 4]);
     ui.update(Duration::ZERO, false);
     assert_eq!(texts(&ui, container), ["2", "1", "3", "4"]);
 }
@@ -284,7 +284,7 @@ fn an_each_view_keeps_the_node_of_a_kept_key() {
         panic!("three rows");
     };
 
-    ui.world.show(&[3, 4, 1]);
+    ui.world.set_list(&[3, 4, 1]);
     ui.update(Duration::ZERO, false);
 
     let [now_three, _, now_one] = ui.world.children(container)[..]
@@ -298,7 +298,7 @@ fn an_each_view_keeps_the_node_of_a_kept_key() {
 fn an_each_view_builds_new_items_under_the_captured_rules() {
     let (mut ui, container) = list_ui(&[1]);
 
-    ui.world.show(&[1, 2]);
+    ui.world.set_list(&[1, 2]);
     ui.update(Duration::ZERO, false);
 
     let new = ui.world.children(container)[1];
@@ -311,7 +311,7 @@ fn an_each_view_does_not_grow_the_rule_arena() {
     let built = ui.mounted.rules().len();
 
     for round in 0..100 {
-        ui.world.show(&[round, round + 1]);
+        ui.world.set_list(&[round, round + 1]);
         ui.update(Duration::ZERO, false);
     }
 
@@ -320,10 +320,10 @@ fn an_each_view_does_not_grow_the_rule_arena() {
     assert!(ui.mounted.rules().is_empty());
 }
 
-/// A `keyed` on the world's pick containing an `each` over its list,
+/// A `keyed` on the world's key containing an `each` over its list,
 /// each row a `keyed` on the world's count.
 fn rows_of_keyed() -> Keyed<Fake, Warm, u32> {
-    keyed(watch(|world: &World| world.pick), |_| {
+    keyed(watch(|world: &World| world.key), |_| {
         each(
             watch(|world: &World| world.list.clone()),
             |&id| id,
@@ -339,16 +339,16 @@ fn rows_of_keyed() -> Keyed<Fake, Warm, u32> {
 }
 
 #[test]
-fn a_dropped_each_takes_the_structure_in_its_rows_with_it() {
+fn a_removed_each_unmounts_the_structure_in_its_rows() {
     let mut ui = Ui::new(Warm);
-    ui.world.show(&[1, 2]);
+    ui.world.set_list(&[1, 2]);
     ui.build(rows_of_keyed());
     // The outer keyed, the each, and a keyed per row.
     assert_eq!(ui.mounted.structure_len(), 4);
 
     // Both keys change in one update. An old row's view left behind
     // would rebuild in that same pass, into a node that is gone.
-    ui.world.pick(1);
+    ui.world.set_pick(1);
     ui.world.set(7);
     ui.update(Duration::ZERO, false);
 
@@ -360,9 +360,9 @@ fn a_dropped_each_takes_the_structure_in_its_rows_with_it() {
 }
 
 #[test]
-fn an_unmounted_each_takes_the_structure_in_its_rows_with_it() {
+fn an_unmounted_each_unmounts_the_structure_in_its_rows() {
     let mut ui = Ui::new(Warm);
-    ui.world.show(&[1, 2]);
+    ui.world.set_list(&[1, 2]);
     let container = ui.build(each(
         watch(|world: &World| world.list.clone()),
         |&id| id,
@@ -379,24 +379,21 @@ fn an_unmounted_each_takes_the_structure_in_its_rows_with_it() {
 fn a_keyed_view_despawned_by_an_earlier_rebuild_is_dropped() {
     let mut ui = Ui::new(Warm);
     let other = Arc::new(AtomicUsize::new(0));
-    let doomed = other.clone();
+    let despawn_target = other.clone();
     // Its rebuild despawns another mount's tree, as an observer of
     // the view it replaced would.
-    ui.build(keyed(
-        watch(|world: &World| world.pick),
-        move |&pick| {
-            let doomed = doomed.clone();
-            AnyView::new(move |cx: &mut Cx<'_, Fake, Warm>| {
-                if pick != 0 {
-                    Fake::despawn(
-                        cx.world,
-                        doomed.load(Ordering::Relaxed),
-                    );
-                }
-                cx.build(text(pick.to_string()))
-            })
-        },
-    ));
+    ui.build(keyed(watch(|world: &World| world.key), move |&pick| {
+        let despawn_target = despawn_target.clone();
+        AnyView::new(move |cx: &mut Cx<'_, Fake, Warm>| {
+            if pick != 0 {
+                Fake::despawn(
+                    cx.world,
+                    despawn_target.load(Ordering::Relaxed),
+                );
+            }
+            cx.build(text(pick.to_string()))
+        })
+    }));
     let root =
         ui.build(AnyView::new(|cx: &mut Cx<'_, Fake, Warm>| {
             let root = cx.spawn();
@@ -407,7 +404,7 @@ fn a_keyed_view_despawned_by_an_earlier_rebuild_is_dropped() {
         }));
     other.store(root, Ordering::Relaxed);
 
-    ui.world.pick(1);
+    ui.world.set_pick(1);
     ui.update(Duration::ZERO, false);
 
     assert_eq!(ui.mounted.structure_len(), 1);

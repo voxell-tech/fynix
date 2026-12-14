@@ -36,7 +36,7 @@ fn height(app: &App, root: Entity) -> f32 {
 }
 
 #[test]
-fn a_field_typed_into_every_frame_stops_at_its_lines() {
+fn a_field_typed_into_every_frame_stops_growing_at_max_lines() {
     let mut app = laid_out();
     app.add_plugins(bevy::text::TextPlugin);
     app.world_mut()
@@ -70,18 +70,23 @@ fn a_field_typed_into_every_frame_stops_at_its_lines() {
     // Lines of 17, the one with the chip 20 high, and a frame for the
     // field to detect it has one line more than are visible.
     assert!(
-        heights.iter().all(|high| *high <= 3.0 + 5.0 * 17.0),
+        heights
+            .iter()
+            .all(|field_height| *field_height <= 3.0 + 5.0 * 17.0),
         "{heights:?}"
     );
     // Once the chip's line has scrolled away, four lines of text.
     assert!(
-        heights[8..].iter().all(|high| *high == 4.0 * 17.0),
+        heights[8..]
+            .iter()
+            .all(|field_height| *field_height == 4.0 * 17.0),
         "{heights:?}"
     );
 }
 
 #[test]
-fn a_press_in_a_scrolled_field_puts_the_caret_on_the_line_under_it() {
+fn a_press_in_a_scrolled_field_places_the_caret_on_the_line_under_it()
+{
     let mut app = laid_out();
     app.add_plugins(bevy::text::TextPlugin);
     app.world_mut()
@@ -153,7 +158,9 @@ fn blank_lines_before_hidden_text_keep_their_height() {
                     .into_iter()
                     .map(|range| Mark {
                         range,
-                        kind: MarkKind::Hidden { shown_in: 13..21 },
+                        kind: MarkKind::Hidden {
+                            reveal_range: 13..21,
+                        },
                     })
                     .collect()
             })
@@ -178,8 +185,8 @@ fn blank_lines_before_hidden_text_keep_their_height() {
 }
 
 #[test]
-fn a_chip_holds_still_at_a_fractional_ui_scale() {
-    for zoom in [0.8, 1.1] {
+fn a_chip_position_is_stable_at_a_fractional_ui_scale() {
+    for ui_scale in [0.8, 1.1] {
         let mut app = laid_out();
         app.add_plugins(bevy::text::TextPlugin);
         app.world_mut()
@@ -189,9 +196,9 @@ fn a_chip_holds_still_at_a_fractional_ui_scale() {
                 Font::from_bytes(INTER.to_vec()),
             )
             .unwrap();
-        app.insert_resource(UiScale(zoom));
+        app.insert_resource(UiScale(ui_scale));
         // A chip whose height is no whole number of pixels at the
-        // zoom.
+        // UI scale.
         let atom = Atom::new::<Plain>("a", "a", || {
             frame().width(px(70.0)).height(px(19.0)).boxed()
         });
@@ -227,7 +234,7 @@ fn a_chip_holds_still_at_a_fractional_ui_scale() {
         }
         assert!(
             drawn.iter().all(|y| *y == drawn[0]),
-            "{zoom}: {drawn:?}"
+            "{ui_scale}: {drawn:?}"
         );
     }
 }

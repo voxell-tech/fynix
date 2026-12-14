@@ -12,7 +12,7 @@ use crate::{Cx, ViewExt, each, keyed};
 const CURVE: Duration = Duration::from_secs(1);
 
 impl World {
-    fn list(&mut self, list: &[u32]) {
+    fn replace_list(&mut self, list: &[u32]) {
         self.list = list.to_vec();
         self.version += 1;
     }
@@ -22,7 +22,7 @@ impl World {
 /// leave over Warm's curve when `present`, and its container.
 fn rows(list: &[u32], present: bool) -> (Ui<Warm>, usize) {
     let mut ui = Ui::new(Warm);
-    ui.world.list(list);
+    ui.world.replace_list(list);
     let [container] = ui.under(move |cx: &mut Cx<'_, Fake, Warm>| {
         cx.transition(Warm::curve);
         let rows = each(
@@ -50,11 +50,11 @@ fn texts(ui: &Ui<Warm>, container: usize) -> Vec<String> {
 }
 
 #[test]
-fn a_dropped_row_fades_then_collapses_then_goes() {
+fn a_removed_row_fades_then_collapses_then_despawns() {
     let (mut ui, container) = rows(&[1, 2], true);
     let two = ui.world.children(container)[1];
 
-    ui.world.list(&[1]);
+    ui.world.replace_list(&[1]);
     ui.update(Duration::ZERO, false);
     assert!(ui.world.node(two).leaving);
     assert_eq!(ui.world.node(two).collapsed, None, "fading first");
@@ -74,11 +74,11 @@ fn a_dropped_row_fades_then_collapses_then_goes() {
 fn a_leaving_row_keeps_its_place_among_the_rest() {
     let (mut ui, container) = rows(&[1, 2, 3], true);
 
-    ui.world.list(&[1, 3]);
+    ui.world.replace_list(&[1, 3]);
     ui.update(Duration::ZERO, false);
     assert_eq!(texts(&ui, container), ["1", "2", "3"]);
 
-    ui.world.list(&[3, 1, 4]);
+    ui.world.replace_list(&[3, 1, 4]);
     ui.update(Duration::ZERO, false);
     assert_eq!(
         texts(&ui, container),
@@ -88,7 +88,7 @@ fn a_leaving_row_keeps_its_place_among_the_rest() {
 
     ui.update(CURVE * 2, false);
     ui.update(Duration::ZERO, false);
-    ui.world.list(&[4, 3, 1]);
+    ui.world.replace_list(&[4, 3, 1]);
     ui.update(Duration::ZERO, false);
     assert_eq!(
         texts(&ui, container),
@@ -98,10 +98,10 @@ fn a_leaving_row_keeps_its_place_among_the_rest() {
 }
 
 #[test]
-fn a_leaving_row_despawned_with_its_container_is_forgotten() {
+fn a_leaving_row_despawned_with_its_container_is_untracked() {
     let (mut ui, container) = rows(&[1, 2], true);
     let two = ui.world.children(container)[1];
-    ui.world.list(&[1]);
+    ui.world.replace_list(&[1]);
     ui.update(Duration::ZERO, false);
 
     <Fake as crate::Backend>::despawn(&mut ui.world, container);
@@ -110,14 +110,14 @@ fn a_leaving_row_despawned_with_its_container_is_forgotten() {
     assert!(!ui.mounted.is_leaving(two));
 }
 
-/// A keyed view of the pick as text, swapped over Warm's curve, and
+/// A keyed view of the key as text, swapped over Warm's curve, and
 /// its container.
 fn picks() -> (Ui<Warm>, usize) {
     let mut ui = Ui::new(Warm);
     let [container] = ui.under(|cx: &mut Cx<'_, Fake, Warm>| {
         cx.transition(Warm::curve);
         cx.build(
-            keyed(watch(|world: &World| world.pick), |&pick| {
+            keyed(watch(|world: &World| world.key), |&pick| {
                 text(pick.to_string()).boxed()
             })
             .presence(Warm::curve),
@@ -128,8 +128,8 @@ fn picks() -> (Ui<Warm>, usize) {
     (ui, container)
 }
 
-fn pick(ui: &mut Ui<Warm>, pick: u32) {
-    ui.world.pick = pick;
+fn set_pick(ui: &mut Ui<Warm>, pick: u32) {
+    ui.world.key = pick;
     ui.world.version += 1;
 }
 
@@ -138,7 +138,7 @@ fn an_inserted_row_is_held_then_its_space_expands_then_it_is_released()
  {
     let (mut ui, container) = rows(&[1], true);
 
-    ui.world.list(&[1, 2]);
+    ui.world.replace_list(&[1, 2]);
     ui.update(Duration::ZERO, false);
     let two = ui.world.children(container)[1];
     assert!(ui.world.node(two).held, "out of the layout, unmeasured");
@@ -159,12 +159,12 @@ fn an_inserted_row_is_held_then_its_space_expands_then_it_is_released()
 }
 
 #[test]
-fn rows_without_a_presence_come_and_go_at_once_whatever_their_transition()
+fn rows_without_a_presence_enter_and_leave_immediately_regardless_of_their_transition()
  {
     let (mut ui, container) = rows(&[1, 2], false);
     let two = ui.world.children(container)[1];
 
-    ui.world.list(&[1, 3]);
+    ui.world.replace_list(&[1, 3]);
     ui.update(Duration::ZERO, false);
     let three = ui.world.children(container)[1];
 
@@ -178,7 +178,7 @@ fn a_swap_fades_out_collapses_then_expands_in() {
     let (mut ui, container) = picks();
     let old = ui.world.children(container)[0];
 
-    pick(&mut ui, 1);
+    set_pick(&mut ui, 1);
     ui.update(Duration::ZERO, false);
     let new = ui.world.children(container)[1];
     assert!(ui.world.node(old).leaving);
@@ -210,7 +210,7 @@ fn a_row_added_while_another_leaves_waits_for_it() {
     let (mut ui, container) = rows(&[1, 2], true);
     let two = ui.world.children(container)[1];
 
-    ui.world.list(&[1, 3]);
+    ui.world.replace_list(&[1, 3]);
     ui.update(Duration::ZERO, false);
     let three = ui.world.children(container)[2];
     ui.update(CURVE, false);
@@ -228,7 +228,7 @@ fn reduced_motion_skips_every_phase_of_a_swap() {
     let (mut ui, container) = picks();
     let old = ui.world.children(container)[0];
 
-    pick(&mut ui, 1);
+    set_pick(&mut ui, 1);
     ui.update(Duration::ZERO, true);
 
     let new = ui.world.children(container)[0];
@@ -240,13 +240,13 @@ fn reduced_motion_skips_every_phase_of_a_swap() {
 }
 
 #[test]
-fn a_swap_again_while_held_drops_the_unseen_view_at_once() {
+fn a_swap_again_while_held_despawns_the_unshown_view_immediately() {
     let (mut ui, container) = picks();
-    pick(&mut ui, 1);
+    set_pick(&mut ui, 1);
     ui.update(Duration::ZERO, false);
     let one = ui.world.children(container)[1];
 
-    pick(&mut ui, 2);
+    set_pick(&mut ui, 2);
     ui.update(Duration::ZERO, false);
 
     assert!(!ui.world.is_alive(one), "never shown, so not faded");
@@ -256,7 +256,7 @@ fn a_swap_again_while_held_drops_the_unseen_view_at_once() {
 #[test]
 fn a_swap_again_while_expanding_collapses_what_had_grown() {
     let (mut ui, container) = picks();
-    pick(&mut ui, 1);
+    set_pick(&mut ui, 1);
     ui.update(Duration::ZERO, false);
     ui.update(CURVE, false);
     ui.update(CURVE, false);
@@ -264,7 +264,7 @@ fn a_swap_again_while_expanding_collapses_what_had_grown() {
     let one = ui.world.children(container)[0];
     assert_eq!(ui.world.node(one).collapsed, Some(0.75));
 
-    pick(&mut ui, 2);
+    set_pick(&mut ui, 2);
     ui.update(Duration::ZERO, false);
 
     assert!(ui.world.node(one).leaving);

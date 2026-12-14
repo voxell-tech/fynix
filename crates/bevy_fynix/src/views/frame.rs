@@ -96,7 +96,7 @@ pub struct Frame {
     /// Its position in the window's stacking order, for a frame that
     /// has to be above nodes it is not a descendant of. `None`, as
     /// when unset, leaves it in its parent's.
-    #[elem(patch = PatchZ)]
+    #[elem(patch = PatchZIndex)]
     pub z: Prop<Option<i32>>,
     /// How opaque it is, 1.0 when unset.
     #[elem(default = 1.0, patch = PatchOpacity, blend = blend_f32)]
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn corners_win_over_the_radius_whichever_is_written_last() {
+    fn corners_override_the_radius_whichever_is_written_last() {
         let mut app = app();
         let left = BorderRadius::left(px(8.0));
         let node = mount::<Plain>(
@@ -181,21 +181,22 @@ mod tests {
     }
 
     #[derive(Resource)]
-    struct Wide(f32);
+    struct Width(f32);
 
     #[test]
     fn a_bound_prop_is_rewritten_and_leaves_other_fields() {
         let mut app = app();
-        app.insert_resource(Wide(10.0));
+        app.insert_resource(Width(10.0));
         let node = mount::<Plain>(
             app.world_mut(),
-            frame()
-                .width(crate::resource::<Wide, _>(|wide| px(wide.0))),
+            frame().width(crate::resource::<Width, _>(|wide| {
+                px(wide.0)
+            })),
         );
         app.world_mut().get_mut::<Node>(node).unwrap().padding =
             UiRect::all(px(7.0));
 
-        app.world_mut().resource_mut::<Wide>().0 = 20.0;
+        app.world_mut().resource_mut::<Width>().0 = 20.0;
         app.update();
 
         assert_eq!(ui(&app, node).width, Val::Px(20.0));
@@ -203,29 +204,29 @@ mod tests {
     }
 
     #[derive(Resource)]
-    struct Lit(bool);
+    struct Active(bool);
 
     #[test]
     fn under_a_transition_the_fill_eases_while_the_width_snaps() {
         let mut app = app();
-        app.insert_resource(Lit(false));
-        let lit =
+        app.insert_resource(Active(false));
+        let toggled =
             |on: Color, off: Color| {
-                crate::resource::<Lit, _>(move |lit| {
+                crate::resource::<Active, _>(move |lit| {
                     if lit.0 { on } else { off }
                 })
             };
         let node = mount::<Plain>(
             app.world_mut(),
             frame()
-                .fill(lit(Color::WHITE, Color::BLACK))
-                .width(crate::resource::<Lit, _>(|lit| {
+                .fill(toggled(Color::WHITE, Color::BLACK))
+                .width(crate::resource::<Active, _>(|lit| {
                     px(if lit.0 { 20.0 } else { 10.0 })
                 }))
                 .transition(Plain::interact),
         );
 
-        app.world_mut().resource_mut::<Lit>().0 = true;
+        app.world_mut().resource_mut::<Active>().0 = true;
         app.update();
 
         assert_eq!(ui(&app, node).width, Val::Px(20.0), "at once");

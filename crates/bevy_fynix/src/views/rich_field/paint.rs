@@ -31,8 +31,8 @@ use parley::{
 use super::{Mark, MarkKind, RichField};
 use crate::Focused;
 use crate::views::atom::AtomBox;
-use crate::views::overlay::{DrawnLayout, put, set_shown};
-use crate::views::rich::whole_line;
+use crate::views::overlay::{DrawnLayout, set_rect, set_visible};
+use crate::views::rich::rounded_line_height;
 
 /// The caret is on for this long and off for as long.
 const BLINK: f32 = 0.5;
@@ -41,13 +41,13 @@ const BLINK: f32 = 0.5;
 const CARET_WIDTH: f32 = 0.2;
 
 /// How opaque a selected atom's veil is, over the atom's own fill.
-const VEIL: f32 = 0.4;
+const ATOM_OVERLAY_ALPHA: f32 = 0.4;
 
 /// Behind the text, for the selection of text and the marks' bars.
 const BEHIND: i32 = -1;
 
 /// Behind the selection, for the marks' fills.
-const FILL: i32 = -2;
+const FILL_Z: i32 = -2;
 
 /// In front of the atoms, for the caret and the veils.
 const FRONT: i32 = 1;
@@ -80,14 +80,14 @@ pub(super) fn spawn_caret(world: &mut World, body: Entity) -> Entity {
 /// spawned while painting is drawn from the next frame, so the shapes
 /// a field shows at first, such as a quote's bars, are spawned with
 /// it.
-const READY: usize = 8;
+const PRESPAWNED_SHAPES: usize = 8;
 
 /// The shapes a field over `body` has ready when it is built.
 pub(super) fn spawn_shapes(
     world: &mut World,
     body: Entity,
 ) -> Vec<Entity> {
-    (0..READY)
+    (0..PRESPAWNED_SHAPES)
         .map(|_| world.spawn(overlay(BEHIND, body)).id())
         .collect()
 }
@@ -145,7 +145,7 @@ pub(super) fn caret_box<B: Brush>(
 /// The shapes `marks` draw along the lines of `layout`, whose text
 /// is `width` wide, in the layout's pixels, `scale` logical pixels
 /// to one.
-fn marked<B: Brush>(
+fn mark_shapes<B: Brush>(
     marks: &[Mark],
     layout: &Layout<B>,
     width: f32,
@@ -154,7 +154,7 @@ fn marked<B: Brush>(
     let mut shapes = Vec::new();
     for mark in marks.iter().filter(|mark| !mark.range.is_empty()) {
         let Range { start, end } = mark.range;
-        let over = Selection::new(
+        let mark_selection = Selection::new(
             Cursor::from_byte_index(
                 layout,
                 start,
@@ -163,7 +163,7 @@ fn marked<B: Brush>(
             Cursor::from_byte_index(layout, end, Affinity::Upstream),
         );
         let mut lines = Vec::<(usize, f32, f32)>::new();
-        over.geometry_with(layout, |bounds, line| {
+        mark_selection.geometry_with(layout, |bounds, line| {
             if lines.last().is_none_or(|(last, ..)| *last != line) {
                 lines.push((
                     line,
@@ -187,7 +187,7 @@ fn marked<B: Brush>(
                 MarkKind::Fill(color) => shapes.push((
                     Rect::new(0.0, top, width, bottom),
                     color,
-                    FILL,
+                    FILL_Z,
                 )),
                 _ => {}
             }
@@ -239,25 +239,35 @@ pub(super) fn paint(
         &InheritedVisibility,
     )>,
     mut nodes: Query<Shape, Without<DrawnLayout>>,
-    chips: Query<&AtomBox>,
+    atom_boxes: Query<&AtomBox>,
     time: Option<Res<Time<Real>>>,
     mut commands: Commands,
 ) {
     for (mut field, focused) in &mut fields {
         let field = field.bypass_change_detection();
-        let Ok((block, info, text, font, parent, text_seen)) =
-            texts.get(field.text)
+        let Ok((
+            drawn_layout,
+            info,
+            text,
+            font,
+            parent,
+            text_visibility,
+        )) = texts.get(field.text)
         else {
             continue;
         };
-        let layout = &block.0;
+        let layout = &drawn_layout.0;
         if field.is_stale(layout) {
             continue;
         }
         let scale = text.inverse_scale_factor();
         let selection = field.selection(layout);
-        let mut shapes =
-            marked(&field.laid_marks(), layout, text.size().x, scale);
+        let mut shapes = mark_shapes(
+            &field.marks_in_layout(),
+            layout,
+            text.size().x,
+            scale,
+        );
         let mut caret = None;
         if focused && field.preedit.is_none() {
             if selection.is_collapsed() {
@@ -268,7 +278,7 @@ pub(super) fn paint(
                 let width = CARET_WIDTH * size / scale;
                 let since = time.as_ref().map_or(0.0, |time| {
                     time.elapsed()
-                        .saturating_sub(field.active)
+                        .saturating_sub(field.caret_moved_at)
                         .as_secs_f32()
                 });
                 if since % (2.0 * BLINK) < BLINK {
@@ -282,14 +292,15 @@ pub(super) fn paint(
                     // font, so its line is not the caret's.
                     if field.is_empty() {
                         rect.min.y = 0.0;
-                        rect.max.y = whole_line(size) / scale;
+                        rect.max.y =
+                            rounded_line_height(size) / scale;
                     }
                     // After spaces at the end of a line, the caret is
                     // positioned past the text's box: it stays at its
                     // edge.
-                    let room =
+                    let max_x =
                         (text.size().x - rect.width()).max(0.0);
-                    let x = rect.min.x.clamp(0.0, room);
+                    let x = rect.min.x.clamp(0.0, max_x);
                     rect = Rect::new(
                         x,
                         rect.min.y,
@@ -303,38 +314,42 @@ pub(super) fn paint(
                 // A line selected to its end extends as far as the
                 // layout could, past the text's box, which clips only
                 // what it scrolls.
-                let wide = text.size().x;
+                let text_width = text.size().x;
                 selection.geometry_with(layout, |bounds, _| {
                     let mut rect = rect_of(bounds);
-                    rect.min.x = rect.min.x.clamp(0.0, wide);
-                    rect.max.x = rect.max.x.clamp(rect.min.x, wide);
+                    rect.min.x = rect.min.x.clamp(0.0, text_width);
+                    rect.max.x =
+                        rect.max.x.clamp(rect.min.x, text_width);
                     shapes.push((rect, fill, BEHIND));
                 });
                 let range = selection.text_range();
-                let veil = fill.with_alpha(VEIL);
-                let held = field.content.atoms().iter();
+                let atom_overlay =
+                    fill.with_alpha(ATOM_OVERLAY_ALPHA);
+                let atoms = field.content.atoms().iter();
                 for ((at, _), (entity, _, rect)) in
-                    held.zip(&info.inline_boxes)
+                    atoms.zip(&info.inline_boxes)
                 {
                     if range.contains(at) {
-                        let chip = chips
+                        let chip = atom_boxes
                             .get(*entity)
-                            .map_or(*rect, |held| held.chip);
-                        shapes.push((chip, veil, FRONT));
+                            .map_or(*rect, |held| held.view_rect);
+                        shapes.push((chip, atom_overlay, FRONT));
                     }
                 }
             }
         }
-        while field.selected.len() < shapes.len() {
+        while field.selection_shapes.len() < shapes.len() {
             let entity =
                 commands.spawn(overlay(BEHIND, parent.parent())).id();
-            field.selected.push(entity);
+            field.selection_shapes.push(entity);
         }
-        for (index, &entity) in field.selected.iter().enumerate() {
+        for (index, &entity) in
+            field.selection_shapes.iter().enumerate()
+        {
             let Ok((
                 mut node,
                 mut visibility,
-                mut seen,
+                mut inherited_visibility,
                 mut fill,
                 mut z,
                 mut computed,
@@ -344,8 +359,8 @@ pub(super) fn paint(
                 continue;
             };
             let shape = shapes.get(index);
-            if let Some(&(rect, color, front)) = shape {
-                put(
+            if let Some(&(rect, color, z_index)) = shape {
+                set_rect(
                     &mut node,
                     &mut computed,
                     &mut transform,
@@ -355,19 +370,19 @@ pub(super) fn paint(
                     },
                 );
                 fill.set_if_neq(BackgroundColor(color));
-                z.set_if_neq(ZIndex(front));
+                z.set_if_neq(ZIndex(z_index));
             }
-            set_shown(
+            set_visible(
                 &mut visibility,
-                &mut seen,
+                &mut inherited_visibility,
                 shape.is_some(),
-                *text_seen,
+                *text_visibility,
             );
         }
         if let Ok((
             mut node,
             mut visibility,
-            mut seen,
+            mut inherited_visibility,
             mut fill,
             _,
             mut computed,
@@ -375,7 +390,7 @@ pub(super) fn paint(
         )) = nodes.get_mut(field.caret)
         {
             if let Some(rect) = caret {
-                put(
+                set_rect(
                     &mut node,
                     &mut computed,
                     &mut transform,
@@ -386,11 +401,11 @@ pub(super) fn paint(
                 );
                 fill.set_if_neq(BackgroundColor(field.caret_color));
             }
-            set_shown(
+            set_visible(
                 &mut visibility,
-                &mut seen,
+                &mut inherited_visibility,
                 caret.is_some(),
-                *text_seen,
+                *text_visibility,
             );
         }
     }
@@ -427,11 +442,12 @@ pub(super) fn ime_window(
     if !window.ime_enabled {
         window.ime_enabled = true;
     }
-    let Ok((block, node, transform, target)) = texts.get(field.text)
+    let Ok((drawn_layout, node, transform, target)) =
+        texts.get(field.text)
     else {
         return;
     };
-    let layout = &block.0;
+    let layout = &drawn_layout.0;
     if field.is_stale(layout) {
         return;
     }

@@ -163,12 +163,13 @@ impl Mods {
         ..Self::NONE
     };
 
-    /// The modifiers down in `keys`.
-    pub fn held(keys: &ButtonInput<KeyCode>) -> Self {
-        let down = |codes: [KeyCode; 2]| keys.any_pressed(codes);
+    /// The modifiers pressed in `keys`.
+    pub fn pressed(keys: &ButtonInput<KeyCode>) -> Self {
+        let pressed = |codes: [KeyCode; 2]| keys.any_pressed(codes);
         let control =
-            down([KeyCode::ControlLeft, KeyCode::ControlRight]);
-        let command = down([KeyCode::SuperLeft, KeyCode::SuperRight]);
+            pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+        let command =
+            pressed([KeyCode::SuperLeft, KeyCode::SuperRight]);
         // Held with a key, Super makes another chord of it, not the
         // bare key.
         let (primary, ctrl, meta) = if cfg!(target_os = "macos") {
@@ -178,14 +179,14 @@ impl Mods {
         };
         Self {
             primary,
-            shift: down([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
-            alt: down([KeyCode::AltLeft, KeyCode::AltRight]),
+            shift: pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+            alt: pressed([KeyCode::AltLeft, KeyCode::AltRight]),
             ctrl,
             meta,
         }
     }
 
-    pub const fn with(self, other: Self) -> Self {
+    pub const fn union(self, other: Self) -> Self {
         Self {
             primary: self.primary || other.primary,
             shift: self.shift || other.shift,
@@ -196,7 +197,7 @@ impl Mods {
     }
 
     /// Whether every modifier of `other` is among these.
-    pub const fn has(self, other: Self) -> bool {
+    pub const fn contains(self, other: Self) -> bool {
         (self.primary || !other.primary)
             && (self.shift || !other.shift)
             && (self.alt || !other.alt)
@@ -237,17 +238,17 @@ impl fmt::Display for Chord {
             (Mods::ALT, "Alt"),
             (Mods::SHIFT, "Shift"),
         ] {
-            if self.mods.has(bit) {
+            if self.mods.contains(bit) {
                 write!(f, "{name}+")?;
             }
         }
         let key = format!("{:?}", self.key);
         // `KeyW` and `Digit1` are displayed as the key's own label.
-        let face = key
+        let label = key
             .strip_prefix("Key")
             .or_else(|| key.strip_prefix("Digit"))
             .unwrap_or(&key);
-        write!(f, "{face}")
+        write!(f, "{label}")
     }
 }
 
@@ -283,15 +284,15 @@ impl Keymap {
         &self,
         command: CommandId,
     ) -> impl Iterator<Item = Chord> + '_ {
-        let own = self.rebound(command);
+        let overridden = self.rebound(command);
         let defaults = self
             .defaults
             .iter()
             .filter(move |binding| {
-                own.is_none() && binding.command == command
+                overridden.is_none() && binding.command == command
             })
             .map(|binding| binding.chord);
-        own.into_iter().flatten().copied().chain(defaults)
+        overridden.into_iter().flatten().copied().chain(defaults)
     }
 
     /// The user's own chords for `command`, if they rebound it.
@@ -469,7 +470,7 @@ fn dispatch(
         Option<Res<ButtonInput<KeyCode>>>,
         Res<InputFocus>,
     ),
-    typing: Query<(), With<EditableText>>,
+    editable_texts: Query<(), With<EditableText>>,
     mut commands: Commands,
 ) {
     let key = &event.input;
@@ -478,7 +479,7 @@ fn dispatch(
     {
         return;
     }
-    let mods = keys.as_deref().map_or(Mods::NONE, Mods::held);
+    let mods = keys.as_deref().map_or(Mods::NONE, Mods::pressed);
     let chord = Chord {
         key: key.key_code,
         mods,
@@ -486,10 +487,12 @@ fn dispatch(
     // A bare key in a text field is typed into that field. The field
     // is read from the focus: the event's target is whatever it has
     // bubbled to.
-    let plain = !(mods.primary || mods.ctrl || mods.alt || mods.meta);
-    let in_field =
-        focus.get().is_some_and(|held| typing.contains(held));
-    if plain && in_field {
+    let unmodified =
+        !(mods.primary || mods.ctrl || mods.alt || mods.meta);
+    let in_field = focus
+        .get()
+        .is_some_and(|focused| editable_texts.contains(focused));
+    if unmodified && in_field {
         return;
     }
     let repeat = key.repeat;
@@ -507,7 +510,7 @@ fn dispatch(
 /// progress is tried alone, and failing one, whatever is open over
 /// everything else. Otherwise the panels under the pointer are,
 /// innermost first, and then the global scope.
-fn in_force(world: &World) -> Vec<(ScopeId, Option<Entity>)> {
+fn active_scopes(world: &World) -> Vec<(ScopeId, Option<Entity>)> {
     let list = world.resource::<CommandList>();
     let gestures = list
         .scopes
@@ -558,7 +561,7 @@ fn bound(
 ) -> Vec<(CommandId, Invoke)> {
     let list = world.resource::<CommandList>();
     let keymap = world.resource::<Keymap>();
-    in_force(world)
+    active_scopes(world)
         .into_iter()
         .flat_map(|(scope, target)| {
             list.commands()
@@ -584,22 +587,24 @@ fn blur_on_outside_press(
     if press.entity != press.original_event_target() {
         return;
     }
-    let Some(held) = focus.get() else {
+    let Some(focused) = focus.get() else {
         return;
     };
     // A popup holds the focus to stay open, and closes itself.
-    let in_popup = core::iter::once(held)
-        .chain(parents.iter_ancestors(held))
+    let in_popup = core::iter::once(focused)
+        .chain(parents.iter_ancestors(focused))
         .any(|node| popups.contains(node));
     if in_popup {
         return;
     }
     let pressed = press.entity;
     // On it, in it, or on the frame it sits in.
-    let near = pressed == held
-        || parents.iter_ancestors(pressed).any(|up| up == held)
-        || parents.get(held).is_ok_and(|up| up.parent() == pressed);
-    if !near {
+    let inside = pressed == focused
+        || parents.iter_ancestors(pressed).any(|up| up == focused)
+        || parents
+            .get(focused)
+            .is_ok_and(|up| up.parent() == pressed);
+    if !inside {
         focus.clear();
     }
 }
@@ -679,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gesture_under_way_answers_alone() {
+    fn an_active_gesture_scope_handles_keys_exclusively() {
         const DRAG: ScopeId = ScopeId("test.drag");
         let mut app = app();
         app.add_scope(ScopeSpec {
@@ -711,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rebound_command_answers_its_new_key_only() {
+    fn a_rebound_command_runs_on_its_new_key_only() {
         let mut app = app();
         let w = Chord::key(KeyCode::KeyW);
         let e = Chord::key(KeyCode::KeyE);

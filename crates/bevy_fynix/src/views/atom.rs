@@ -123,7 +123,7 @@ pub(crate) struct AtomBox {
     pub atom: Atom,
     slot: Option<Entity>,
     /// Where the view is, in the pixels of the text layout.
-    pub chip: Rect,
+    pub view_rect: Rect,
     /// Whether the view has shown, once its line had room for it.
     shown: bool,
 }
@@ -133,7 +133,7 @@ impl AtomBox {
         Self {
             atom,
             slot: None,
-            chip: Rect::default(),
+            view_rect: Rect::default(),
             shown: false,
         }
     }
@@ -146,7 +146,7 @@ impl AtomBox {
 /// the baseline, which can be above the bottom of the line. The view
 /// is centred in the room instead, so a line of views never
 /// reaches into the next.
-fn room<B: Brush>(
+fn line_bounds<B: Brush>(
     layout: &Layout<B>,
     baseline: f32,
 ) -> Option<(f32, f32)> {
@@ -155,10 +155,10 @@ fn room<B: Brush>(
         .lines()
         .zip(tops)
         .min_by(|(a, _), (b, _)| {
-            let off = |line: &parley::Line<'_, B>| {
+            let baseline_distance = |line: &parley::Line<'_, B>| {
                 (line.metrics().baseline - baseline).abs()
             };
-            off(a).total_cmp(&off(b))
+            baseline_distance(a).total_cmp(&baseline_distance(b))
         })
         .map(|(line, top)| (top, line.metrics().line_height))
 }
@@ -178,18 +178,20 @@ type Placed = (
 );
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_observer(release)
-        .add_systems(Update, build.in_set(FynixSystems::Settle))
+    app.add_observer(despawn_slot)
+        .add_systems(Update, build.in_set(FynixSystems::PostMount))
         .add_systems(
             PostUpdate,
-            (overlay::keep_drawn, place).chain().after(text_system),
+            (overlay::sync_drawn_layout, place)
+                .chain()
+                .after(text_system),
         );
 }
 
 /// On a text whose atoms have all had room in its lines: it has been
 /// shown whole.
 #[derive(Component)]
-struct Settled;
+struct AtomsLaidOut;
 
 /// Builds the view of each atom that has a host to be in.
 fn build(
@@ -197,21 +199,21 @@ fn build(
     hosts: Query<&AtomHost>,
     mut commands: Commands,
 ) {
-    for (entity, held, parent) in &boxes {
+    for (entity, atom_box, parent) in &boxes {
         let Ok(host) = hosts.get(parent.parent()) else {
             continue;
         };
-        if held.slot.is_some() {
+        if atom_box.slot.is_some() {
             continue;
         }
-        let (atom, host) = (held.atom.clone(), host.0);
+        let (atom, host) = (atom_box.atom.clone(), host.0);
         commands.queue(move |world: &mut World| {
             if world.get_entity(entity).is_err() {
                 return;
             }
             let slot = (atom.spawn)(world, host);
             match world.get_mut::<AtomBox>(entity) {
-                Some(mut held) => held.slot = Some(slot),
+                Some(mut atom_box) => atom_box.slot = Some(slot),
                 None => {
                     world.entity_mut(slot).despawn();
                 }
@@ -221,7 +223,7 @@ fn build(
 }
 
 /// Despawns the view of an atom when its box is removed.
-fn release(
+fn despawn_slot(
     removed: On<Remove<AtomBox>>,
     boxes: Query<&AtomBox>,
     mut commands: Commands,
@@ -252,18 +254,18 @@ fn place(
         &ComputedNode,
         &overlay::DrawnLayout,
         &ChildOf,
-        Has<Settled>,
+        Has<AtomsLaidOut>,
     )>,
     mut slots: Query<Placed, With<Slot>>,
     // The texts, and the nodes of the views under the slots.
-    mut under: Query<overlay::Under, Without<Slot>>,
+    mut under: Query<overlay::DescendantQuery, Without<Slot>>,
     mut commands: Commands,
 ) {
     // Each box sized as its view, and the texts laid out without the
     // room one of them needs.
-    let mut waiting = HashSet::<Entity>::new();
-    for (_, held, mut inline, parent) in &mut boxes {
-        let size = held
+    let mut needs_relayout = HashSet::<Entity>::new();
+    for (_, atom_box, mut inline, parent) in &mut boxes {
+        let size = atom_box
             .slot
             .and_then(|slot| slots.get(slot).ok())
             .map_or(Vec2::ZERO, |(measured, ..)| {
@@ -276,8 +278,8 @@ fn place(
                 kind: InlineBoxKind::InFlow,
                 size: Vec2::new(size.x + 2.0 * GAP, size.y),
             });
-        if resized || held.slot.is_none() {
-            waiting.insert(parent.parent());
+        if resized || atom_box.slot.is_none() {
+            needs_relayout.insert(parent.parent());
         }
     }
     // Whether each text with atoms is visible: one never shown whole
@@ -296,26 +298,26 @@ fn place(
         if node.size().x <= 0.0 {
             continue;
         }
-        let whole = !waiting.contains(&text);
-        let body_seen = under
+        let all_sized = !needs_relayout.contains(&text);
+        let body_visible = under
             .get(body.parent())
             .is_ok_and(|(_, seen, ..)| seen.get());
-        if let Ok((_, mut seen, ..)) = under.get_mut(text) {
+        if let Ok((_, mut inherited, ..)) = under.get_mut(text) {
             if !settled {
-                seen.set_if_neq(if body_seen && whole {
+                inherited.set_if_neq(if body_visible && all_sized {
                     InheritedVisibility::VISIBLE
                 } else {
                     InheritedVisibility::HIDDEN
                 });
             }
-            shown.insert(text, seen.get());
+            shown.insert(text, inherited.get());
         }
-        if whole && !settled {
-            commands.entity(text).insert(Settled);
+        if all_sized && !settled {
+            commands.entity(text).insert(AtomsLaidOut);
         }
     }
-    for (entity, mut held, _, parent) in &mut boxes {
-        let Some(slot) = held.slot else {
+    for (entity, mut atom_box, _, parent) in &mut boxes {
+        let Some(slot) = atom_box.slot else {
             continue;
         };
         let Ok((layout, text, block, ..)) =
@@ -323,7 +325,7 @@ fn place(
         else {
             continue;
         };
-        let text_seen = match shown.get(&parent.parent()) {
+        let text_visibility = match shown.get(&parent.parent()) {
             Some(true) => InheritedVisibility::VISIBLE,
             _ => InheritedVisibility::HIDDEN,
         };
@@ -331,9 +333,9 @@ fn place(
             measured,
             mut node,
             mut visibility,
-            mut seen,
+            mut inherited,
             mut transform,
-            kids,
+            children,
         )) = slots.get_mut(slot)
         else {
             continue;
@@ -347,47 +349,47 @@ fn place(
             .find(|(placed, ..)| *placed == entity)
             .map(|(_, _, rect)| *rect);
         // Whether the text was laid out with the room the view needs.
-        let fits = !waiting.contains(&parent.parent());
+        let fits = !needs_relayout.contains(&parent.parent());
         let Some(rect) = placed else {
             continue;
         };
         let gap = GAP / scale;
-        let high = size.y / scale;
-        let top = room(&block.0, rect.max.y)
+        let height = size.y / scale;
+        let top = line_bounds(&block.0, rect.max.y)
             .map_or(rect.min.y, |(top, line_height)| {
-                top + (line_height - high) / 2.0
+                top + (line_height - height) / 2.0
             });
         let chip = Rect::new(
             rect.min.x + gap,
             top,
             rect.max.x - gap,
-            top + high,
+            top + height,
         );
-        if held.chip != chip {
-            held.chip = chip;
+        if atom_box.view_rect != chip {
+            atom_box.view_rect = chip;
         }
-        let moved = overlay::put_corner(
+        let moved = overlay::set_position(
             &mut node,
             measured,
             &mut transform,
             chip.min * scale,
         );
         // A new view shows once the line has room for it, and stays.
-        held.shown |= fits;
-        let was = *seen;
-        overlay::set_shown(
+        atom_box.shown |= fits;
+        let was = *inherited;
+        overlay::set_visible(
             &mut visibility,
-            &mut seen,
-            held.shown,
-            text_seen,
+            &mut inherited,
+            atom_box.shown,
+            text_visibility,
         );
-        if let Some(kids) = kids
-            && (moved.is_some() || was != *seen)
+        if let Some(children) = children
+            && (moved.is_some() || was != *inherited)
         {
-            overlay::follow(
-                kids,
+            overlay::sync_descendants(
+                children,
                 moved.unwrap_or(Vec2::ZERO),
-                seen.get(),
+                inherited.get(),
                 &mut under,
             );
         }

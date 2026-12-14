@@ -105,8 +105,9 @@ pub enum FynixSystems {
     Prepare,
     /// Views are built and patched.
     Mount,
-    /// What is built settles: text inputs and entrances.
-    Settle,
+    /// After [`Mount`](Self::Mount): text inputs sync and entrances
+    /// clear.
+    PostMount,
 }
 
 /// What every theme's [`FynixPlugin`] shares, added once.
@@ -145,7 +146,7 @@ impl Plugin for CorePlugin {
             (
                 FynixSystems::Prepare,
                 FynixSystems::Mount,
-                FynixSystems::Settle,
+                FynixSystems::PostMount,
             )
                 .chain(),
         )
@@ -155,15 +156,15 @@ impl Plugin for CorePlugin {
         )
         .add_systems(
             Update,
-            (views::sync_text_inputs, leave::settle_entrances)
+            (views::sync_text_inputs, leave::clear_entering)
                 .chain()
-                .in_set(FynixSystems::Settle),
+                .in_set(FynixSystems::PostMount),
         )
         // Navigation passes over hidden rows, and a popup built this
         // frame is hidden until its visibility propagates.
         .add_systems(
             PostUpdate,
-            views::focus_first
+            views::focus_initial_row
                 .after(VisibilitySystems::VisibilityPropagate)
                 .before(MenuFocusSystem)
                 .before(InputFocusSystems::FocusChangeEvents),

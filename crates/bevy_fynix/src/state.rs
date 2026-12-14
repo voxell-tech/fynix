@@ -169,9 +169,9 @@ pub trait StateExt: Sized {
         self.when_in::<State<S>, F>(rules)
     }
 
-    /// This view, animating in from what `away` sets and out to it
-    /// again: `away` applies while it is [`Entering`] and while it is
-    /// [`Leaving`](crate::Leaving). It needs a transition to move,
+    /// This view, animating in from what `hidden_rules` sets and out
+    /// to it again: `hidden_rules` applies while it is [`Entering`]
+    /// and while it is [`Leaving`](crate::Leaving). It needs a transition to move,
     /// and, to leave at all, a `keyed` or `each` with a presence to
     /// drop it.
     ///
@@ -181,14 +181,14 @@ pub trait StateExt: Sized {
     #[allow(clippy::type_complexity)]
     fn appear<T: 'static>(
         self,
-        away: fn(&mut Cx<'_, Bevy, T>),
+        hidden_rules: fn(&mut Cx<'_, Bevy, T>),
     ) -> When<
         When<Self, fn(&mut Cx<'_, Bevy, T>), State<Entering>>,
         fn(&mut Cx<'_, Bevy, T>),
         State<crate::Leaving>,
     > {
-        self.when::<Entering, _>(away)
-            .when::<crate::Leaving, _>(away)
+        self.when::<Entering, _>(hidden_rules)
+            .when::<crate::Leaving, _>(hidden_rules)
     }
 }
 
@@ -321,7 +321,7 @@ mod tests {
                 | Tone::Info
                 | Tone::Attention
                 | Tone::Reference
-                | Tone::Rest
+                | Tone::Neutral
                 | Tone::OnSolid
                 | Tone::SuccessText
                 | Tone::MergedText
@@ -356,7 +356,7 @@ mod tests {
             0.0
         }
 
-        fn row(&self) -> f32 {
+        fn row_height(&self) -> f32 {
             20.0
         }
 
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn a_state_rule_beats_the_call_site_and_a_binding() {
+    fn a_state_rule_overrides_the_call_site_and_a_binding() {
         let mut app = app();
         let fixed = mount::<Test>(
             app.world_mut(),
@@ -455,19 +455,23 @@ mod tests {
                     cx.set::<Label>(accent);
                 }),
         );
-        let [lit, kept] = children(&app, root)[..] else {
+        let [accented, opted_out] = children(&app, root)[..] else {
             panic!("two labels");
         };
 
         hover(&mut app, root, true);
         app.update();
 
-        assert_eq!(color(&app, lit), Color::WHITE);
-        assert_eq!(color(&app, kept), DIM, "its call site opts out");
+        assert_eq!(color(&app, accented), Color::WHITE);
+        assert_eq!(
+            color(&app, opted_out),
+            DIM,
+            "its call site opts out"
+        );
 
         hover(&mut app, root, false);
         app.update();
-        assert_eq!(color(&app, lit), BLACK);
+        assert_eq!(color(&app, accented), BLACK);
     }
 
     #[test]
@@ -555,7 +559,7 @@ mod tests {
     struct Selection(Tone);
 
     #[test]
-    fn reduced_motion_finishes_a_transition_under_way() {
+    fn reduced_motion_finishes_a_transition_in_progress() {
         let mut app = app();
         let node = mount::<Test>(
             app.world_mut(),

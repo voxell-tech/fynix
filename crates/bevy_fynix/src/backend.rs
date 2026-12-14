@@ -22,23 +22,23 @@ pub struct Unmounted(pub Vec<Entity>);
 /// A child its parent spawned for itself, retained when the views
 /// under the parent are reordered.
 #[derive(Component, Default)]
-pub(crate) struct Kept;
+pub(crate) struct Retained;
 
 /// A change to a node as it is spawned.
-type Sow = Box<dyn FnOnce(&mut EntityWorldMut) + Send + Sync>;
+type SpawnHook = Box<dyn FnOnce(&mut EntityWorldMut) + Send + Sync>;
 
 /// What is applied to the next node spawned before anything is
-/// written to it, pushed by [`Seeded`](crate::views::Seeded).
+/// written to it, pushed by [`SpawnedWith`](crate::views::SpawnedWith).
 #[derive(Resource, Default)]
-pub(crate) struct Seed(Vec<Sow>);
+pub(crate) struct SpawnHooks(Vec<SpawnHook>);
 
-impl Seed {
-    /// Queues `seed` to run on the next node spawned.
+impl SpawnHooks {
+    /// Queues `hook` to run on the next node spawned.
     pub(crate) fn push(
         &mut self,
-        seed: impl FnOnce(&mut EntityWorldMut) + Send + Sync + 'static,
+        hook: impl FnOnce(&mut EntityWorldMut) + Send + Sync + 'static,
     ) {
-        self.0.push(Box::new(seed));
+        self.0.push(Box::new(hook));
     }
 
     /// Clears what would have been applied to the next node.
@@ -66,13 +66,13 @@ impl fynix::Backend for Bevy {
         parent: Option<Entity>,
         _kind: Option<TypeId>,
     ) -> Entity {
-        let seeds = world
-            .get_resource_mut::<Seed>()
-            .map(|mut seed| core::mem::take(&mut seed.0))
+        let hooks = world
+            .get_resource_mut::<SpawnHooks>()
+            .map(|mut queued| core::mem::take(&mut queued.0))
             .unwrap_or_default();
         let mut entity = world.spawn(Node::default());
-        for seed in seeds {
-            seed(&mut entity);
+        for hook in hooks {
+            hook(&mut entity);
         }
         let node = entity.id();
         if let Some(parent) = parent {
@@ -98,14 +98,15 @@ impl fynix::Backend for Bevy {
     ) {
         // Ahead of the views, where it was spawned: what the node
         // spawned for itself.
-        let kept = world
+        let retained = world
             .get::<Children>(parent)
             .into_iter()
             .flatten()
             .copied()
-            .filter(|&child| world.get::<Kept>(child).is_some());
-        let all =
-            kept.chain(children.iter().copied()).collect::<Vec<_>>();
+            .filter(|&child| world.get::<Retained>(child).is_some());
+        let all = retained
+            .chain(children.iter().copied())
+            .collect::<Vec<_>>();
         world.entity_mut(parent).replace_children(&all);
     }
 

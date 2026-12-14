@@ -112,10 +112,10 @@ impl Heights {
             at - start..end - start,
             core::iter::repeat_n((estimate, false), inserted),
         );
-        let pieces = into_blocks(rows);
-        let same = pieces.len() == stop - first;
+        let new_blocks = into_blocks(rows);
+        let same = new_blocks.len() == stop - first;
         if same {
-            for (block, piece) in (first..).zip(&pieces) {
+            for (block, piece) in (first..).zip(&new_blocks) {
                 let was = &self.blocks[block];
                 let rows = piece.rows.len() as isize
                     - was.rows.len() as isize;
@@ -123,7 +123,7 @@ impl Heights {
                 self.add(block, rows, px);
             }
         }
-        self.blocks.splice(first..stop, pieces);
+        self.blocks.splice(first..stop, new_blocks);
         if !same {
             self.rebuild();
         }
@@ -133,19 +133,19 @@ impl Heights {
     /// Sets the measured height of the row `index`.
     pub(super) fn set(&mut self, index: usize, height: f32) {
         let (block, row, _) = self.locate(index);
-        let (was, known) = &mut self.blocks[block].rows[row];
-        *known = true;
-        if *was == height {
+        let (previous, measured) = &mut self.blocks[block].rows[row];
+        *measured = true;
+        if *previous == height {
             return;
         }
-        let by = f64::from(height) - f64::from(*was);
-        *was = height;
-        self.blocks[block].px += by;
-        self.add(block, 0, by);
+        let delta = f64::from(height) - f64::from(*previous);
+        *previous = height;
+        self.blocks[block].px += delta;
+        self.add(block, 0, delta);
     }
 
     /// Marks every row's height as an estimate only.
-    pub(super) fn forget(&mut self) {
+    pub(super) fn mark_all_estimated(&mut self) {
         for block in &mut self.blocks {
             for (_, known) in &mut block.rows {
                 *known = false;
@@ -213,7 +213,7 @@ impl Heights {
         (block, index - rows, px)
     }
 
-    fn above(&self, block: usize) -> f64 {
+    fn block_offset(&self, block: usize) -> f64 {
         let (mut at, mut px) = (0, 0.0);
         let mut step = self.top_step();
         while step > 0 {
@@ -262,7 +262,7 @@ impl Heights {
                 } else {
                     block += 1;
                     row = 0;
-                    at = self.above(block);
+                    at = self.block_offset(block);
                 }
             }
             Some(offset)
@@ -333,18 +333,18 @@ mod tests {
         z ^ (z >> 31)
     }
 
-    fn below(state: &mut u64, bound: usize) -> usize {
+    fn random_below(state: &mut u64, bound: usize) -> usize {
         (splitmix64(state) % bound as u64) as usize
     }
 
     /// The same rows stored plainly: each one's height and whether it
     /// was measured, and the pixels above each row and the total.
-    struct Plain {
+    struct Reference {
         rows: Vec<(f32, bool)>,
         offsets: Vec<f64>,
     }
 
-    impl Plain {
+    impl Reference {
         fn new(rows: Vec<(f32, bool)>) -> Self {
             let offsets = core::iter::once(0.0)
                 .chain(rows.iter().scan(0.0, |at, &(height, _)| {
@@ -371,21 +371,23 @@ mod tests {
         heights.resize(rows.len(), ESTIMATE);
         for step in 0..200 {
             let len = rows.len();
-            let estimate = ESTIMATE + below(&mut random, 4) as f32;
-            if below(&mut random, 6) == 0 {
-                let count = below(&mut random, 6_001);
+            let estimate =
+                ESTIMATE + random_below(&mut random, 4) as f32;
+            if random_below(&mut random, 6) == 0 {
+                let count = random_below(&mut random, 6_001);
                 heights.resize(count, estimate);
                 rows.resize(count, (estimate, false));
             } else {
-                let most = if below(&mut random, 8) == 0 {
+                let most = if random_below(&mut random, 8) == 0 {
                     1_500
                 } else {
                     8
                 };
-                let at = below(&mut random, len + 1);
+                let at = random_below(&mut random, len + 1);
                 let removed =
-                    below(&mut random, most.min(len - at) + 1);
-                let mut inserted = below(&mut random, most + 1);
+                    random_below(&mut random, most.min(len - at) + 1);
+                let mut inserted =
+                    random_below(&mut random, most + 1);
                 if len - removed + inserted > 6_000 {
                     inserted = 0;
                 }
@@ -395,14 +397,15 @@ mod tests {
                     core::iter::repeat_n((estimate, false), inserted),
                 );
             }
-            for _ in 0..below(&mut random, 20).min(rows.len()) {
-                let index = below(&mut random, rows.len());
+            for _ in 0..random_below(&mut random, 20).min(rows.len())
+            {
+                let index = random_below(&mut random, rows.len());
                 let height =
-                    8.0 + below(&mut random, 256) as f32 / 8.0;
+                    8.0 + random_below(&mut random, 256) as f32 / 8.0;
                 heights.set(index, height);
                 rows[index] = (height, true);
             }
-            if below(&mut random, 10) == 0 {
+            if random_below(&mut random, 10) == 0 {
                 heights.reestimate(estimate);
                 for (height, known) in &mut rows {
                     if !*known {
@@ -410,21 +413,21 @@ mod tests {
                     }
                 }
             }
-            if below(&mut random, 20) == 0 {
-                heights.forget();
+            if random_below(&mut random, 20) == 0 {
+                heights.mark_all_estimated();
                 for (_, known) in &mut rows {
                     *known = false;
                 }
             }
 
             let when = format!("step {step}");
-            let plain = Plain::new(rows.clone());
+            let plain = Reference::new(rows.clone());
             let len = rows.len();
             assert_eq!(heights.len(), len, "{when}");
             assert_eq!(heights.total(), plain.offsets[len], "{when}");
             assert_eq!(heights.row(len), None, "{when}");
             for _ in 0..50 {
-                let index = below(&mut random, len + 1);
+                let index = random_below(&mut random, len + 1);
                 assert_eq!(
                     heights.offset(index),
                     plain.offsets[index],
@@ -435,7 +438,7 @@ mod tests {
                     rows.get(index).copied(),
                     "{when}: row {index}"
                 );
-                let y = below(
+                let y = random_below(
                     &mut random,
                     plain.offsets[len] as usize * 8 + 800,
                 ) as f64
@@ -446,7 +449,7 @@ mod tests {
                     "{when}: the row at {y}"
                 );
             }
-            let from = below(&mut random, len + 1);
+            let from = random_below(&mut random, len + 1);
             let walked = heights
                 .offsets(from)
                 .take((len + 1 - from).min(600))

@@ -4,14 +4,14 @@
 use core::time::Duration;
 use std::string::ToString;
 
-use super::{Fake, Lit, Text, Ui, Warm, World, text, watch};
+use super::{Active, Fake, Text, Ui, Warm, World, text, watch};
 use crate::{AnyView, Cx, Prop, ScopedExt, View, ViewExt, keyed};
 
 impl Ui<Warm> {
-    /// Sets `node` lit or unlit, marks it dirty as a backend would,
-    /// and runs an update.
-    fn light(&mut self, node: usize, lit: bool) {
-        self.world.light(node, lit);
+    /// Sets `node` active or inactive, marks it dirty as a backend
+    /// would, and runs an update.
+    fn set_active(&mut self, node: usize, active: bool) {
+        self.world.set_active(node, active);
         self.mounted.mark_dirty(node);
         self.update(Duration::ZERO, false);
     }
@@ -21,8 +21,8 @@ impl Ui<Warm> {
     }
 }
 
-/// A root node with `children`, its rules depending on [`Lit`].
-fn lit_root(
+/// A root node with `children`, its rules depending on [`Active`].
+fn active_root(
     rules: impl FnOnce(&mut Cx<'_, Fake, Warm>) + 'static,
     children: impl FnOnce(&mut Cx<'_, Fake, Warm>) + 'static,
 ) -> impl View<Fake, Warm> {
@@ -31,7 +31,7 @@ fn lit_root(
         cx.under(root, children);
         root
     })
-    .when_in::<Lit, _>(rules)
+    .when_in::<Active, _>(rules)
 }
 
 fn big(cx: &mut Cx<'_, Fake, Warm>) {
@@ -39,47 +39,49 @@ fn big(cx: &mut Cx<'_, Fake, Warm>) {
 }
 
 #[test]
-fn a_state_rule_on_an_element_beats_its_call_site_while_it_holds() {
+fn a_state_rule_on_an_element_overrides_its_call_site_while_active() {
     let mut ui = Ui::new(Warm);
-    let node = ui.build(text("x").size(9.0).when_in::<Lit, _>(big));
+    let node =
+        ui.build(text("x").size(9.0).when_in::<Active, _>(big));
     assert_eq!(ui.size(node), 9.0);
 
-    ui.light(node, true);
+    ui.set_active(node, true);
     assert_eq!(ui.size(node), 30.0);
 
-    ui.light(node, false);
+    ui.set_active(node, false);
     assert_eq!(ui.size(node), 9.0);
 }
 
 #[test]
-fn of_two_state_rules_on_one_element_the_later_written_wins() {
+fn of_two_state_rules_on_one_element_the_later_overrides() {
     let mut ui = Ui::new(Warm);
-    let node =
-        ui.build(text("x").when_in::<Lit, _>(big).when_in::<Lit, _>(
+    let node = ui.build(
+        text("x").when_in::<Active, _>(big).when_in::<Active, _>(
             |cx: &mut Cx<'_, Fake, Warm>| {
                 cx.set::<Text>(|text, _| text.size(40.0));
             },
-        ));
+        ),
+    );
 
-    ui.light(node, true);
+    ui.set_active(node, true);
 
     assert_eq!(ui.size(node), 40.0);
 }
 
 #[test]
-fn of_two_state_rules_set_in_one_scope_the_later_written_wins() {
+fn of_two_state_rules_set_in_one_scope_the_later_overrides() {
     let mut ui = Ui::new(Warm);
     let node =
         ui.build(text("x").rules(|cx: &mut Cx<'_, Fake, Warm>| {
-            cx.when::<Lit>(|cx| {
+            cx.when::<Active>(|cx| {
                 cx.set::<Text>(|text, _| text.size(30.0))
             });
-            cx.when::<Lit>(|cx| {
+            cx.when::<Active>(|cx| {
                 cx.set::<Text>(|text, _| text.size(40.0))
             });
         }));
 
-    ui.light(node, true);
+    ui.set_active(node, true);
 
     assert_eq!(ui.size(node), 40.0);
 }
@@ -88,7 +90,7 @@ fn of_two_state_rules_set_in_one_scope_the_later_written_wins() {
 fn a_state_rule_on_an_ancestor_fills_only_what_the_call_site_left_unset()
  {
     let mut ui = Ui::new(Warm);
-    let root = ui.build(lit_root(big, |cx| {
+    let root = ui.build(active_root(big, |cx| {
         cx.build(text("ruled"));
         cx.build(text("explicit").size(9.0));
     }));
@@ -96,23 +98,23 @@ fn a_state_rule_on_an_ancestor_fills_only_what_the_call_site_left_unset()
         panic!("two texts");
     };
 
-    ui.light(root, true);
+    ui.set_active(root, true);
 
     assert_eq!(ui.size(ruled), 30.0, "read on the root, not its own");
     assert_eq!(ui.size(explicit), 9.0, "an explicit value opts out");
 }
 
 #[test]
-fn a_state_rule_beats_a_set_rule_set_inside_it() {
+fn a_state_rule_overrides_a_set_rule_set_inside_it() {
     let mut ui = Ui::new(Warm);
-    let root = ui.build(lit_root(big, |cx| {
+    let root = ui.build(active_root(big, |cx| {
         cx.set::<Text>(|text, _| text.size(20.0));
         cx.build(text("x"));
     }));
     let child = ui.world.children(root)[0];
     assert_eq!(ui.size(child), 20.0);
 
-    ui.light(root, true);
+    ui.set_active(root, true);
 
     assert_eq!(ui.size(child), 30.0);
 }
@@ -120,7 +122,7 @@ fn a_state_rule_beats_a_set_rule_set_inside_it() {
 #[test]
 fn the_node_a_state_rule_is_read_on_is_watched() {
     let mut ui = Ui::new(Warm);
-    let root = ui.build(lit_root(big, |cx| {
+    let root = ui.build(active_root(big, |cx| {
         cx.build(text("a"));
         cx.build(text("b"));
     }));
@@ -131,17 +133,17 @@ fn the_node_a_state_rule_is_read_on_is_watched() {
 #[test]
 fn a_rebuilt_element_keeps_the_state_rule_around_it() {
     let mut ui = Ui::new(Warm);
-    let root = ui.build(lit_root(big, |cx| {
-        cx.build(keyed(watch(|world: &World| world.pick), |&pick| {
+    let root = ui.build(active_root(big, |cx| {
+        cx.build(keyed(watch(|world: &World| world.key), |&pick| {
             text(pick.to_string()).boxed()
         }));
     }));
     let container = ui.world.children(root)[0];
 
-    ui.world.pick = 1;
+    ui.world.key = 1;
     ui.world.version += 1;
     ui.update(Duration::ZERO, false);
-    ui.light(root, true);
+    ui.set_active(root, true);
 
     let child = ui.world.children(container)[0];
     assert_eq!(ui.world.node(child).text, "1");
@@ -149,7 +151,7 @@ fn a_rebuilt_element_keeps_the_state_rule_around_it() {
 }
 
 #[test]
-fn a_root_rule_reaches_the_root_alone() {
+fn a_root_rule_applies_to_the_root_only() {
     let mut ui = Ui::new(Warm);
     let lone = ui.build(
         text("lone")
@@ -171,7 +173,7 @@ fn a_root_rule_reaches_the_root_alone() {
 }
 
 #[test]
-fn a_default_is_weaker_than_an_outer_rule() {
+fn an_outer_rule_overrides_a_default() {
     let mut ui = Ui::new(Warm);
     let nodes = ui.under(|cx| {
         cx.set::<Text>(|text, _| text.size(20.0));
@@ -195,32 +197,32 @@ fn a_default_is_weaker_than_an_outer_rule() {
 }
 
 #[test]
-fn a_state_rule_moves_over_a_transition_around_it() {
+fn a_state_rule_animates_over_a_transition_around_it() {
     let mut ui = Ui::new(Warm);
     let node = ui.build(
         text("x")
             .size(10.0)
-            .when_in::<Lit, _>(big)
+            .when_in::<Active, _>(big)
             .transition(Warm::curve),
     );
 
-    ui.light(node, true);
+    ui.set_active(node, true);
     ui.update(Duration::from_millis(500), false);
 
     assert_eq!(ui.size(node), 20.0);
 }
 
 #[test]
-fn a_bound_prop_in_a_state_rule_is_followed() {
+fn a_bound_prop_in_a_state_rule_is_tracked() {
     let mut ui = Ui::new(Warm);
-    let node = ui.build(text("x").when_in::<Lit, _>(
+    let node = ui.build(text("x").when_in::<Active, _>(
         |cx: &mut Cx<'_, Fake, Warm>| {
             cx.set::<Text>(|text, _| {
                 text.size(watch(|world: &World| world.count as f32))
             });
         },
     ));
-    ui.light(node, true);
+    ui.set_active(node, true);
 
     ui.world.set(40);
     ui.update(Duration::ZERO, false);

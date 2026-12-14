@@ -10,7 +10,7 @@ use bevy::ecs::system::Commands;
 use bevy::ecs::world::World;
 use bevy::ui_widgets::Activate;
 
-use crate::backend::Seed;
+use crate::backend::SpawnHooks;
 use crate::tokens::Tone;
 use crate::views::{Icon, Label, Rich};
 use crate::{Bevy, Cx, View};
@@ -37,7 +37,7 @@ pub struct Tagged<V, C> {
 
 /// A view whose root node has a bundle from the moment it is
 /// spawned, before anything is written to it.
-pub struct Seeded<V, N> {
+pub struct SpawnedWith<V, N> {
     inner: V,
     bundle: N,
 }
@@ -94,20 +94,20 @@ impl<T, V: View<Bevy, T>, C: Component> View<Bevy, T>
     }
 }
 
-impl<T, V, N> View<Bevy, T> for Seeded<V, N>
+impl<T, V, N> View<Bevy, T> for SpawnedWith<V, N>
 where
     V: View<Bevy, T>,
     N: Bundle,
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let bundle = self.bundle;
-        cx.world.init_resource::<Seed>();
-        cx.world.resource_mut::<Seed>().push(move |entity| {
+        cx.world.init_resource::<SpawnHooks>();
+        cx.world.resource_mut::<SpawnHooks>().push(move |entity| {
             entity.insert(bundle);
         });
         let node = self.inner.build(cx);
         // If the view spawned nothing, no other node receives it.
-        cx.world.resource_mut::<Seed>().clear();
+        cx.world.resource_mut::<SpawnHooks>().clear();
         node
     }
 }
@@ -160,8 +160,11 @@ pub trait BehaviorExt: Sized {
     /// the view spawns, which is its root. Use
     /// [`tagged`](Self::tagged) for a component that need not be
     /// there for the first write.
-    fn seeded<N: Bundle>(self, bundle: N) -> Seeded<Self, N> {
-        Seeded {
+    fn spawned_with<N: Bundle>(
+        self,
+        bundle: N,
+    ) -> SpawnedWith<Self, N> {
+        SpawnedWith {
             inner: self,
             bundle,
         }

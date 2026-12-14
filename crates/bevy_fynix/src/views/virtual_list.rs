@@ -20,7 +20,7 @@ use bevy::ui::{
     ScrollPosition, Val, percent, px,
 };
 use heights::Heights;
-use sideways::{Cells, RevealX, Widths};
+use sideways::{Cells, Overflows, RevealX};
 
 use crate::prop::{Prop, Signal, each};
 use crate::scroll::{self, ScrollGoal};
@@ -34,7 +34,7 @@ const OVERSCAN: f32 = 1000.0;
 
 /// How much of a row, in logical px, has to be visible for it to
 /// count as visible, so that a row visible only by rounding does not.
-const SHOWN: f64 = 0.5;
+const MIN_VISIBLE: f64 = 0.5;
 
 /// The most row slots a list builds: a budget of nodes laid out and
 /// drawn every frame, which rows a few pixels high would otherwise
@@ -63,7 +63,7 @@ pub struct VirtualListView<R> {
     pub frame: Frame,
     count: Prop<usize>,
     estimate: f32,
-    sideways: Prop<bool>,
+    horizontal_scroll: Prop<bool>,
     follow: Prop<bool>,
     overscan: f32,
     row: R,
@@ -130,7 +130,7 @@ pub fn virtual_list<R>(
             .grow(1.0),
         count: count.into(),
         estimate,
-        sideways: Prop::Value(false),
+        horizontal_scroll: Prop::Value(false),
         follow: Prop::Value(false),
         overscan: OVERSCAN,
         row,
@@ -206,22 +206,26 @@ where
         ));
         area.get_mut::<Node>().expect("a frame node").flex_basis =
             px(0.0);
-        cx.effect(list, self.sideways, |world, list, &on| {
-            let mut area = world.entity_mut(list);
-            if let Some(mut state) = area.get_mut::<VirtualList>()
-                && state.widths.is_some() != on
-            {
-                state.widths = on.then(Widths::default);
-                state.sideways_switched = true;
-            }
-            if let Some(mut node) = area.get_mut::<Node>() {
-                node.overflow.x = if on {
-                    OverflowAxis::Scroll
-                } else {
-                    OverflowAxis::Clip
-                };
-            }
-        });
+        cx.effect(
+            list,
+            self.horizontal_scroll,
+            |world, list, &on| {
+                let mut area = world.entity_mut(list);
+                if let Some(mut state) = area.get_mut::<VirtualList>()
+                    && state.widths.is_some() != on
+                {
+                    state.widths = on.then(Overflows::default);
+                    state.horizontal_scroll_toggled = true;
+                }
+                if let Some(mut node) = area.get_mut::<Node>() {
+                    node.overflow.x = if on {
+                        OverflowAxis::Scroll
+                    } else {
+                        OverflowAxis::Clip
+                    };
+                }
+            },
+        );
         *cx.world.get_mut::<Node>(spacer).expect("a node") = Node {
             position_type: PositionType::Absolute,
             top: px(0.0),
@@ -242,7 +246,7 @@ where
                     |&slot| slot,
                     move |&slot| slot_view(list, slot, row.clone()),
                 )
-                .within(track()),
+                .within(slot_container()),
             )
         });
         list
@@ -290,7 +294,7 @@ pub struct VirtualList {
     count: usize,
     heights: Heights,
     spacer: Entity,
-    slots: Vec<Placed>,
+    slots: Vec<SlotState>,
     /// How many fills there have been, stamped on each slot filled.
     fills: u64,
     spawned: Range<usize>,
@@ -305,17 +309,17 @@ pub struct VirtualList {
     /// in place.
     spliced_above: f64,
     /// The area's width when its rows were measured.
-    across: f32,
+    measured_width: f32,
     physical_per_logical: f64,
     /// How far each row overflows sideways, while the list scrolls
     /// sideways.
-    widths: Option<Widths>,
+    widths: Option<Overflows>,
     /// The width of the rows' sideways cells, as last laid out.
     cell_width: Option<f32>,
     reveal_x: Option<RevealX>,
     /// Whether sideways scrolling was turned on or off since the
     /// rows were last placed.
-    sideways_switched: bool,
+    horizontal_scroll_toggled: bool,
 }
 
 /// The props the list tracks: read each frame into [`VirtualList`].
@@ -338,7 +342,7 @@ enum Anchor {
     /// frame until it completes. `placed` is the scroll position the
     /// previous frame set, `None` on the frame the scroll was
     /// requested.
-    Landing { target: Target, placed: Option<f64> },
+    PendingScroll { target: Target, placed: Option<f64> },
 }
 
 /// The target of a scroll in progress.
@@ -369,7 +373,7 @@ enum RevealFrom {
 /// A row slot: its node once built, the row it displays and the fill
 /// that assigned it that row, and its position in the content.
 #[derive(Default)]
-struct Placed {
+struct SlotState {
     node: Option<Entity>,
     /// `None` from a splice that removed its row until the next fill
     /// assigns it another, later in the same update.
@@ -383,11 +387,11 @@ struct Placed {
 
 /// The scroll position a frame sets: jumped there, as a scroll in
 /// progress completes, or shifted with any wheel ease in progress.
-/// `dropped` are the nodes of the slots the frame released.
+/// `released` are the nodes of the slots the frame released.
 struct Scroll {
     to: f32,
     jump: bool,
-    dropped: Vec<Entity>,
+    released: Vec<Entity>,
 }
 
 impl VirtualList {
@@ -412,12 +416,12 @@ impl VirtualList {
             follow,
             placed_at: 0.0,
             spliced_above: 0.0,
-            across: 0.0,
+            measured_width: 0.0,
             physical_per_logical: 1.0,
             widths: None,
             cell_width: None,
             reveal_x: None,
-            sideways_switched: false,
+            horizontal_scroll_toggled: false,
         };
         list.place(&mut [], 0.0, 0.0, 0.0);
         list
@@ -432,7 +436,7 @@ impl VirtualList {
     /// rows it ends among, not growth to follow. A scroll of the
     /// view before then stops it.
     pub fn scroll_to(&mut self, index: usize) {
-        self.land(Target::First(index));
+        self.start_scroll(Target::First(index));
     }
 
     /// Scrolls as little as shows all of the row `index`, at the next
@@ -452,20 +456,20 @@ impl VirtualList {
         index: usize,
         range: Range<f32>,
     ) {
-        self.land(Target::Reveal {
+        self.start_scroll(Target::Reveal {
             index,
             from_top: (range.start, range.end),
             from: None,
         });
     }
 
-    fn land(&mut self, mut target: Target) {
+    fn start_scroll(&mut self, mut target: Target) {
         if let (Anchor::End, Target::Reveal { from, .. }) =
             (self.anchor, &mut target)
         {
             *from = Some(RevealFrom::End);
         }
-        self.anchor = Anchor::Landing {
+        self.anchor = Anchor::PendingScroll {
             target,
             placed: None,
         };
@@ -529,7 +533,8 @@ impl VirtualList {
                 .filter(|index| !(at..end).contains(index))
                 .map(moved);
         }
-        if let Anchor::Landing { target, .. } = &mut self.anchor {
+        if let Anchor::PendingScroll { target, .. } = &mut self.anchor
+        {
             match target {
                 Target::First(index) => *index = moved(*index),
                 Target::Reveal { index, from, .. } => {
@@ -597,12 +602,12 @@ impl VirtualList {
     /// Rows out of sight cannot be measured again, so a change in
     /// the area's width leaves each with the height it had only as an
     /// estimate, until it is visible again or the median changes it.
-    fn measured_across(&mut self, across: f32) {
-        if self.across != across {
-            self.across = across;
-            self.heights.forget();
+    fn set_measured_width(&mut self, across: f32) {
+        if self.measured_width != across {
+            self.measured_width = across;
+            self.heights.mark_all_estimated();
             if let Some(widths) = &mut self.widths {
-                widths.forget();
+                widths.reset();
             }
         }
     }
@@ -611,8 +616,8 @@ impl VirtualList {
         px(self.heights.total() as f32)
     }
 
-    fn shown_at(&self, y: f64) -> usize {
-        self.heights.index_at(y + SHOWN)
+    fn first_visible_at(&self, y: f64) -> usize {
+        self.heights.index_at(y + MIN_VISIBLE)
     }
 
     /// Applies the heights `measured` this frame, computes the view's
@@ -629,18 +634,18 @@ impl VirtualList {
         let shift = core::mem::take(&mut self.spliced_above);
         let scroll = scroll + shift as f32;
         self.placed_at += shift as f32;
-        if let Anchor::Landing {
+        if let Anchor::PendingScroll {
             placed: Some(placed),
             ..
         } = &mut self.anchor
         {
             *placed += shift;
         }
-        let called = matches!(
+        let just_requested = matches!(
             self.anchor,
-            Anchor::Landing { placed: None, .. }
+            Anchor::PendingScroll { placed: None, .. }
         );
-        if scroll != self.placed_at && !called {
+        if scroll != self.placed_at && !just_requested {
             self.anchor =
                 if self.follow && view > 0.0 && scroll >= end {
                     Anchor::End
@@ -650,29 +655,28 @@ impl VirtualList {
         }
         let view = f64::from(view);
         let scroll = f64::from(scroll);
-        let mut anchor = self.shown_at(scroll);
+        let mut anchor = self.first_visible_at(scroll);
         let mut within = scroll - self.heights.offset(anchor);
-        if let Anchor::Landing {
+        if let Anchor::PendingScroll {
             target: Target::Reveal { from, .. },
             ..
         } = &mut self.anchor
         {
             from.get_or_insert(RevealFrom::Row(anchor, within));
         }
-        if core::mem::take(&mut self.sideways_switched) {
+        if core::mem::take(&mut self.horizontal_scroll_toggled) {
             measured = &mut [];
-            self.heights.forget();
+            self.heights.mark_all_estimated();
             self.heights.reestimate(self.estimate);
         }
         for &(index, height) in &*measured {
             self.heights.set(index, height);
         }
-        if let Some(typical) = lower_median(measured)
-            && !ESTIMATE_TOLERANCE
-                .contains(&(typical / self.estimate))
+        if let Some(median) = lower_median(measured)
+            && !ESTIMATE_TOLERANCE.contains(&(median / self.estimate))
         {
-            self.estimate = typical;
-            self.heights.reestimate(typical);
+            self.estimate = median;
+            self.heights.reestimate(median);
         }
         if let Some(widths) = &mut self.widths {
             widths.resize(self.count);
@@ -690,41 +694,42 @@ impl VirtualList {
         let to = match self.anchor {
             Anchor::End if self.follow => bottom,
             Anchor::FirstRow | Anchor::End => at,
-            Anchor::Landing { target, .. } => {
-                self.landing(target, at, bottom, view)
+            Anchor::PendingScroll { target, .. } => {
+                self.target_offset(target, at, bottom, view)
             }
         }
         .clamp(0.0, bottom);
         let at_end = self.follow && to as f32 >= bottom as f32;
-        let landing = match self.anchor {
-            Anchor::Landing { target, placed } => {
-                let landed = placed.is_some_and(|placed| {
+        let pending = match self.anchor {
+            Anchor::PendingScroll { target, placed } => {
+                let completed = placed.is_some_and(|placed| {
                     placed == to || self.shows_measured(to, view)
                 });
-                (!landed).then_some(Anchor::Landing {
+                (!completed).then_some(Anchor::PendingScroll {
                     target,
                     placed: Some(to),
                 })
             }
             _ => None,
         };
-        let jump = matches!(self.anchor, Anchor::Landing { .. });
-        self.anchor = landing.unwrap_or(if at_end {
+        let jump =
+            matches!(self.anchor, Anchor::PendingScroll { .. });
+        self.anchor = pending.unwrap_or(if at_end {
             Anchor::End
         } else {
             Anchor::FirstRow
         });
-        let dropped = self.fill(to, view);
+        let released = self.fill(to, view);
         Scroll {
             to: to as f32,
             jump,
-            dropped,
+            released,
         }
     }
 
     fn shows_measured(&self, scroll: f64, view: f64) -> bool {
-        let first = self.shown_at(scroll);
-        let last = self.heights.index_at(scroll + view - SHOWN);
+        let first = self.first_visible_at(scroll);
+        let last = self.heights.index_at(scroll + view - MIN_VISIBLE);
         (first..=last.max(first)).all(|index| {
             self.heights.row(index).is_none_or(|(_, known)| known)
         })
@@ -732,7 +737,7 @@ impl VirtualList {
 
     /// The scroll position `target` sets this frame, given the
     /// current position (`at`) and the maximum scroll (`bottom`).
-    fn landing(
+    fn target_offset(
         &self,
         target: Target,
         at: f64,
@@ -785,10 +790,12 @@ impl VirtualList {
                 + 1)
             .min(count);
         if end.saturating_sub(first) > MAX_SLOTS {
-            let shown = self.heights.index_at(scroll);
+            let first_in_view = self.heights.index_at(scroll);
             let below = self.heights.index_at(scroll + view) + 1;
-            let spare = MAX_SLOTS.saturating_sub(below - shown);
-            first = first.max(shown.saturating_sub(spare / 2));
+            let spare =
+                MAX_SLOTS.saturating_sub(below - first_in_view);
+            first =
+                first.max(first_in_view.saturating_sub(spare / 2));
             end = end.min(first + MAX_SLOTS);
             first = first.max(end.saturating_sub(MAX_SLOTS));
         }
@@ -801,12 +808,12 @@ impl VirtualList {
         .min(count)
         .min(MAX_SLOTS);
         let start = first.min(count - pool);
-        let dropped = self
+        let released = self
             .slots
             .drain(pool.min(self.slots.len())..)
             .filter_map(|placed| placed.node)
             .collect();
-        let mut shown = vec![false; pool];
+        let mut assigned = vec![false; pool];
         let mut slot_of = vec![0; pool];
         let mut free = Vec::new();
         for (slot, placed) in self.slots.iter().enumerate() {
@@ -814,16 +821,16 @@ impl VirtualList {
                 .index
                 .and_then(|index| index.checked_sub(start))
             {
-                Some(at) if at < pool && !shown[at] => {
-                    shown[at] = true;
+                Some(at) if at < pool && !assigned[at] => {
+                    assigned[at] = true;
                     slot_of[at] = slot;
                 }
                 _ => free.push(slot),
             }
         }
         free.extend(self.slots.len()..pool);
-        self.slots.resize_with(pool, Placed::default);
-        let missing = (0..pool).filter(|&at| !shown[at]);
+        self.slots.resize_with(pool, SlotState::default);
+        let missing = (0..pool).filter(|&at| !assigned[at]);
         self.fills += 1;
         for (slot, at) in free.into_iter().zip(missing) {
             self.slots[slot].index = Some(start + at);
@@ -831,7 +838,7 @@ impl VirtualList {
             slot_of[at] = slot;
         }
         self.spawned = start..start + pool;
-        let whole = |y: f64| {
+        let snap_to_pixel = |y: f64| {
             (y * self.physical_per_logical).round()
                 / self.physical_per_logical
         };
@@ -839,15 +846,15 @@ impl VirtualList {
             .heights
             .offsets(start)
             .take(pool + 1)
-            .map(whole)
+            .map(snap_to_pixel)
             .collect::<Vec<_>>();
         for (at, &slot) in slot_of.iter().enumerate() {
             self.slots[slot].top = tops[at] as f32;
             self.slots[slot].height =
                 (tops[at + 1] - tops[at]) as f32;
         }
-        self.first_visible = self.shown_at(scroll);
-        dropped
+        self.first_visible = self.first_visible_at(scroll);
+        released
     }
 }
 
@@ -893,7 +900,7 @@ fn place_rows(
             list.physical_per_logical = f64::from(scale.recip());
         }
         let view = area.content_box().height() * scale;
-        let (wide, room) = if list.widths.is_some() {
+        let (wide, cell_width) = if list.widths.is_some() {
             sideways::overflows(
                 entity,
                 &list.slots,
@@ -904,7 +911,7 @@ fn place_rows(
         } else {
             (Vec::new(), None)
         };
-        list.cell_width = room.or(list.cell_width);
+        list.cell_width = cell_width.or(list.cell_width);
         let mut measured = list
             .slots
             .iter()
@@ -917,13 +924,13 @@ fn place_rows(
             })
             .collect::<Vec<_>>();
         let across = area.content_box().width() * scale;
-        list.measured_across(across);
+        list.set_measured_width(across);
         let end = scroll::overflow(area).y;
         let scroll = list.place(&mut measured, view, position.y, end);
         // A released slot is despawned here and not left to `each`,
         // which runs after the mounted effects: a row must not run
         // against the row its slot is no longer assigned.
-        for node in scroll.dropped {
+        for node in scroll.released {
             commands.entity(node).try_despawn();
         }
         if scroll.jump {
@@ -963,18 +970,18 @@ fn place_rows(
     }
 }
 
-/// The scroll position closest to `at` at which a view `room` high
-/// shows `span`: `at` while the span is in view, and the least way
-/// into a span longer than the room.
-fn reveal(at: f64, span: (f64, f64), room: f64) -> f64 {
-    let (lo, hi) = (span.0, span.1 - room);
+/// The scroll position closest to `at` at which a view `view_height`
+/// high shows `span`: `at` while the span is in view, and the least
+/// way into a span longer than the view.
+fn reveal(at: f64, span: (f64, f64), view_height: f64) -> f64 {
+    let (lo, hi) = (span.0, span.1 - view_height);
     at.clamp(lo.min(hi), lo.max(hi))
 }
 
 /// The node the slots are built under: as wide as the area and
 /// scrolled with it, but unaffected by a sideways scroll, which
 /// moves only the rows' sideways cells.
-fn track<T: 'static>() -> AnyView<Bevy, T> {
+fn slot_container<T: 'static>() -> AnyView<Bevy, T> {
     AnyView::new(|cx: &mut Cx<'_, Bevy, T>| {
         let node = cx.spawn();
         *cx.world.get_mut::<Node>(node).expect("a node") = Node {

@@ -16,7 +16,7 @@ use bevy::ui::{
     UiRect, UiTransform, Val, px,
 };
 
-use crate::visual::faded;
+use crate::visual::with_opacity;
 
 /// A [`Patch`](fynix::Patch) that edits the entity, if it is still
 /// there.
@@ -141,7 +141,7 @@ size_patch!(
 
 patch!(
     /// `None` leaves the node in its parent's stack.
-    PatchZ,
+    PatchZIndex,
     Option<i32>,
     |entity, v| {
         match v {
@@ -172,7 +172,7 @@ pub struct Rounding {
 }
 
 /// Edits the entity's [`Rounding`], then writes it to the node.
-fn round(
+fn update_rounding(
     entity: &mut EntityWorldMut,
     edit: impl FnOnce(&mut Rounding),
 ) {
@@ -188,14 +188,14 @@ fn round(
 }
 
 patch!(PatchRadius, f32, |entity, v| {
-    round(&mut entity, |rounding| rounding.radius = *v);
+    update_rounding(&mut entity, |rounding| rounding.radius = *v);
 });
 patch!(
     /// [`NO_CORNERS`] leaves the node to its `radius`.
     PatchCorners,
     BorderRadius,
     |entity, v| {
-        round(&mut entity, |rounding| {
+        update_rounding(&mut entity, |rounding| {
             rounding.corners = (*v != NO_CORNERS).then_some(*v);
         });
     }
@@ -211,8 +211,8 @@ pub struct Paint {
     pub fill: Color,
     pub border: Color,
     /// The text colour, or an image's tint.
-    pub ink: Color,
-    /// A colour an image is tinted with in place of `ink`.
+    pub foreground: Color,
+    /// A colour an image is tinted with in place of `foreground`.
     pub tint: Option<Color>,
 }
 
@@ -222,7 +222,7 @@ impl Default for Paint {
             opacity: 1.0,
             fill: Color::NONE,
             border: Color::NONE,
-            ink: Color::NONE,
+            foreground: Color::NONE,
             tint: None,
         }
     }
@@ -242,21 +242,23 @@ fn repaint(
         opacity,
         fill,
         border,
-        ink,
+        foreground,
         tint,
     } = paint;
     if let Some(mut background) = entity.get_mut::<BackgroundColor>()
     {
-        background.0 = faded(fill, opacity);
+        background.0 = with_opacity(fill, opacity);
     }
-    if let Some(mut edge) = entity.get_mut::<BorderColor>() {
-        *edge = BorderColor::all(faded(border, opacity));
+    if let Some(mut border_color) = entity.get_mut::<BorderColor>() {
+        *border_color =
+            BorderColor::all(with_opacity(border, opacity));
     }
     if let Some(mut text) = entity.get_mut::<TextColor>() {
-        text.0 = faded(ink, opacity);
+        text.0 = with_opacity(foreground, opacity);
     }
     if let Some(mut image) = entity.get_mut::<ImageNode>() {
-        image.color = faded(tint.unwrap_or(ink), opacity);
+        image.color =
+            with_opacity(tint.unwrap_or(foreground), opacity);
     }
 }
 
@@ -268,10 +270,10 @@ patch!(PatchBorderColor, Color, |entity, v| {
 });
 patch!(
     /// A text's colour, or an image's tint.
-    PatchInk,
+    PatchForeground,
     Color,
     |entity, v| {
-        repaint(&mut entity, |paint| paint.ink = *v);
+        repaint(&mut entity, |paint| paint.foreground = *v);
     }
 );
 patch!(
@@ -310,17 +312,19 @@ patch!(
         // scroll area over what is beside it. A 180 degree rotation
         // of an image is the image flipped both ways, which it can
         // clip.
-        let halves = *v / 180.0;
-        let flipped = halves.fract() == 0.0 && halves as i64 % 2 != 0;
+        let half_turns = *v / 180.0;
+        let flipped =
+            half_turns.fract() == 0.0 && half_turns as i64 % 2 != 0;
         let flips = entity.get_mut::<ImageNode>().map(|mut image| {
             image.flip_x = flipped;
             image.flip_y = flipped;
         });
-        let turn = if flips.is_some() && halves.fract() == 0.0 {
+        let rotation = if flips.is_some() && half_turns.fract() == 0.0
+        {
             Rot2::IDENTITY
         } else {
             Rot2::degrees(*v)
         };
-        transform(&mut entity, |t| t.rotation = turn);
+        transform(&mut entity, |t| t.rotation = rotation);
     }
 );

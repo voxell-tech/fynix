@@ -12,7 +12,9 @@ use bevy::ui::{AlignItems, UiRect, px};
 use bevy::window::SystemCursorIcon;
 
 use super::frame::{Frame, FrameProps};
-use super::text_input::{TextCommit, TextInput, focus, show};
+use super::text_input::{
+    TextCommit, TextInput, focus, refresh_display,
+};
 use crate::cursor::EntityCursor;
 use crate::prop::Binding;
 use crate::state::State;
@@ -68,7 +70,7 @@ where
             .fill(theme.fill())
             .radius(theme.radius())
             .padding(UiRect::horizontal(px(theme.gap())))
-            .min_height(px(theme.row()))
+            .min_height(px(theme.row_height()))
             .border(1.0)
             .align(AlignItems::Center)
     });
@@ -147,7 +149,7 @@ where
                     }
                 },
             );
-        show(cx.world, input);
+        refresh_display(cx.world, input);
         root
     }
 }
@@ -192,12 +194,12 @@ pub(super) mod fixtures {
     pub fn input_of(app: &App, root: Entity) -> Entity {
         app.world()
             .get::<Children>(root)
-            .and_then(|kids| kids.first().copied())
+            .and_then(|children| children.first().copied())
             .expect("an input")
     }
 
     /// What the input displays.
-    pub fn shown(app: &App, input: Entity) -> String {
+    pub fn displayed_text(app: &App, input: Entity) -> String {
         app.world()
             .get::<EditableText>(input)
             .expect("editable text")
@@ -356,16 +358,16 @@ mod tests {
         let mut app = app();
         let root = field(&mut app);
         let input = input_of(&app, root);
-        assert_eq!(shown(&app, input), "ann");
+        assert_eq!(displayed_text(&app, input), "ann");
 
         app.world_mut().resource_mut::<Name>().0 = "bob".into();
         app.update();
 
-        assert_eq!(shown(&app, input), "bob");
+        assert_eq!(displayed_text(&app, input), "bob");
     }
 
     #[test]
-    fn a_world_change_does_not_clobber_an_edit_in_progress() {
+    fn a_world_change_does_not_overwrite_an_edit_in_progress() {
         let mut app = app();
         let root = field(&mut app);
         let input = input_of(&app, root);
@@ -373,14 +375,18 @@ mod tests {
 
         app.world_mut().resource_mut::<Name>().0 = "bob".into();
         app.update();
-        assert_eq!(shown(&app, input), "typing");
+        assert_eq!(displayed_text(&app, input), "typing");
 
         escape(&mut app);
-        assert_eq!(shown(&app, input), "bob", "the world's value");
+        assert_eq!(
+            displayed_text(&app, input),
+            "bob",
+            "the world's value"
+        );
     }
 
     #[test]
-    fn enter_commits_the_typed_text_once_and_drops_focus() {
+    fn enter_commits_the_typed_text_once_and_clears_focus() {
         let mut app = app();
         let root = field(&mut app);
         let input = input_of(&app, root);
@@ -391,7 +397,7 @@ mod tests {
         assert_eq!(commits(&app), ["hello"]);
         assert_eq!(focused(&app), None);
         assert_eq!(
-            shown(&app, input),
+            displayed_text(&app, input),
             "hello",
             "until the world says"
         );
@@ -423,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn escape_restores_the_value_and_drops_focus_without_committing()
+    fn escape_restores_the_value_and_clears_focus_without_committing()
     {
         let mut app = app();
         let root = field(&mut app);
@@ -432,13 +438,13 @@ mod tests {
 
         escape(&mut app);
 
-        assert_eq!(shown(&app, input), "ann");
+        assert_eq!(displayed_text(&app, input), "ann");
         assert_eq!(focused(&app), None);
         assert!(commits(&app).is_empty());
     }
 
     #[test]
-    fn the_frame_holds_focus_while_its_text_has_it() {
+    fn the_frame_is_focused_while_its_text_has_focus() {
         let mut app = app();
         let root = field(&mut app);
         let input = input_of(&app, root);

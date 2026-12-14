@@ -8,7 +8,7 @@ use bevy::ui::widget::Text;
 use fynix::element;
 
 use crate::patch::{
-    Paint, PatchInk, PatchOpacity, PatchScale, patch,
+    Paint, PatchForeground, PatchOpacity, PatchScale, patch,
 };
 use crate::prop::Prop;
 use crate::state::own_when;
@@ -32,7 +32,7 @@ pub struct Label {
     #[elem(
         shown = Color,
         with = |tone, theme| theme.tone(tone),
-        patch = PatchInk,
+        patch = PatchForeground,
         blend = blend_color
     )]
     pub tone: Prop<Tone>,
@@ -119,7 +119,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hover_rule_moves_the_scale_over_the_curve_not_the_size() {
+    fn a_hover_rule_animates_the_scale_not_the_size() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),
@@ -153,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_for_every_element_reaches_a_label() {
+    fn a_rule_for_every_element_applies_to_a_label() {
         let mut app = app();
         let root = mount::<Plain>(
             app.world_mut(),

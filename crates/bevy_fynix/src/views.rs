@@ -28,7 +28,9 @@ mod virtual_list;
 
 pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
-pub use behavior::{BehaviorExt, OnActivate, Seeded, Tagged, Toned};
+pub use behavior::{
+    BehaviorExt, OnActivate, SpawnedWith, Tagged, Toned,
+};
 pub(crate) use button::plugin as button_plugin;
 pub use button::{
     Button, TintedIcon, button, danger, ghost, icon_button, menu_bar,
@@ -42,7 +44,7 @@ pub use dropdown::{
     Dropdown, MenuEntry, MenuTitle, dropdown, menu_button,
 };
 pub(crate) use dropdown::{
-    ListWidth, Parts, list, on_menu_event as toggle_dropdown, shut,
+    ListWidth, Parts, close, list, on_menu_event as toggle_dropdown,
 };
 pub use field::{TextField, text_field};
 pub use field_row::{AnimatedField, FieldRow, HasAction, field_row};
@@ -56,7 +58,7 @@ pub use menu::{
 };
 pub(crate) use menu::{
     close_on_escape, close_on_outside_press, despawn_orphans,
-    focus_first,
+    focus_initial_row,
 };
 pub use number_field::{Number, NumberField, number_field};
 pub(crate) use popup::plugin as popup_plugin;
@@ -64,8 +66,8 @@ pub use popup::{
     DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
 };
 pub use rich::{
-    ItalicFaces, LineColor, Look, Rich, RichAtoms, RichProps, Span,
-    Spans, rich,
+    ItalicFaces, LineColor, Rich, RichAtoms, RichProps, Span,
+    SpanStyle, Spans, rich,
 };
 pub(crate) use rich_field::plugin as rich_field_plugin;
 pub use rich_field::{
@@ -74,7 +76,9 @@ pub use rich_field::{
 };
 pub use segmented::{Segmented, segmented};
 pub use slider::{Slider, slider};
-pub use stack::{Extra, Stack, column, overlay, row, scroll};
+pub use stack::{
+    RootComponents, Stack, column, overlay, row, scroll,
+};
 pub(crate) use text_input::sync_text_inputs;
 pub use text_input::{TextInput, TextInputProps};
 pub(crate) use tooltip::tick as tick_tooltips;

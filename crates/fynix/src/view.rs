@@ -150,25 +150,25 @@ macro_rules! styled {
 pub trait Element<B: Backend, T>: Layered {
     /// Every prop's [`Slot`](crate::Slot): what is written, and its
     /// target value.
-    type Shown: Default + Send + Sync + 'static;
+    type Slots: Default + Send + Sync + 'static;
 
     /// What the node needs before any prop is written.
     fn prepare(world: &mut B::World, node: B::Node);
 
     /// Re-reads the props whose bits are in `dirty`, sets each one's
-    /// target to its new value, animated over the curve `travel` if
-    /// it blends, and advances every prop still animating by `tick`.
-    /// Returns whether any still is.
+    /// target to its new value, animated over the curve `transition`
+    /// if it blends, and advances every prop still animating by
+    /// `tick`. Returns whether any still is.
     #[allow(clippy::too_many_arguments)]
     fn update(
         &self,
-        shown: &mut Self::Shown,
+        slots: &mut Self::Slots,
         dirty: u64,
         world: &mut B::World,
         node: B::Node,
         theme: &T,
         tick: Tick,
-        travel: Option<Curve>,
+        transition: Option<Curve>,
     ) -> bool;
 
     /// Whether any of its props can change after the build.
@@ -213,11 +213,11 @@ impl<B: Backend, T: 'static, E: Element<B, T>> View<B, T> for E {
 pub struct Matched<E> {
     element: E,
     /// The props its call site set.
-    call: u64,
+    call_mask: u64,
     /// The [`Visual`] props its call site set.
-    visual_call: u64,
+    visual_call_mask: u64,
     /// The show rules it went through, which it skips when built.
-    pub(crate) done: Vec<PoolKey>,
+    pub(crate) applied_show_rules: Vec<PoolKey>,
 }
 
 impl<E> Matched<E> {
@@ -229,26 +229,26 @@ impl<E> Matched<E> {
     where
         E: Element<B, T>,
     {
-        let call = element.set_mask();
-        let visual_call =
+        let call_mask = element.set_mask();
+        let visual_call_mask =
             element.visual().map_or(0, |visual| visual.set_mask());
         let mut element = E::resolve(element, cx);
         if let Some(mut visual) = element.visual() {
             // After the element's own rules, which are more specific.
-            visual.fill(cx.resolve(Visual::unset()));
+            visual.fill_unset(cx.resolve(Visual::unset()));
         }
         Self {
             element,
-            call,
-            visual_call,
-            done: Vec::new(),
+            call_mask,
+            visual_call_mask,
+            applied_show_rules: Vec::new(),
         }
     }
 
     /// The bits of the props its call site set, numbered as
     /// [`Layered`] numbers them. The rest are unset or set by rules.
     pub fn call_mask(&self) -> u64 {
-        self.call
+        self.call_mask
     }
 }
 
@@ -282,8 +282,8 @@ impl<E> Matched<E> {
     {
         let Self {
             mut element,
-            call,
-            visual_call,
+            call_mask,
+            visual_call_mask,
             ..
         } = self;
         let layers = cx.layers::<E>();
@@ -291,20 +291,20 @@ impl<E> Matched<E> {
             Some(_) => cx.layers::<Visual<B::World>>(),
             None => Vec::new(),
         };
-        let travel = cx.travel();
+        let transition = cx.transition_curve();
         let node = cx.spawn_for(Some(TypeId::of::<E>()));
         let mut live = Live {
             layers,
-            call,
+            call_mask,
             visual_layers,
-            visual_call,
-            travel,
+            visual_call_mask,
+            transition,
         };
         E::prepare(cx.world, node);
         // Before the first write, which a state set on watching can
         // change.
         live.watch(cx.world, node);
-        let mut shown = E::Shown::default();
+        let mut shown = E::Slots::default();
         live.update(
             &mut element,
             &mut shown,
@@ -317,7 +317,7 @@ impl<E> Matched<E> {
         // One with a transition is kept too, so it can animate out.
         if element.is_live()
             || live.is_layered()
-            || live.travel.is_some()
+            || live.transition.is_some()
         {
             cx.mount(node, element, shown, live);
         }

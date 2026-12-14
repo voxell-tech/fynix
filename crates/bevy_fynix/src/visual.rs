@@ -11,6 +11,6 @@ use bevy::ecs::world::World;
 pub type Visual = fynix::Visual<World>;
 
 /// `color` drawn at `opacity`.
-pub(crate) fn faded(color: Color, opacity: f32) -> Color {
+pub(crate) fn with_opacity(color: Color, opacity: f32) -> Color {
     color.with_alpha(color.alpha() * opacity)
 }

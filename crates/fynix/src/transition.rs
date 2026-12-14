@@ -29,14 +29,14 @@ impl<S> Clone for Tween<S> {
 
 impl<S> Copy for Tween<S> {}
 
-/// One transition in progress, from the value at its start.
-pub(crate) struct Run<S> {
+/// One tween in progress, from the value at its start.
+pub(crate) struct ActiveTween<S> {
     from: S,
     elapsed: Duration,
     tween: Tween<S>,
 }
 
-impl<S> Run<S> {
+impl<S> ActiveTween<S> {
     pub(crate) fn new(from: S, tween: Tween<S>) -> Self {
         Self {
             from,

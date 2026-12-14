@@ -53,7 +53,7 @@ pub(crate) fn enter(world: &mut World, node: Entity) {
 /// Removes [`Entering`] from every node that has been written with
 /// it. The removal marks them dirty, so they animate in from the next
 /// update.
-pub(crate) fn settle_entrances(world: &mut World) {
+pub(crate) fn clear_entering(world: &mut World) {
     let entered =
         core::mem::take(&mut world.resource_mut::<Entrances>().0);
     for node in entered {
@@ -79,25 +79,25 @@ fn ignore_pointer(
     world: &mut World,
     node: Entity,
 ) -> Vec<(Entity, Option<Pickable>)> {
-    let mut was = Vec::new();
+    let mut previous = Vec::new();
     let mut stack = vec![node];
     while let Some(node) = stack.pop() {
         let Ok(mut entity) = world.get_entity_mut(node) else {
             continue;
         };
-        was.push((node, entity.get::<Pickable>().copied()));
+        previous.push((node, entity.get::<Pickable>().copied()));
         entity.insert(Pickable::IGNORE);
         if let Some(children) = entity.get::<Children>() {
             stack.extend(children.iter());
         }
     }
-    was
+    previous
 }
 
 /// What a node was before a hold or a collapse changed how it
 /// occupies space, restored when it is released.
 #[derive(Clone, Copy, Debug)]
-struct Before {
+struct SavedLayout {
     position_type: PositionType,
     inset: UiRect,
     overflow: Overflow,
@@ -112,7 +112,7 @@ struct Before {
     visibility: Visibility,
 }
 
-impl Before {
+impl SavedLayout {
     /// The layout fields of `ui` that set the space it occupies, and
     /// `visibility`.
     fn of(ui: &Node, visibility: Visibility) -> Self {
@@ -138,7 +138,7 @@ impl Before {
     }
 
     /// Writes these layout fields back to `ui`.
-    fn put(&self, ui: &mut Node) {
+    fn apply_to(&self, ui: &mut Node) {
         ui.position_type = self.position_type;
         ui.left = self.inset.left;
         ui.right = self.inset.right;
@@ -167,9 +167,10 @@ pub(crate) fn write_held(
         return false;
     };
     let mut ui = Node::default();
-    held.before.put(&mut ui);
+    held.saved_layout.apply_to(&mut ui);
     write(&mut ui);
-    held.before = Before::of(&ui, held.before.visibility);
+    held.saved_layout =
+        SavedLayout::of(&ui, held.saved_layout.visibility);
     true
 }
 
@@ -179,9 +180,9 @@ pub(crate) fn write_held(
 /// not pickable.
 #[derive(Component, Debug)]
 pub struct Held {
-    before: Before,
+    saved_layout: SavedLayout,
     /// The `Pickable` each node under it had, to restore.
-    unpicked: Vec<(Entity, Option<Pickable>)>,
+    saved_pickables: Vec<(Entity, Option<Pickable>)>,
 }
 
 /// On a node whose space is collapsing or expanding: its natural size
@@ -207,10 +208,10 @@ fn px_of(val: Val) -> f32 {
     }
 }
 
-/// `val` scaled by `keep`, if it is a length.
-fn kept(val: Val, keep: f32) -> Val {
+/// `val` scaled by `factor`, if it is a length.
+fn scaled(val: Val, factor: f32) -> Val {
     match val {
-        Val::Px(length) => px(length * keep),
+        Val::Px(length) => px(length * factor),
         _ => px(0.0),
     }
 }
@@ -273,7 +274,7 @@ pub(crate) fn hold(world: &mut World, node: Entity) {
     let Some(ui) = world.get::<Node>(node) else {
         return;
     };
-    let before = Before::of(
+    let before = SavedLayout::of(
         ui,
         world.get::<Visibility>(node).copied().unwrap_or_default(),
     );
@@ -298,9 +299,13 @@ pub(crate) fn hold(world: &mut World, node: Entity) {
         ui.left = px(0.0);
         ui.right = px(0.0);
     }
-    world
-        .entity_mut(node)
-        .insert((Held { before, unpicked }, Visibility::Hidden));
+    world.entity_mut(node).insert((
+        Held {
+            saved_layout: before,
+            saved_pickables: unpicked,
+        },
+        Visibility::Hidden,
+    ));
     world
         .resource_mut::<Entrances>()
         .0
@@ -327,7 +332,7 @@ pub(crate) fn collapse(
             collapsing
         }
     };
-    let held = world.get::<Held>(node).map(|held| held.before);
+    let held = world.get::<Held>(node).map(|held| held.saved_layout);
     // A floating node (a tooltip, a menu, a popover: absolutely
     // positioned, or by a `Popover`) is out of its parent's flow, so
     // collapsing it frees no space and only squeezes its content as
@@ -344,7 +349,7 @@ pub(crate) fn collapse(
     {
         if let Some(before) = held {
             if let Some(mut ui) = world.get_mut::<Node>(node) {
-                before.put(&mut ui);
+                before.apply_to(&mut ui);
             }
             if let Some(mut visibility) =
                 world.get_mut::<Visibility>(node)
@@ -354,11 +359,11 @@ pub(crate) fn collapse(
         }
         return;
     }
-    let keep = 1.0 - progress;
+    let remaining = 1.0 - progress;
     // A negative margin removes the parent's gap. bevy_ui lays it
     // out wrongly beside a node under a pixel in size, so the node
     // keeps that much and the margin removes it too.
-    let natural = collapsing.size * keep;
+    let natural = collapsing.size * remaining;
     let own = if collapsing.gap > 0.0 {
         natural.max(1.0)
     } else {
@@ -386,12 +391,12 @@ pub(crate) fn collapse(
     if collapsing.row {
         ui.width = size;
         ui.min_width = size;
-        ui.padding.left = kept(padding.left, keep);
-        ui.padding.right = kept(padding.right, keep);
-        ui.border.left = kept(border.left, keep);
-        ui.border.right = kept(border.right, keep);
-        ui.margin.left = kept(margin.left, keep);
-        ui.margin.right = kept(margin.right, keep);
+        ui.padding.left = scaled(padding.left, remaining);
+        ui.padding.right = scaled(padding.right, remaining);
+        ui.border.left = scaled(border.left, remaining);
+        ui.border.right = scaled(border.right, remaining);
+        ui.margin.left = scaled(margin.left, remaining);
+        ui.margin.right = scaled(margin.right, remaining);
         if collapsing.first {
             ui.margin.right = px(px_of(ui.margin.right) + gap);
         } else {
@@ -400,12 +405,12 @@ pub(crate) fn collapse(
     } else {
         ui.height = size;
         ui.min_height = size;
-        ui.padding.top = kept(padding.top, keep);
-        ui.padding.bottom = kept(padding.bottom, keep);
-        ui.border.top = kept(border.top, keep);
-        ui.border.bottom = kept(border.bottom, keep);
-        ui.margin.top = kept(margin.top, keep);
-        ui.margin.bottom = kept(margin.bottom, keep);
+        ui.padding.top = scaled(padding.top, remaining);
+        ui.padding.bottom = scaled(padding.bottom, remaining);
+        ui.border.top = scaled(border.top, remaining);
+        ui.border.bottom = scaled(border.bottom, remaining);
+        ui.margin.top = scaled(margin.top, remaining);
+        ui.margin.bottom = scaled(margin.bottom, remaining);
         if collapsing.first {
             ui.margin.bottom = px(px_of(ui.margin.bottom) + gap);
         } else {
@@ -432,12 +437,12 @@ pub(crate) fn release(world: &mut World, node: Entity) {
     let Some(held) = entity.take::<Held>() else {
         return;
     };
-    let before = held.before;
+    let before = held.saved_layout;
     if let Some(mut ui) = entity.get_mut::<Node>() {
-        before.put(&mut ui);
+        before.apply_to(&mut ui);
     }
     entity.insert(before.visibility);
-    for (node, pickable) in held.unpicked {
+    for (node, pickable) in held.saved_pickables {
         let Ok(mut entity) = world.get_entity_mut(node) else {
             continue;
         };
@@ -489,7 +494,7 @@ mod tests {
             4.0
         }
 
-        fn row(&self) -> f32 {
+        fn row_height(&self) -> f32 {
             20.0
         }
 
@@ -590,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_row_fades_collapses_and_goes() {
+    fn a_dropped_row_fades_collapses_and_is_despawned() {
         let mut app = app();
         let root = list(&mut app);
         // Past the rows' own entrance.
@@ -624,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn a_floating_node_keeps_its_size_as_it_goes() {
+    fn a_floating_node_keeps_its_size_while_collapsing() {
         let mut app = app();
         let root = list(&mut app);
         let two = rows(&app, root)[1];
@@ -648,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_node_made_floating_gets_its_saved_layout_back() {
+    fn a_held_node_made_floating_restores_its_saved_layout() {
         let mut app = app();
         let root = list(&mut app);
         let two = rows(&app, root)[1];
@@ -674,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn a_collapse_takes_the_gap_before_the_node_back() {
+    fn a_collapse_removes_the_gap_before_the_node() {
         let mut app = app();
         let root = list(&mut app);
         let two = rows(&app, root)[1];

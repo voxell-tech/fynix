@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bevy::color::Color;
 
-use crate::views::Look;
+use crate::views::SpanStyle;
 
 /// How a range of a [`RichField`](super::RichField)'s text is drawn.
 /// The range is in bytes of the text the marks were requested for.
@@ -21,13 +21,13 @@ pub struct Mark {
 pub enum MarkKind {
     /// Drawn in this look, over the field's own and the looks of the
     /// marks before it.
-    Look(Look),
+    Look(SpanStyle),
     /// Not drawn and occupying no space, unless the field has the
-    /// focus and its selection touches `shown_in`, the range of what
-    /// the mark belongs to, such as all of `**bold**` for its `**`.
-    /// The text stays in the field and is edited as any other: the
-    /// caret that reaches it shows it.
-    Hidden { shown_in: Range<usize> },
+    /// focus and its selection touches `reveal_range`, the range of
+    /// what the mark belongs to, such as all of `**bold**` for its
+    /// `**`. The text stays in the field and is edited as any other:
+    /// the caret that reaches it shows it.
+    Hidden { reveal_range: Range<usize> },
     /// A bar along each line the range is laid out on, `x` from the
     /// left of the text, where a negative `x` is left of it.
     Bar { color: Color, x: f32, width: f32 },
@@ -60,15 +60,15 @@ pub(super) fn marks_of(marking: &Marking, text: &str) -> Vec<Mark> {
 /// The marks drawn while `selected` is the selection, or while the
 /// field does not have the focus when it is `None`: `marks` without
 /// the hidden ones the selection shows.
-pub(super) fn drawn(
+pub(super) fn visible_marks(
     marks: &[Mark],
     selected: Option<Range<usize>>,
 ) -> Vec<Mark> {
     marks
         .iter()
         .filter(|mark| match (&mark.kind, &selected) {
-            (MarkKind::Hidden { shown_in }, Some(selected)) => {
-                !touches(shown_in, selected)
+            (MarkKind::Hidden { reveal_range }, Some(selected)) => {
+                !touches(reveal_range, selected)
             }
             _ => true,
         })
@@ -83,19 +83,23 @@ fn touches(a: &Range<usize>, b: &Range<usize>) -> bool {
 }
 
 /// The look of the text from `at` to `to`, under `marks`.
-pub(super) fn look_of(marks: &[Mark], at: usize, to: usize) -> Look {
+pub(super) fn look_of(
+    marks: &[Mark],
+    at: usize,
+    to: usize,
+) -> SpanStyle {
     let over = marks.iter().filter(|mark| {
         mark.range.start <= at && to <= mark.range.end
     });
-    let mut look = Look::default();
+    let mut look = SpanStyle::default();
     for mark in over {
         match &mark.kind {
             MarkKind::Look(top) => look = layered(look, top),
             MarkKind::Hidden { .. } => {
-                return Look {
+                return SpanStyle {
                     color: Some(Color::NONE),
                     size: Some(HIDDEN_SIZE),
-                    ..Look::default()
+                    ..SpanStyle::default()
                 };
             }
             _ => {}
@@ -105,8 +109,8 @@ pub(super) fn look_of(marks: &[Mark], at: usize, to: usize) -> Look {
 }
 
 /// `top` over `base`: each part `top` leaves unset is `base`'s.
-fn layered(base: Look, top: &Look) -> Look {
-    Look {
+fn layered(base: SpanStyle, top: &SpanStyle) -> SpanStyle {
+    SpanStyle {
         color: top.color.or(base.color),
         font: top.font.clone().or(base.font),
         size: top.size.or(base.size),
@@ -120,7 +124,7 @@ fn layered(base: Look, top: &Look) -> Look {
 
 /// The bytes where a mark that changes the text's look starts or
 /// ends, strictly inside `range`.
-pub(super) fn cuts_in(
+pub(super) fn boundaries_in(
     marks: &[Mark],
     range: &Range<usize>,
 ) -> impl Iterator<Item = usize> {
@@ -142,10 +146,13 @@ pub(super) fn cuts_in(
 mod tests {
     use super::*;
 
-    fn hidden(range: Range<usize>, shown_in: Range<usize>) -> Mark {
+    fn hidden(
+        range: Range<usize>,
+        reveal_range: Range<usize>,
+    ) -> Mark {
         Mark {
             range,
-            kind: MarkKind::Hidden { shown_in },
+            kind: MarkKind::Hidden { reveal_range },
         }
     }
 
@@ -153,7 +160,7 @@ mod tests {
     fn hidden_text_shows_while_the_selection_touches_what_it_marks() {
         // `x **b** y`, its stars hidden.
         let marks = [hidden(2..4, 2..7), hidden(5..7, 2..7)];
-        let count = |selected| drawn(&marks, selected).len();
+        let count = |selected| visible_marks(&marks, selected).len();
 
         assert_eq!(count(None), 2);
         assert_eq!(count(Some(1..1)), 2);

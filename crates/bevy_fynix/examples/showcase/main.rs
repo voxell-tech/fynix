@@ -107,7 +107,7 @@ fn main() {
             x: 140.0,
             y: 150.0,
             size: 96.0,
-            travel: 440.0,
+            distance: 440.0,
             radius: 18.0,
             opacity: 1.0,
             visible: true,
@@ -119,7 +119,7 @@ fn main() {
             ids: vec![1, 2, 3],
             next: 4,
         })
-        .init_resource::<chips::Typed>()
+        .init_resource::<chips::FieldText>()
         .insert_resource(LogRows(100_000))
         .insert_resource(FollowLog(true))
         .init_resource::<timeline::Pose>()
@@ -150,7 +150,7 @@ struct Shape {
     y: f32,
     size: f32,
     /// How far right it moves over the clip.
-    travel: f32,
+    distance: f32,
     radius: f32,
     opacity: f32,
     visible: bool,
@@ -194,13 +194,13 @@ fn setup(world: &mut World) {
     world.insert_resource(faces);
     icons::draw(world);
     world.spawn(Camera2d);
-    seed_dock(world);
+    init_dock_layout(world);
     mount::<Monokai>(world, app());
 }
 
 /// The panels: the scene on the left, the inspector on the right,
 /// and the timeline and log under the viewport.
-fn seed_dock(world: &mut World) {
+fn init_dock_layout(world: &mut World) {
     let mut registry = world.resource_mut::<DockRegistry<Monokai>>();
     for (id, name, view) in [
         ("viewport", "Viewport", timeline::viewport as fn() -> _),
@@ -259,7 +259,7 @@ fn app() -> AnyView<Bevy, Monokai> {
 /// A run of [`menu_button`] rows and headings.
 enum Item {
     Heading(&'static str),
-    Run(CommandId),
+    Command(CommandId),
 }
 
 /// A menu of `items`, each command shown with its key.
@@ -270,13 +270,13 @@ fn menu(
 ) -> MenuTitle {
     let entries = items.iter().filter_map(|item| match item {
         Item::Heading(text) => Some(MenuEntry::section(*text)),
-        Item::Run(id) => MenuEntry::command(world, *id),
+        Item::Command(id) => MenuEntry::command(world, *id),
     });
     menu_button(title, entries, move |world, at| {
         let id = items
             .iter()
             .filter_map(|item| match item {
-                Item::Run(id) => Some(*id),
+                Item::Command(id) => Some(*id),
                 Item::Heading(_) => None,
             })
             .nth(at);
@@ -293,9 +293,9 @@ fn menu_strip() -> AnyView<Bevy, Monokai> {
             cx.world,
             "Layer",
             &[
-                Item::Run(NEW_LAYER),
-                Item::Run(REVERSE),
-                Item::Run(DELETE),
+                Item::Command(NEW_LAYER),
+                Item::Command(REVERSE),
+                Item::Command(DELETE),
             ],
         );
         let playback = menu(
@@ -303,16 +303,16 @@ fn menu_strip() -> AnyView<Bevy, Monokai> {
             "Playback",
             &[
                 Item::Heading("Clip"),
-                Item::Run(PLAY),
-                Item::Run(REWIND),
+                Item::Command(PLAY),
+                Item::Command(REWIND),
                 Item::Heading("Motion"),
-                Item::Run(REDUCE_MOTION),
+                Item::Command(REDUCE_MOTION),
             ],
         );
         let view = menu(
             cx.world,
             "View",
-            &[Item::Run(FOLLOW), Item::Run(JUMP)],
+            &[Item::Command(FOLLOW), Item::Command(JUMP)],
         );
         let render_key =
             shortcut_text(cx.world, RENDER).unwrap_or_default();

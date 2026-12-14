@@ -54,7 +54,7 @@ pub struct Dropdown {
     placeholder: String,
     chevron: Handle<Image>,
     leading: Option<Handle<Image>>,
-    faces: Option<Vec<String>>,
+    display_labels: Option<Vec<String>>,
     on_select: Select,
 }
 
@@ -74,7 +74,7 @@ pub fn dropdown<S: Into<String>>(
         placeholder: String::new(),
         chevron,
         leading: None,
-        faces: None,
+        display_labels: None,
         on_select: selected.write,
     }
 }
@@ -87,12 +87,15 @@ impl Dropdown {
         self
     }
 
-    /// This, showing `faces[k]` on the control for option `k`, where
-    /// the list's words are longer than the control has room for
-    /// ("Default (MacBook Pro Microphone)" in the list, the device on
-    /// the control). An option with no face shows its own words.
-    pub fn faces(mut self, faces: Vec<String>) -> Self {
-        self.faces = Some(faces);
+    /// This, showing `display_labels[k]` on the control for option
+    /// `k`, for option text too wide for the control ("Default
+    /// (MacBook Pro Microphone)" in the list, the device on the
+    /// control). An option with no display label shows its own text.
+    pub fn display_labels(
+        mut self,
+        display_labels: Vec<String>,
+    ) -> Self {
+        self.display_labels = Some(display_labels);
         self
     }
 
@@ -130,7 +133,7 @@ impl Parts {
 /// On the root node of a button with a list while the list is open:
 /// where the focus starts in it.
 #[derive(Component, Clone, Copy)]
-struct OpenFrom(NavAction);
+struct InitialFocus(NavAction);
 
 /// How wide a list is at least.
 #[derive(Clone, Copy)]
@@ -140,10 +143,10 @@ pub(crate) enum ListWidth {
     Fixed(f32),
 }
 
-/// Shuts the list of the button at `root`.
-pub(crate) fn shut(world: &mut World, root: Entity) {
+/// Closes the list of the button at `root`.
+pub(crate) fn close(world: &mut World, root: Entity) {
     if let Ok(mut entity) = world.get_entity_mut(root) {
-        entity.remove::<(Open, OpenFrom)>();
+        entity.remove::<(Open, InitialFocus)>();
     }
 }
 
@@ -172,11 +175,11 @@ where
         + 'static,
 {
     each(
-        component::<OpenFrom, _>(root, |open| {
+        component::<InitialFocus, _>(root, |open| {
             open.copied().into_iter().collect::<Vec<_>>()
         }),
         |_| (),
-        move |open: &OpenFrom| {
+        move |open: &InitialFocus| {
             let rows = rows.clone();
             let positions = positions.clone();
             let nav = open.0;
@@ -211,7 +214,7 @@ where
 
 /// How far the up-pointing chevron turns while the list is shut, in
 /// degrees, so it points down.
-const SHUT_TURN: f32 = 180.0;
+const CLOSED_ROTATION: f32 = 180.0;
 
 /// On a dropdown's root node: what its options run when chosen.
 #[derive(Component)]
@@ -226,7 +229,7 @@ where
         frame
             .min_width(px(72.0))
             .max_width(px(160.0))
-            .min_height(px(theme.row()))
+            .min_height(px(theme.row_height()))
             .padding(UiRect::axes(px(theme.gap()), px(0.0)))
             .overflow(Overflow::clip())
     });
@@ -250,17 +253,19 @@ where
             placeholder,
             chevron,
             leading,
-            faces,
+            display_labels,
             on_select,
         } = self;
         let root = cx.build(frame());
         let shown = {
             let options = options.clone();
-            let faces = faces.unwrap_or_default();
+            let display_labels = display_labels.unwrap_or_default();
             selected.map(move |at| {
                 options
                     .get(at)
-                    .map(|option| faces.get(at).unwrap_or(option))
+                    .map(|option| {
+                        display_labels.get(at).unwrap_or(option)
+                    })
                     .cloned()
                     .unwrap_or_else(|| placeholder.clone())
             })
@@ -283,7 +288,7 @@ where
             .tone(Tone::Dim)
             .size(cx.theme().small_size())
             .rotation(component::<Open, _>(root, |open| {
-                if open.is_some() { 0.0 } else { SHUT_TURN }
+                if open.is_some() { 0.0 } else { CLOSED_ROTATION }
             }))
             .transition(T::interact);
         let leading = leading.map(|image| {
@@ -295,7 +300,7 @@ where
                 cx.defaults(|cx| cx.root(control_defaults));
                 // Words too long for the control are clipped at its
                 // edge, so that the chevron keeps its place.
-                let words = row((label(shown).wrap(false),))
+                let label_row = row((label(shown).wrap(false),))
                     .grow(1.0)
                     .min_width(px(0.0))
                     .overflow(Overflow::clip());
@@ -304,11 +309,12 @@ where
                     .into_iter()
                     .map(|leading| leading.boxed())
                     .collect::<Vec<AnyView<Bevy, T>>>();
-                parts.push(words.boxed());
+                parts.push(label_row.boxed());
                 parts.push(row((end,)).shrink(0.0).boxed());
-                let face = row(parts).gap(gap);
+                let content = row(parts).gap(gap);
                 let mut button = button(
-                    face.grow(1.0)
+                    content
+                        .grow(1.0)
                         .min_width(px(0.0))
                         .align(AlignItems::Center),
                 );
@@ -352,7 +358,7 @@ fn choose(world: &mut World, root: Entity, at: usize) {
         return;
     };
     entity.insert(OnSelect(select));
-    shut(world, root);
+    close(world, root);
 }
 
 /// One row of a [`menu_button`]'s list.
@@ -402,7 +408,7 @@ impl From<String> for MenuEntry {
 }
 
 /// What a [`MenuTitle`] shows on its button.
-enum Face {
+enum ButtonContent {
     Title(String),
     Icon(Handle<Image>),
 }
@@ -412,7 +418,7 @@ enum Face {
 /// chevron. See [`menu_button`].
 pub struct MenuTitle {
     pub frame: Frame,
-    face: Face,
+    content: ButtonContent,
     entries: Vec<MenuEntry>,
     on_select: Select,
 }
@@ -427,7 +433,7 @@ pub fn menu_button<E: Into<MenuEntry>>(
 ) -> MenuTitle {
     MenuTitle {
         frame: Frame::unset(),
-        face: Face::Title(title.into()),
+        content: ButtonContent::Title(title.into()),
         entries: entries.into_iter().map(Into::into).collect(),
         on_select: Box::new(on_select),
     }
@@ -437,7 +443,7 @@ impl MenuTitle {
     /// This, showing `image` instead of a title, as a
     /// [`tinted_icon`].
     pub fn icon(mut self, image: Handle<Image>) -> Self {
-        self.face = Face::Icon(image);
+        self.content = ButtonContent::Icon(image);
         self
     }
 }
@@ -494,20 +500,20 @@ where
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let Self {
             frame: control,
-            face,
+            content,
             entries,
             on_select,
         } = self;
         let root = cx.build(frame().height(percent(100.0)));
         let rows = move |_: &World| {
-            let mut chosen = 0;
+            let mut next_index = 0;
             entries
                 .iter()
                 .cloned()
                 .map(|entry| match entry {
                     MenuEntry::Item(text) => {
-                        let at = chosen;
-                        chosen += 1;
+                        let at = next_index;
+                        next_index += 1;
                         menu_item(label(text).wrap(false))
                             .on_activate(move |world| {
                                 choose(world, root, at);
@@ -515,8 +521,8 @@ where
                             .boxed()
                     }
                     MenuEntry::Noted(text, note) => {
-                        let at = chosen;
-                        chosen += 1;
+                        let at = next_index;
+                        next_index += 1;
                         menu_item(
                             row((
                                 label(text).wrap(false).grown(1.0),
@@ -539,13 +545,13 @@ where
                 .collect::<Vec<_>>()
         };
         let button = cx.under(root, |cx| {
-            let button = match face {
-                Face::Title(title) => {
+            let button = match content {
+                ButtonContent::Title(title) => {
                     let mut button = button(label(title).wrap(false));
                     button.frame = control;
                     cx.build(button.rules(menu_bar))
                 }
-                Face::Icon(image) => {
+                ButtonContent::Icon(image) => {
                     let mut button = tinted_icon(image);
                     button.frame = control;
                     cx.build(button)
@@ -554,7 +560,7 @@ where
             cx.world
                 .entity_mut(button)
                 .insert((MenuButton, TabIndex(0)));
-            let width = ListWidth::Fixed(cx.theme().menu_width());
+            let width = ListWidth::Fixed(cx.theme().menu_min_width());
             cx.build(list(
                 root,
                 button,
@@ -580,23 +586,23 @@ pub(crate) fn on_menu_event(
     mut commands: Commands,
 ) {
     let root = event.event_target();
-    let Ok((parts, shown)) = dropdowns.get(root) else {
+    let Ok((parts, is_open)) = dropdowns.get(root) else {
         return;
     };
     let opens = match event.action {
         MenuAction::Open(nav) => Some(Some(nav)),
         MenuAction::Toggle => {
-            Some((!shown).then_some(NavAction::First))
+            Some((!is_open).then_some(NavAction::First))
         }
         MenuAction::CloseAll => Some(None),
         MenuAction::FocusRoot => None,
     };
     match opens {
         Some(Some(nav)) => {
-            commands.entity(root).insert((Open, OpenFrom(nav)));
+            commands.entity(root).insert((Open, InitialFocus(nav)));
         }
         Some(None) => {
-            commands.entity(root).remove::<(Open, OpenFrom)>();
+            commands.entity(root).remove::<(Open, InitialFocus)>();
         }
         None => focus.set(parts.button, FocusCause::Navigated),
     }
@@ -634,7 +640,7 @@ mod tests {
         app
     }
 
-    fn pick(app: &mut App) -> Entity {
+    fn mount_dropdown(app: &mut App) -> Entity {
         mount::<Plain>(
             app.world_mut(),
             dropdown(
@@ -654,25 +660,25 @@ mod tests {
     /// The list the dropdown at `root` built last, while it has one.
     fn list(app: &App, root: Entity) -> Option<Entity> {
         let mut found = None;
-        let mut left = vec![root];
-        while let Some(node) = left.pop() {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
             if app.world().get::<MenuPopup>(node).is_some() {
                 found = Some(node);
             }
-            left.extend(kids(app, node).into_iter().rev());
+            stack.extend(children(app, node).into_iter().rev());
         }
         found
     }
 
     fn rows(app: &App, root: Entity) -> Vec<Entity> {
-        kids(app, list(app, root).expect("an open list"))
+        children(app, list(app, root).expect("an open list"))
     }
 
     fn text(app: &App, node: Entity) -> &str {
         &app.world().get::<Text>(node).expect("a label").0
     }
 
-    fn kids(app: &App, node: Entity) -> Vec<Entity> {
+    fn children(app: &App, node: Entity) -> Vec<Entity> {
         app.world()
             .get::<Children>(node)
             .map(|kids| kids.iter().collect())
@@ -682,49 +688,49 @@ mod tests {
     /// The text of the label in the control.
     fn shown(app: &App, root: Entity) -> String {
         let (button, _) = parts(app, root);
-        let content = kids(app, button)[0];
+        let content = children(app, button)[0];
         // The words are in a box of their own, which clips them.
-        let words = kids(app, content)[0];
-        text(app, kids(app, words)[0]).to_string()
+        let words = children(app, content)[0];
+        text(app, children(app, words)[0]).to_string()
     }
 
-    fn shut(app: &App, root: Entity) -> bool {
+    fn is_closed(app: &App, root: Entity) -> bool {
         app.world().get::<Open>(root).is_none()
     }
 
     #[test]
-    fn it_starts_shut_showing_the_selected_option() {
+    fn it_starts_closed_showing_the_selected_option() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (_, popup) = parts(&app, root);
 
         assert_eq!(shown(&app, root), "Ease in");
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
         assert_eq!(list(&app, root), None);
     }
 
     #[test]
-    fn its_list_holds_a_row_per_option() {
+    fn its_list_has_a_row_per_option() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
         open(&mut app, button);
 
         let rows = rows(&app, popup)
             .into_iter()
-            .map(|row| text(&app, kids(&app, row)[0]).to_string())
+            .map(|row| text(&app, children(&app, row)[0]).to_string())
             .collect::<Vec<_>>();
         assert_eq!(rows, ["Linear", "Ease in", "Ease out"]);
     }
 
     #[test]
-    fn activating_the_button_opens_the_list_and_again_shuts_it() {
+    fn activating_the_button_opens_the_list_and_again_closes_it() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
 
         open(&mut app, button);
-        assert!(!shut(&app, popup));
+        assert!(!is_closed(&app, popup));
         // The menu plugin focuses the first row once it is open.
         assert_eq!(
             app.world()
@@ -738,13 +744,13 @@ mod tests {
 
         app.world_mut().trigger(Activate { entity: button });
         app.update();
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
     }
 
     #[test]
-    fn choosing_a_row_calls_the_handler_and_shuts_the_list() {
+    fn selecting_a_row_calls_the_handler_and_closes_the_list() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
         app.world_mut().trigger(Activate { entity: button });
         app.update();
@@ -754,7 +760,7 @@ mod tests {
         app.update();
 
         assert_eq!(app.world().resource::<Chosen>().0, 2);
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
     }
 
     #[test]
@@ -788,16 +794,16 @@ mod tests {
             }),
         );
         let (button, popup) = parts(&app, root);
-        assert_eq!(text(&app, kids(&app, button)[0]), "File");
-        assert!(shut(&app, popup));
+        assert_eq!(text(&app, children(&app, button)[0]), "File");
+        assert!(is_closed(&app, popup));
 
         open(&mut app, button);
-        assert!(!shut(&app, popup));
+        assert!(!is_closed(&app, popup));
         let open_row = rows(&app, popup)[1];
         app.world_mut().trigger(Activate { entity: open_row });
         app.update();
         assert_eq!(app.world().resource::<Chosen>().0, 1);
-        assert!(shut(&app, popup), "choosing shuts the list");
+        assert!(is_closed(&app, popup), "choosing shuts the list");
     }
 
     #[test]
@@ -822,20 +828,20 @@ mod tests {
         open(&mut app, button);
         let rows = rows(&app, popup);
         assert_eq!(rows.len(), 5);
-        fn heading(app: &App, node: Entity) -> Option<String> {
+        fn first_text(app: &App, node: Entity) -> Option<String> {
             if let Some(text) = app.world().get::<Text>(node) {
                 return Some(text.0.clone());
             }
-            kids(app, node)
+            children(app, node)
                 .into_iter()
-                .find_map(|child| heading(app, child))
+                .find_map(|child| first_text(app, child))
         }
         assert_eq!(
-            heading(&app, rows[0]).as_deref(),
+            first_text(&app, rows[0]).as_deref(),
             Some("Cameras")
         );
         assert_eq!(
-            heading(&app, rows[3]).as_deref(),
+            first_text(&app, rows[3]).as_deref(),
             Some("Lighting")
         );
 
@@ -858,10 +864,10 @@ mod tests {
     /// image flipped, with no turn on the node.
     fn down(app: &App, root: Entity) -> bool {
         let (button, _) = parts(app, root);
-        let content = kids(app, button)[0];
+        let content = children(app, button)[0];
         // It keeps its width in a box of its own.
-        let chevron = kids(app, kids(app, content)[1])[0];
-        let turn = app
+        let chevron = children(app, children(app, content)[1])[0];
+        let rotation = app
             .world()
             .get::<UiTransform>(chevron)
             .expect("an icon")
@@ -869,7 +875,7 @@ mod tests {
         let image =
             app.world().get::<ImageNode>(chevron).expect("an image");
         assert_eq!(
-            turn,
+            rotation,
             bevy::math::Rot2::IDENTITY,
             "a turned node at rest"
         );
@@ -877,9 +883,9 @@ mod tests {
     }
 
     #[test]
-    fn the_chevron_turns_with_the_list() {
+    fn the_chevron_rotates_with_the_list() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, _) = parts(&app, root);
         assert!(down(&app, root), "pointing down while shut");
 
@@ -897,12 +903,12 @@ mod tests {
     }
 
     #[test]
-    fn a_press_elsewhere_shuts_the_list() {
+    fn a_press_elsewhere_closes_the_list() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
         open(&mut app, button);
-        assert!(!shut(&app, popup));
+        assert!(!is_closed(&app, popup));
         let other = app.world_mut().spawn(Node::default()).id();
 
         tests::pointer_press(
@@ -913,15 +919,15 @@ mod tests {
         );
         app.update();
 
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
         assert!(app.world().get::<Open>(root).is_none());
         assert_eq!(app.world().resource::<InputFocus>().get(), None);
     }
 
     #[test]
-    fn a_press_inside_the_list_or_on_its_button_leaves_it_to_them() {
+    fn a_press_inside_the_list_or_on_its_button_does_not_close_it() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
         open(&mut app, button);
 
@@ -933,7 +939,7 @@ mod tests {
             Vec2::ONE,
         );
         app.update();
-        assert!(!shut(&app, popup));
+        assert!(!is_closed(&app, popup));
 
         // The button's own toggle shuts it, once.
         tests::pointer_press(
@@ -943,10 +949,10 @@ mod tests {
             Vec2::ONE,
         );
         app.update();
-        assert!(!shut(&app, popup));
+        assert!(!is_closed(&app, popup));
         app.world_mut().trigger(Activate { entity: button });
         app.update();
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
     }
 
     /// As `DefaultPlugins` configures it, a press moves the focus to
@@ -960,9 +966,9 @@ mod tests {
     }
 
     #[test]
-    fn a_press_that_moves_the_focus_shuts_the_list_once() {
+    fn a_press_that_moves_the_focus_closes_the_list_once() {
         let mut app = focusing_app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
         open(&mut app, button);
 
@@ -974,7 +980,7 @@ mod tests {
             Vec2::ONE,
         );
         app.update();
-        assert!(!shut(&app, popup));
+        assert!(!is_closed(&app, popup));
         assert_eq!(
             app.world().resource::<InputFocus>().get(),
             Some(row)
@@ -991,7 +997,7 @@ mod tests {
         app.world_mut().trigger(Activate { entity: button });
         app.update();
         app.update();
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
 
         open(&mut app, button);
         let other = app.world_mut().spawn(Node::default()).id();
@@ -1003,13 +1009,13 @@ mod tests {
         );
         app.update();
         app.update();
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
     }
 
     #[test]
-    fn escape_on_a_row_shuts_the_list_and_refocuses_the_button() {
+    fn escape_on_a_row_closes_the_list_and_refocuses_the_button() {
         let mut app = app();
-        let root = pick(&mut app);
+        let root = mount_dropdown(&mut app);
         let (button, popup) = parts(&app, root);
         open(&mut app, button);
         tests::keyboard(&mut app);
@@ -1018,7 +1024,7 @@ mod tests {
         tests::key_down(&mut app, KeyCode::Escape, Key::Escape);
         app.update();
 
-        assert!(shut(&app, popup));
+        assert!(is_closed(&app, popup));
         assert_eq!(
             app.world().resource::<InputFocus>().get(),
             Some(button)

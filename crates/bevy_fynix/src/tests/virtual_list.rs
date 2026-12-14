@@ -19,7 +19,9 @@ use bevy::ui::{
     ComputedNode, Node, ScrollPosition, UiGlobalTransform, Val, px,
 };
 
-use super::layout::{height, laid_out, laid_out_at, settle, top_of};
+use super::layout::{
+    height, laid_out, laid_out_at, run_frames, top_of,
+};
 use crate::tests::{Plain, wheel};
 use crate::views::{
     FrameProps, RowSlot, RowSpan, VirtualList, column, frame,
@@ -35,13 +37,13 @@ const VIEW: f32 = 500.0;
 const OVERSCAN: f32 = 1000.0;
 /// Frames enough for any scroll to complete and the rows to be
 /// measured.
-const SETTLED: usize = 6;
+const SETTLE_FRAMES: usize = 6;
 
 #[derive(Resource)]
 struct Count(usize);
 
 #[derive(Resource)]
-struct Across(f32);
+struct Width(f32);
 
 #[derive(Resource)]
 struct Grown(usize, f32);
@@ -137,7 +139,7 @@ fn list_in(
     view: impl Into<Prop<Val>>,
 ) -> Entity {
     let area = mounted(app, count, ESTIMATE, OVERSCAN, row, view);
-    settle(app, SETTLED);
+    run_frames(app, SETTLE_FRAMES);
     area
 }
 
@@ -191,19 +193,19 @@ fn scroll_to(app: &mut App, area: Entity, index: usize) {
     list_mut(app, area).scroll_to(index);
 }
 
-fn reveal(app: &mut App, area: Entity, index: usize) {
+fn scroll_into_view(app: &mut App, area: Entity, index: usize) {
     list_mut(app, area).scroll_into_view(index);
-    settle(app, SETTLED);
+    run_frames(app, SETTLE_FRAMES);
 }
 
-fn reveal_range(
+fn scroll_range_into_view(
     app: &mut App,
     area: Entity,
     index: usize,
     range: Range<f32>,
 ) {
     list_mut(app, area).scroll_range_into_view(index, range);
-    settle(app, SETTLED);
+    run_frames(app, SETTLE_FRAMES);
 }
 
 fn scroll(app: &App, area: Entity) -> f32 {
@@ -221,7 +223,7 @@ fn scroll_by(app: &mut App, area: Entity, by: f32) {
     app.world_mut().get_mut::<ScrollPosition>(area).unwrap().y += by;
 }
 
-fn count(app: &mut App, count: usize) {
+fn set_count(app: &mut App, count: usize) {
     app.world_mut().resource_mut::<Count>().0 = count;
 }
 
@@ -255,7 +257,7 @@ fn drawn(app: &mut App, area: Entity) -> Vec<(f32, f32)> {
     spans
 }
 
-fn assert_apart(app: &mut App, area: Entity, when: &str) {
+fn assert_no_overlap(app: &mut App, area: Entity, when: &str) {
     let spans = drawn(app, area);
     for pair in spans.windows(2) {
         assert!(
@@ -268,20 +270,20 @@ fn assert_apart(app: &mut App, area: Entity, when: &str) {
 }
 
 /// The widest gap in the view no row is drawn over.
-fn uncovered(app: &mut App, area: Entity) -> f32 {
+fn widest_gap(app: &mut App, area: Entity) -> f32 {
     let mut at = 0.0f32;
-    let mut worst = 0.0f32;
+    let mut widest = 0.0f32;
     for (start, end) in drawn(app, area) {
         if end <= at {
             continue;
         }
-        worst = worst.max(start.min(VIEW) - at);
+        widest = widest.max(start.min(VIEW) - at);
         at = end;
         if at >= VIEW {
-            return worst;
+            return widest;
         }
     }
-    worst.max(VIEW - at)
+    widest.max(VIEW - at)
 }
 
 /// The rows built, each with its node and its top from the top of
@@ -295,11 +297,7 @@ fn rows(app: &mut App, area: Entity) -> Vec<(usize, Entity, f32)> {
         .collect()
 }
 
-fn shown_at(
-    app: &mut App,
-    area: Entity,
-    index: usize,
-) -> Option<f32> {
+fn row_top(app: &mut App, area: Entity, index: usize) -> Option<f32> {
     rows(app, area)
         .into_iter()
         .find(|&(shown, ..)| shown == index)
@@ -323,14 +321,14 @@ fn assert_cover(app: &mut App, area: Entity, from: f32, to: f32) {
     assert!(end >= to, "the last row, {last}, ends at {end}");
 }
 
-fn near(got: Option<f32>, want: f32) -> bool {
+fn approx_eq(got: Option<f32>, want: f32) -> bool {
     got.is_some_and(|got| (got - want).abs() <= 1.0)
 }
 
 /// Whether a `scroll_to(index)` has completed: the row at the top of
 /// the view, or the last row at the bottom where the list cannot
 /// scroll that far.
-fn landed(
+fn check_scrolled_to(
     app: &mut App,
     area: Entity,
     index: usize,
@@ -348,8 +346,8 @@ fn landed(
     } else {
         (index.min(last), 0.0)
     };
-    let got = shown_at(app, area, shown);
-    if !near(got, want) {
+    let got = row_top(app, area, shown);
+    if !approx_eq(got, want) {
         failed.push(format!(
             "{when}: row {shown} at {got:?}, not {want}"
         ));
@@ -358,7 +356,7 @@ fn landed(
 
 /// A `scroll_to(index)` requested now completes by the second frame
 /// and stays at its target.
-fn lands(
+fn check_scroll_to(
     app: &mut App,
     area: Entity,
     index: usize,
@@ -366,16 +364,22 @@ fn lands(
     failed: &mut Vec<String>,
 ) {
     scroll_to(app, area, index);
-    settle(app, 2);
-    landed(
+    run_frames(app, 2);
+    check_scrolled_to(
         app,
         area,
         index,
         &format!("{case}, by the second frame"),
         failed,
     );
-    settle(app, SETTLED);
-    landed(app, area, index, &format!("{case}, settled"), failed);
+    run_frames(app, SETTLE_FRAMES);
+    check_scrolled_to(
+        app,
+        area,
+        index,
+        &format!("{case}, settled"),
+        failed,
+    );
 }
 
 #[test]
@@ -393,7 +397,7 @@ fn it_builds_only_the_rows_within_the_overscan() {
             px(VIEW),
         );
         scroll_to(&mut app, area, index);
-        settle(&mut app, SETTLED);
+        run_frames(&mut app, SETTLE_FRAMES);
 
         let when = format!("overscan {overscan}, row {index}");
         assert_eq!(
@@ -402,7 +406,7 @@ fn it_builds_only_the_rows_within_the_overscan() {
             "{when}"
         );
         assert_eq!(
-            shown_at(&mut app, area, index),
+            row_top(&mut app, area, index),
             Some(0.0),
             "{when}"
         );
@@ -413,9 +417,10 @@ fn it_builds_only_the_rows_within_the_overscan() {
             -above,
             VIEW + 2.0 * overscan - above,
         );
-        let most = ((VIEW + 2.0 * overscan) / ESTIMATE) as usize + 1;
+        let max_rows =
+            ((VIEW + 2.0 * overscan) / ESTIMATE) as usize + 1;
         let built = rows(&mut app, area).len();
-        assert!(built <= most, "{when}: {built} rows");
+        assert!(built <= max_rows, "{when}: {built} rows");
     }
 }
 
@@ -433,17 +438,17 @@ fn a_scroll_shows_new_rows_in_the_nodes_it_already_has() {
     let spawned = app.world().entities().count_spawned();
 
     scroll_by(&mut app, area, 1_500.0);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
 
     let after = nodes(&mut app);
-    let mut kept = after.keys().collect::<Vec<_>>();
-    kept.sort();
+    let mut after_nodes = after.keys().collect::<Vec<_>>();
+    after_nodes.sort();
     let mut had = before.keys().collect::<Vec<_>>();
     had.sort();
-    assert_eq!(kept, had, "the same row nodes");
+    assert_eq!(after_nodes, had, "the same row nodes");
     assert!(after.iter().any(|(node, index)| before[node] != *index));
     assert_eq!(app.world().entities().count_spawned(), spawned);
-    assert_eq!(shown_at(&mut app, area, 75), Some(0.0));
+    assert_eq!(row_top(&mut app, area, 75), Some(0.0));
 }
 
 #[test]
@@ -460,11 +465,11 @@ fn a_scroll_reads_only_the_rows_whose_slot_moves() {
     };
     let area = list_in(&mut app, 10_000, counted, px(VIEW));
     scroll_to(&mut app, area, 5_000);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
 
     READS.store(0, Ordering::Relaxed);
     scroll_by(&mut app, area, 200.0);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
 
     assert_eq!(
         READS.load(Ordering::Relaxed),
@@ -474,11 +479,11 @@ fn a_scroll_reads_only_the_rows_whose_slot_moves() {
 }
 
 #[test]
-fn the_first_row_holds_still_when_a_row_above_grows() {
+fn the_first_visible_row_stays_in_place_when_a_row_above_grows() {
     let mut app = laid_out();
     let area = list(&mut app, 10_000, grown);
     scroll_to(&mut app, area, 5_000);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let before = scroll(&app, area);
 
     app.insert_resource(Grown(4_990, 100.0));
@@ -490,18 +495,20 @@ fn the_first_row_holds_still_when_a_row_above_grows() {
             "frame {frame}"
         );
     }
-    assert_eq!(shown_at(&mut app, area, 5_000), Some(0.0));
+    assert_eq!(row_top(&mut app, area, 5_000), Some(0.0));
     assert_eq!(scroll(&app, area), before + 80.0);
 
-    let (still, first_still) = wheeled_as_a_row_above_grows(false);
-    let (moved, first_moved) = wheeled_as_a_row_above_grows(true);
+    let (without_growth, first_still) =
+        wheeled_as_a_row_above_grows(false);
+    let (with_growth, first_moved) =
+        wheeled_as_a_row_above_grows(true);
     assert_eq!(
         first_moved, first_still,
         "an ease in flight keeps its row"
     );
     assert_eq!(
-        moved,
-        still + 80.0,
+        with_growth,
+        without_growth + 80.0,
         "and lands as far on as the growth"
     );
 }
@@ -513,13 +520,13 @@ fn wheeled_as_a_row_above_grows(grows: bool) -> (f32, usize) {
     let mut app = laid_out();
     let area = list(&mut app, 10_000, grown);
     scroll_to(&mut app, area, 5_000);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     wheel(&mut app, area, -3.0);
-    settle(&mut app, 2);
+    run_frames(&mut app, 2);
     if grows {
         app.insert_resource(Grown(4_990, 100.0));
     }
-    settle(&mut app, 120);
+    run_frames(&mut app, 120);
     (scroll(&app, area), state(&app, area).first_visible())
 }
 
@@ -542,7 +549,7 @@ fn a_wrong_estimate_never_overlaps_rows_or_leaves_a_gap() {
         let check = |app: &mut App, when: &str| {
             let built = rows(app, area).len();
             assert!(built < 200, "{when}: {built} rows built");
-            assert_apart(app, area, when);
+            assert_no_overlap(app, area, when);
         };
         for frame in 1..=30 {
             app.update();
@@ -564,7 +571,7 @@ fn a_wrong_estimate_never_overlaps_rows_or_leaves_a_gap() {
                 );
                 check(&mut app, &when);
                 if frame >= 2 {
-                    let gap = uncovered(&mut app, area);
+                    let gap = widest_gap(&mut app, area);
                     assert_eq!(
                         gap, 0.0,
                         "{when}: {gap} px uncovered"
@@ -583,10 +590,10 @@ fn one_huge_row_barely_moves_the_estimate() {
     });
 
     let last = state(&app, area).row_span(9_999).unwrap();
-    let real = 9_999.0 * 20.0 + 1_980.0;
+    let actual = 9_999.0 * 20.0 + 1_980.0;
     assert!(
-        (last.top - real).abs() / real < 0.03,
-        "row 9999 at {} of {real}",
+        (last.top - actual).abs() / actual < 0.03,
+        "row 9999 at {} of {actual}",
         last.top
     );
 }
@@ -594,10 +601,10 @@ fn one_huge_row_barely_moves_the_estimate() {
 #[test]
 fn a_width_change_reestimates_rows_out_of_sight() {
     let mut app = laid_out();
-    app.insert_resource(Across(300.0));
+    app.insert_resource(Width(300.0));
     app.insert_resource(Count(10_000));
     let wraps = |world: &World, _: usize| {
-        if world.resource::<Across>().0 < 300.0 {
+        if world.resource::<Width>().0 < 300.0 {
             40.0
         } else {
             20.0
@@ -610,15 +617,15 @@ fn a_width_change_reestimates_rows_out_of_sight() {
             ESTIMATE,
             row(wraps),
         ),))
-        .width(resource::<Across, _>(|across| px(across.0)))
+        .width(resource::<Width, _>(|across| px(across.0)))
         .height(px(VIEW)),
     );
     let area = the_list(&mut app);
     scroll_to(&mut app, area, 5_000);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
 
-    app.insert_resource(Across(200.0));
-    settle(&mut app, SETTLED);
+    app.insert_resource(Width(200.0));
+    run_frames(&mut app, SETTLE_FRAMES);
 
     assert_eq!(
         state(&app, area).row_span(50),
@@ -627,7 +634,7 @@ fn a_width_change_reestimates_rows_out_of_sight() {
             height: 40.0
         })
     );
-    assert_eq!(shown_at(&mut app, area, 5_000), Some(0.0));
+    assert_eq!(row_top(&mut app, area, 5_000), Some(0.0));
 }
 
 /// Each built row's slot in physical px: its index, top from the top
@@ -647,10 +654,11 @@ fn physical(app: &mut App, area: Entity) -> Vec<(usize, f32, f32)> {
 
 /// The first slot off a whole physical pixel, or seam between
 /// neighbours.
-fn off_pixels(spans: &[(usize, f32, f32)]) -> Option<String> {
-    let whole = |y: f32| (y - y.round()).abs() <= 0.01;
-    if let Some(&(index, top, height)) =
-        spans.iter().find(|span| !whole(span.1) || !whole(span.2))
+fn first_misaligned(spans: &[(usize, f32, f32)]) -> Option<String> {
+    let is_integral = |y: f32| (y - y.round()).abs() <= 0.01;
+    if let Some(&(index, top, height)) = spans
+        .iter()
+        .find(|span| !is_integral(span.1) || !is_integral(span.2))
     {
         return Some(format!("row {index} at {top}, {height} high"));
     }
@@ -664,7 +672,7 @@ fn off_pixels(spans: &[(usize, f32, f32)]) -> Option<String> {
 }
 
 #[test]
-fn rows_sit_on_whole_physical_pixels_at_every_scale() {
+fn rows_align_to_physical_pixels_at_every_scale() {
     let mut failed = Vec::new();
     for scale in [1.25, 1.5] {
         let mut app = laid_out_at(scale);
@@ -677,7 +685,8 @@ fn rows_sit_on_whole_physical_pixels_at_every_scale() {
             px(VIEW),
         );
         let mut check = |app: &mut App, when: String| {
-            if let Some(off) = off_pixels(&physical(app, area)) {
+            if let Some(off) = first_misaligned(&physical(app, area))
+            {
                 failed.push(format!("{scale}x, {when}: {off}"));
             }
         };
@@ -715,24 +724,24 @@ fn count_changes_keep_the_view_of_a_list_that_does_not_follow() {
     let mut app = laid_out();
     let area = list(&mut app, 10, uniform);
 
-    count(&mut app, 10_000);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 10_000);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(scroll(&app, area), 0.0, "grown from a few rows");
     assert_eq!(state(&app, area).first_visible(), 0);
 
     scroll_to(&mut app, area, 9_999);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let first = state(&app, area).first_visible();
     scroll_to(&mut app, area, first);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let at = scroll(&app, area);
-    count(&mut app, 20_000);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 20_000);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(scroll(&app, area), at, "grown at the end");
     assert_eq!(state(&app, area).first_visible(), first);
 
-    count(&mut app, 10);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 10);
+    run_frames(&mut app, SETTLE_FRAMES);
     let indices = rows(&mut app, area)
         .into_iter()
         .map(|row| row.0)
@@ -742,7 +751,7 @@ fn count_changes_keep_the_view_of_a_list_that_does_not_follow() {
 }
 
 #[test]
-fn scroll_to_lands_on_its_row_by_the_second_frame() {
+fn scroll_to_reaches_its_row_by_the_second_frame() {
     let mut failed = Vec::new();
     let cases: [(&str, Height, f32, f32, usize); 5] = [
         ("off the pixel grid", off_grid, 17.0, 1.25, 9_973),
@@ -761,42 +770,54 @@ fn scroll_to_lands_on_its_row_by_the_second_frame() {
             row(height),
             px(VIEW),
         );
-        settle(&mut app, SETTLED);
+        run_frames(&mut app, SETTLE_FRAMES);
         let case = format!(
             "{name} under {estimate}, {scale}x, scroll_to({index})"
         );
-        lands(&mut app, area, index, &case, &mut failed);
+        check_scroll_to(&mut app, area, index, &case, &mut failed);
     }
 
     let mut app = laid_out();
     let area = list(&mut app, 1_000, off_grid);
-    count(&mut app, 10_000);
-    lands(&mut app, area, 9_973, "with the count", &mut failed);
+    set_count(&mut app, 10_000);
+    check_scroll_to(
+        &mut app,
+        area,
+        9_973,
+        "with the count",
+        &mut failed,
+    );
 
     let mut app = laid_out();
     let area = list(&mut app, 1_000, uniform);
     scroll_to(&mut app, area, 5_000);
     for rows in (2_000..=7_000).step_by(1_000) {
-        count(&mut app, rows);
+        set_count(&mut app, rows);
         app.update();
     }
-    settle(&mut app, SETTLED);
-    landed(&mut app, area, 5_000, "among rows arriving", &mut failed);
+    run_frames(&mut app, SETTLE_FRAMES);
+    check_scrolled_to(
+        &mut app,
+        area,
+        5_000,
+        "among rows arriving",
+        &mut failed,
+    );
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]
-fn a_scroll_on_the_frame_after_a_scroll_to_stands() {
+fn a_scroll_on_the_frame_after_a_scroll_to_is_preserved() {
     let mut app = laid_out();
     let area = list(&mut app, 10_000, uniform);
     scroll_to(&mut app, area, 5_000);
     app.update();
-    let landed = scroll(&app, area);
+    let target = scroll(&app, area);
 
     scroll_by(&mut app, area, 100.0);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
 
-    assert_eq!(scroll(&app, area), landed + 100.0);
+    assert_eq!(scroll(&app, area), target + 100.0);
 }
 
 #[test]
@@ -804,13 +825,13 @@ fn scroll_into_view_moves_the_least() {
     let mut app = laid_out();
     let area = list(&mut app, 10_000, tall_hundredths);
 
-    reveal(&mut app, area, 40);
+    scroll_into_view(&mut app, area, 40);
     assert_eq!(scroll(&app, area), 40.0 * 20.0 + 40.0 + 20.0 - VIEW);
-    assert_eq!(shown_at(&mut app, area, 40), Some(VIEW - 20.0));
+    assert_eq!(row_top(&mut app, area, 40), Some(VIEW - 20.0));
 
-    reveal(&mut app, area, 300);
+    scroll_into_view(&mut app, area, 300);
     assert_eq!(
-        shown_at(&mut app, area, 300),
+        row_top(&mut app, area, 300),
         Some(VIEW - 60.0),
         "an unmeasured row shows whole"
     );
@@ -821,24 +842,24 @@ fn a_range_of_a_tall_row_scrolls_in_by_the_least() {
     let mut app = laid_out();
     app.insert_resource(Grown(50, 2_000.0));
     let area = list(&mut app, 10_000, grown);
-    reveal(&mut app, area, 50);
+    scroll_into_view(&mut app, area, 50);
     let top = state(&app, area).row_span(50).unwrap().top;
     assert_eq!(scroll(&app, area), top);
 
-    reveal_range(&mut app, area, 50, 1_500.0..1_520.0);
+    scroll_range_into_view(&mut app, area, 50, 1_500.0..1_520.0);
     assert_eq!(
         scroll(&app, area),
         top + 1_520.0 - VIEW,
         "from above"
     );
 
-    reveal_range(&mut app, area, 50, 600.0..620.0);
+    scroll_range_into_view(&mut app, area, 50, 600.0..620.0);
     assert_eq!(scroll(&app, area), top + 600.0, "from below");
 
-    reveal_range(&mut app, area, 50, 700.0..720.0);
+    scroll_range_into_view(&mut app, area, 50, 700.0..720.0);
     assert_eq!(scroll(&app, area), top + 600.0, "in view");
 
-    reveal_range(&mut app, area, 50, 100.0..900.0);
+    scroll_range_into_view(&mut app, area, 50, 100.0..900.0);
     assert_eq!(
         scroll(&app, area),
         top + 400.0,
@@ -853,10 +874,9 @@ fn a_following_list_keeps_each_new_row_in_sight() {
         app.insert_resource(Follow(true));
         let area = list(&mut app, 0, height);
         for rows in (2..=600).step_by(2) {
-            count(&mut app, rows);
+            set_count(&mut app, rows);
             app.update();
-            let top =
-                shown_at(&mut app, area, rows.saturating_sub(3));
+            let top = row_top(&mut app, area, rows.saturating_sub(3));
             let shown =
                 top.is_some_and(|top| (0.0..VIEW).contains(&top));
             assert!(
@@ -865,8 +885,8 @@ fn a_following_list_keeps_each_new_row_in_sight() {
                 rows - 3
             );
         }
-        settle(&mut app, SETTLED);
-        let last = shown_at(&mut app, area, 599).unwrap();
+        run_frames(&mut app, SETTLE_FRAMES);
+        let last = row_top(&mut app, area, 599).unwrap();
         assert_eq!(last + height(app.world(), 599), VIEW);
     }
 }
@@ -877,82 +897,82 @@ fn following_stops_on_a_move_up_and_resumes_at_the_bottom() {
     app.insert_resource(Follow(true));
     let area = list(&mut app, 1_000, uniform);
     scroll_to(&mut app, area, 999);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert!(state(&app, area).is_following(), "at the bottom");
 
     scroll_by(&mut app, area, -0.25);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let up = scroll(&app, area);
     assert!(!state(&app, area).is_following(), "a quarter pixel up");
-    count(&mut app, 1_100);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 1_100);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(scroll(&app, area), up, "growth after leaving");
 
     scroll_by(&mut app, area, 1.0e9);
-    settle(&mut app, SETTLED);
-    count(&mut app, 1_200);
-    settle(&mut app, SETTLED);
-    assert_eq!(shown_at(&mut app, area, 1_199), Some(VIEW - 20.0));
+    run_frames(&mut app, SETTLE_FRAMES);
+    set_count(&mut app, 1_200);
+    run_frames(&mut app, SETTLE_FRAMES);
+    assert_eq!(row_top(&mut app, area, 1_199), Some(VIEW - 20.0));
 
     app.insert_resource(Follow(false));
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     app.insert_resource(Follow(true));
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert!(
         state(&app, area).is_following(),
         "on again at its bottom"
     );
-    count(&mut app, 1_300);
-    settle(&mut app, SETTLED);
-    assert_eq!(shown_at(&mut app, area, 1_299), Some(VIEW - 20.0));
+    set_count(&mut app, 1_300);
+    run_frames(&mut app, SETTLE_FRAMES);
+    assert_eq!(row_top(&mut app, area, 1_299), Some(VIEW - 20.0));
 
     app.insert_resource(Follow(false));
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let at = scroll(&app, area);
-    count(&mut app, 1_400);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 1_400);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(scroll(&app, area), at, "follow switched off");
     assert!(!state(&app, area).is_following());
 
     scroll_by(&mut app, area, -100.0);
     app.insert_resource(Follow(true));
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let at = scroll(&app, area);
-    count(&mut app, 1_500);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 1_500);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(scroll(&app, area), at, "on again above its bottom");
     assert!(!state(&app, area).is_following());
 
     scroll_to(&mut app, area, 1_490);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert!(
         state(&app, area).is_following(),
         "a scroll_to to the bottom"
     );
-    count(&mut app, 1_600);
-    settle(&mut app, SETTLED);
-    assert_eq!(shown_at(&mut app, area, 1_599), Some(VIEW - 20.0));
+    set_count(&mut app, 1_600);
+    run_frames(&mut app, SETTLE_FRAMES);
+    assert_eq!(row_top(&mut app, area, 1_599), Some(VIEW - 20.0));
 
     scroll_to(&mut app, area, 0);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert!(
         !state(&app, area).is_following(),
         "a scroll_to to the top"
     );
-    count(&mut app, 1_700);
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 1_700);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(scroll(&app, area), 0.0);
 }
 
 #[test]
-fn a_wheel_flung_to_the_end_follows_the_rows_arriving() {
+fn a_wheel_fling_to_the_end_follows_appended_rows() {
     let mut app = laid_out();
     app.insert_resource(Follow(true));
     let area = list(&mut app, 1_000, uniform);
     scroll_to(&mut app, area, 999);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     scroll_by(&mut app, area, -100.0);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert!(!state(&app, area).is_following(), "scrolled up");
 
     wheel(&mut app, area, -3.0);
@@ -976,7 +996,7 @@ fn a_wheel_flung_to_the_end_follows_the_rows_arriving() {
         );
     }
     let last = app.world().resource::<Count>().0 - 1;
-    assert_eq!(shown_at(&mut app, area, last), Some(VIEW - 20.0));
+    assert_eq!(row_top(&mut app, area, last), Some(VIEW - 20.0));
 }
 
 #[derive(Resource, Default)]
@@ -990,7 +1010,7 @@ fn count_node_writes(
 }
 
 #[test]
-fn a_still_list_writes_no_node() {
+fn an_idle_list_writes_no_node() {
     let mut app = laid_out();
     list(&mut app, 100, uniform);
     app.init_resource::<NodeWrites>()
@@ -1122,7 +1142,7 @@ fn splice_case(
     let mut app = laid_out();
     let area = modelled_list(&mut app, COUNT);
     scroll_to(&mut app, area, view);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     let before = ids(&mut app, area);
     let mut heights = spans(state(&app, area));
     heights.splice(
@@ -1132,14 +1152,14 @@ fn splice_case(
 
     splice_rows(app.world_mut(), area, at, removed, inserted);
     assert_stacked(state(&app, area), &heights, &when);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
 
     let list = state(&app, area);
     assert_stacked(list, &spans(list), &format!("{when}, settled"));
     let after = ids(&mut app, area);
     let model = &app.world().resource::<Model>().0;
     let list = state(&app, area);
-    let mut kept = 0;
+    let mut reused = 0;
     for (&id, &(index, node, _)) in &after {
         assert_eq!(model[index].0, id, "{when}: row {index}'s id");
         assert_eq!(
@@ -1147,16 +1167,19 @@ fn splice_case(
             model[index].1,
             "{when}: row {index}'s height"
         );
-        if let Some(&(_, was, _)) = before.get(&id) {
-            assert_eq!(node, was, "{when}: the view of {id}");
-            kept += 1;
+        if let Some(&(_, previous_node, _)) = before.get(&id) {
+            assert_eq!(
+                node, previous_node,
+                "{when}: the view of {id}"
+            );
+            reused += 1;
         }
     }
-    assert!(kept > 0, "{when}: no row kept its view");
+    assert!(reused > 0, "{when}: no row kept its view");
 }
 
 #[test]
-fn rows_after_a_splice_move_and_keep_their_views() {
+fn rows_after_a_splice_move_and_reuse_their_views() {
     for (removed, inserted) in [(0, 3), (3, 0), (2, 3)] {
         splice_case(0, 0, removed, inserted);
         splice_case(1_040, 1_050, removed, inserted);
@@ -1176,7 +1199,7 @@ fn on_screen(app: &mut App, area: Entity) -> Vec<(u32, f32)> {
 }
 
 #[test]
-fn a_splice_above_the_view_leaves_the_rows_on_screen_still() {
+fn a_splice_above_the_view_leaves_the_visible_rows_in_place() {
     let cases: [&[(usize, usize, usize)]; 3] = [
         &[(1_000, 0, 20)],
         &[(4_970, 3, 10)],
@@ -1187,29 +1210,29 @@ fn a_splice_above_the_view_leaves_the_rows_on_screen_still() {
         let mut app = laid_out();
         let area = modelled_list(&mut app, 10_000);
         scroll_to(&mut app, area, 5_000);
-        settle(&mut app, SETTLED);
+        run_frames(&mut app, SETTLE_FRAMES);
         scroll_by(&mut app, area, 7.0);
-        settle(&mut app, SETTLED);
+        run_frames(&mut app, SETTLE_FRAMES);
         let shown = on_screen(&mut app, area);
-        let mut moved = state(&app, area).first_visible();
+        let mut expected_first = state(&app, area).first_visible();
 
         for &(at, removed, inserted) in splices {
             splice_rows(app.world_mut(), area, at, removed, inserted);
-            moved = moved - removed + inserted;
+            expected_first = expected_first - removed + inserted;
         }
         assert_eq!(
             state(&app, area).first_visible(),
-            moved,
+            expected_first,
             "{when}"
         );
         app.update();
         assert_eq!(on_screen(&mut app, area), shown, "{when}");
         assert_eq!(
             state(&app, area).first_visible(),
-            moved,
+            expected_first,
             "{when}"
         );
-        settle(&mut app, SETTLED);
+        run_frames(&mut app, SETTLE_FRAMES);
         assert_eq!(
             on_screen(&mut app, area),
             shown,
@@ -1220,18 +1243,18 @@ fn a_splice_above_the_view_leaves_the_rows_on_screen_still() {
     let mut app = laid_out();
     let area = modelled_list(&mut app, 10_000);
     scroll_to(&mut app, area, 5_000);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     splice_rows(app.world_mut(), area, 4_990, 20, 0);
     assert_eq!(state(&app, area).first_visible(), 4_990);
     app.update();
     assert_eq!(
-        uncovered(&mut app, area),
+        widest_gap(&mut app, area),
         0.0,
         "the first row removed"
     );
-    settle(&mut app, SETTLED);
-    assert_eq!(uncovered(&mut app, area), 0.0, "settled");
-    assert_apart(&mut app, area, "settled");
+    run_frames(&mut app, SETTLE_FRAMES);
+    assert_eq!(widest_gap(&mut app, area), 0.0, "settled");
+    assert_no_overlap(&mut app, area, "settled");
 }
 
 /// A row that reads what it shows only when its slot moves.
@@ -1269,9 +1292,9 @@ fn clearing_a_list_runs_no_row_against_a_removed_row() {
                 splice_rows(app.world_mut(), area, 0, 30, 0);
             } else {
                 app.world_mut().resource_mut::<Model>().0.clear();
-                count(&mut app, 0);
+                set_count(&mut app, 0);
             }
-            settle(&mut app, SETTLED);
+            run_frames(&mut app, SETTLE_FRAMES);
 
             assert!(rows(&mut app, area).is_empty(), "{when}");
             assert_eq!(state(&app, area).spawned(), None, "{when}");
@@ -1297,7 +1320,7 @@ fn a_slot_refilled_at_its_own_index_shows_the_new_row() {
 }
 
 #[derive(Resource)]
-struct Sideways(bool);
+struct HorizontalScroll(bool);
 
 /// A cell that stays fixed as the row's sideways content moves.
 #[derive(Component)]
@@ -1305,19 +1328,19 @@ struct Pinned;
 
 /// The width of each row's sideways content.
 #[derive(Resource)]
-struct Wide(Vec<f32>);
+struct ContentWidths(Vec<f32>);
 
-/// A list [`Across`] wide, 300 px at first, whose rows are a pinned
-/// cell 40 px wide and a sideways cell of content [`Wide`], 100 px
-/// but for row 7 at 900 and row 9 at 500, scrolling sideways while
-/// [`Sideways`] is true.
+/// A list [`Width`] wide, 300 px at first, whose rows are a pinned
+/// cell 40 px wide and a sideways cell of content [`ContentWidths`],
+/// 100 px but for row 7 at 900 and row 9 at 500, scrolling sideways
+/// while [`HorizontalScroll`] is true.
 fn sideways_list(app: &mut App) -> Entity {
     let mut wide = vec![100.0; 10_000];
     (wide[7], wide[9]) = (900.0, 500.0);
-    app.insert_resource(Wide(wide));
+    app.insert_resource(ContentWidths(wide));
     app.insert_resource(Count(10_000));
-    app.insert_resource(Across(300.0));
-    app.insert_resource(Sideways(true));
+    app.insert_resource(Width(300.0));
+    app.insert_resource(HorizontalScroll(true));
     let row = |slot: RowSlot| {
         let pinned = AnyView::new(|cx| {
             let pinned =
@@ -1329,7 +1352,8 @@ fn sideways_list(app: &mut App) -> Entity {
         let content = frame()
             .width(
                 derived(move |world| {
-                    px(world.resource::<Wide>().0[index.get(world)])
+                    px(world.resource::<ContentWidths>().0
+                        [index.get(world)])
                 })
                 .when(every_frame()),
             )
@@ -1345,7 +1369,7 @@ fn sideways_list(app: &mut App) -> Entity {
             );
             node
         });
-        hrow((pinned, slot.sideways(content))).boxed()
+        hrow((pinned, slot.horizontal_scroll(content))).boxed()
     };
     mount::<Plain>(
         app.world_mut(),
@@ -1354,11 +1378,13 @@ fn sideways_list(app: &mut App) -> Entity {
             ESTIMATE,
             row,
         )
-        .sideways(resource::<Sideways, _>(|on| on.0)),))
-        .width(resource::<Across, _>(|across| px(across.0)))
+        .horizontal_scroll(resource::<HorizontalScroll, _>(|on| {
+            on.0
+        })),))
+        .width(resource::<Width, _>(|across| px(across.0)))
         .height(px(VIEW)),
     );
-    settle(app, SETTLED);
+    run_frames(app, SETTLE_FRAMES);
     the_list(app)
 }
 
@@ -1376,7 +1402,7 @@ fn right(app: &App, node: Entity) -> f32 {
 }
 
 /// The content node of the row `index`.
-fn shows(app: &mut App, index: usize) -> Entity {
+fn content_node(app: &mut App, index: usize) -> Entity {
     built(app)
         .into_iter()
         .find(|&(shown, ..)| shown == index)
@@ -1387,18 +1413,19 @@ fn shows(app: &mut App, index: usize) -> Entity {
 /// The sideways cell of a row's content node: the node two above it,
 /// past the one that moves.
 fn cell_of(app: &App, content: Entity) -> Entity {
-    let moved = app.world().get::<ChildOf>(content).unwrap().parent();
-    app.world().get::<ChildOf>(moved).unwrap().parent()
+    let offset_node =
+        app.world().get::<ChildOf>(content).unwrap().parent();
+    app.world().get::<ChildOf>(offset_node).unwrap().parent()
 }
 
 fn scroll_x(app: &mut App, area: Entity, by: f32) {
     app.world_mut().get_mut::<ScrollPosition>(area).unwrap().x += by;
-    settle(app, SETTLED);
+    run_frames(app, SETTLE_FRAMES);
 }
 
-fn reveal_x(app: &mut App, area: Entity, x: Range<f32>) {
+fn scroll_x_into_view(app: &mut App, area: Entity, x: Range<f32>) {
     list_mut(app, area).scroll_x_into_view(x);
-    settle(app, SETTLED);
+    run_frames(app, SETTLE_FRAMES);
 }
 
 fn x(app: &App, area: Entity) -> f32 {
@@ -1417,7 +1444,8 @@ fn sideways_rows_share_one_offset_and_the_widest_sets_its_end() {
             .collect::<Vec<_>>()
     };
     let before = pinned(&mut app);
-    let (narrow, long) = (shows(&mut app, 3), shows(&mut app, 7));
+    let (narrow, long) =
+        (content_node(&mut app, 3), content_node(&mut app, 7));
     let (narrow_at, long_at) = (left(&app, narrow), left(&app, long));
     let cell = cell_of(&app, long);
 
@@ -1430,43 +1458,56 @@ fn sideways_rows_share_one_offset_and_the_widest_sets_its_end() {
     assert_eq!(right(&app, long), right(&app, cell), "the end shows");
     let by = long_at - left(&app, long);
     assert_eq!(left(&app, narrow), narrow_at - by);
-    let ends = |app: &App| (x(app, area), overflow(app, area).x);
-    assert_eq!(ends(&app), (by, by), "the bar spans the end");
+    let x_scroll_and_max =
+        |app: &App| (x(app, area), overflow(app, area).x);
+    assert_eq!(
+        x_scroll_and_max(&app),
+        (by, by),
+        "the bar spans the end"
+    );
 
     scroll_to(&mut app, area, 5_000);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(
-        ends(&app),
+        x_scroll_and_max(&app),
         (by, by),
         "a wide row out of sight keeps the range"
     );
 
-    app.world_mut().resource_mut::<Wide>().0.remove(7);
+    app.world_mut().resource_mut::<ContentWidths>().0.remove(7);
     list_mut(&mut app, area).splice(7, 1, 0);
-    count(&mut app, 9_999);
-    settle(&mut app, SETTLED);
-    let room = right(&app, cell) - left(&app, cell);
-    let next = 500.0 - room;
-    assert_eq!(ends(&app), (next, next), "the next widest sets it");
-
-    app.insert_resource(Across(400.0));
-    settle(&mut app, SETTLED);
+    set_count(&mut app, 9_999);
+    run_frames(&mut app, SETTLE_FRAMES);
+    let cell_width = right(&app, cell) - left(&app, cell);
+    let next = 500.0 - cell_width;
     assert_eq!(
-        ends(&app),
+        x_scroll_and_max(&app),
+        (next, next),
+        "the next widest sets it"
+    );
+
+    app.insert_resource(Width(400.0));
+    run_frames(&mut app, SETTLE_FRAMES);
+    assert_eq!(
+        x_scroll_and_max(&app),
         (0.0, 0.0),
         "a width change forgets the rows out of sight"
     );
     scroll_to(&mut app, area, 0);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(
-        ends(&app),
+        x_scroll_and_max(&app),
         (0.0, next - 100.0),
         "until they show again"
     );
 
-    count(&mut app, 8);
-    settle(&mut app, SETTLED);
-    assert_eq!(ends(&app), (0.0, 0.0), "the rows left fit");
+    set_count(&mut app, 8);
+    run_frames(&mut app, SETTLE_FRAMES);
+    assert_eq!(
+        x_scroll_and_max(&app),
+        (0.0, 0.0),
+        "the rows left fit"
+    );
 }
 
 #[test]
@@ -1474,9 +1515,9 @@ fn turning_sideways_off_and_on_keeps_the_rows() {
     let mut app = laid_out();
     let area = sideways_list(&mut app);
     scroll_to(&mut app, area, 3);
-    settle(&mut app, SETTLED);
+    run_frames(&mut app, SETTLE_FRAMES);
     scroll_x(&mut app, area, 10_000.0);
-    let long = shows(&mut app, 7);
+    let long = content_node(&mut app, 7);
     let cell = cell_of(&app, long);
     let spans = |app: &App| {
         (0..20)
@@ -1485,27 +1526,28 @@ fn turning_sideways_off_and_on_keeps_the_rows() {
     };
     let before = spans(&app);
 
-    app.insert_resource(Sideways(false));
-    settle(&mut app, SETTLED);
+    app.insert_resource(HorizontalScroll(false));
+    run_frames(&mut app, SETTLE_FRAMES);
     assert_eq!(state(&app, area).first_visible(), 3);
     assert_eq!(spans(&app), before);
     assert_eq!(x(&app, area), 0.0);
-    let moved = app.world().get::<ChildOf>(long).unwrap().parent();
+    let offset_node =
+        app.world().get::<ChildOf>(long).unwrap().parent();
     assert_eq!(
-        left(&app, moved),
+        left(&app, offset_node),
         left(&app, cell),
         "back at the start"
     );
     assert_eq!(
-        right(&app, moved),
+        right(&app, offset_node),
         right(&app, cell),
         "the cell's width"
     );
     scroll_x(&mut app, area, 10_000.0);
     assert_eq!(x(&app, area), 0.0, "no sideways scroll");
 
-    app.insert_resource(Sideways(true));
-    settle(&mut app, SETTLED);
+    app.insert_resource(HorizontalScroll(true));
+    run_frames(&mut app, SETTLE_FRAMES);
     scroll_x(&mut app, area, 10_000.0);
     assert_eq!(right(&app, long), right(&app, cell), "the end shows");
     assert_eq!(state(&app, area).first_visible(), 3);
@@ -1515,18 +1557,18 @@ fn turning_sideways_off_and_on_keeps_the_rows() {
 fn a_sideways_reveal_moves_the_least() {
     let mut app = laid_out();
     let area = sideways_list(&mut app);
-    let content = shows(&mut app, 3);
+    let content = content_node(&mut app, 3);
     let cell = cell_of(&app, content);
-    let room = right(&app, cell) - left(&app, cell);
+    let cell_width = right(&app, cell) - left(&app, cell);
 
-    reveal_x(&mut app, area, 500.0..600.0);
-    assert_eq!(x(&app, area), 600.0 - room, "within the cell");
+    scroll_x_into_view(&mut app, area, 500.0..600.0);
+    assert_eq!(x(&app, area), 600.0 - cell_width, "within the cell");
 
-    app.world_mut().resource_mut::<Wide>().0[7] = 100.0;
-    reveal_x(&mut app, area, 500.0..600.0);
+    app.world_mut().resource_mut::<ContentWidths>().0[7] = 100.0;
+    scroll_x_into_view(&mut app, area, 500.0..600.0);
     assert_eq!(
         (x(&app, area), overflow(&app, area).x),
-        (500.0 - room, 500.0 - room),
+        (500.0 - cell_width, 500.0 - cell_width),
         "no further than the widest row left"
     );
 }

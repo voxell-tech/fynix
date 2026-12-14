@@ -3,7 +3,7 @@
 
 use crate::backend::Backend;
 use crate::mounted::Tick;
-use crate::transition::{Run, Tween};
+use crate::transition::{ActiveTween, Tween};
 
 /// How one prop of an element is written onto its node. A type with
 /// no value, named by the prop's `#[lenz(tag = ..)]`, so anything
@@ -26,31 +26,31 @@ pub fn with_theme<P, T, Q>(
 /// One prop's value as written, as last requested, and its animation
 /// between the two.
 pub struct Slot<P> {
-    shown: Option<P>,
+    current: Option<P>,
     target: Option<P>,
-    run: Option<Run<P>>,
+    active_tween: Option<ActiveTween<P>>,
 }
 
 impl<P> Default for Slot<P> {
     fn default() -> Self {
         Self {
-            shown: None,
+            current: None,
             target: None,
-            run: None,
+            active_tween: None,
         }
     }
 }
 
 impl<P: Clone + PartialEq> Slot<P> {
     /// What is written on the node. `None` before the first write.
-    pub fn shown(&self) -> Option<&P> {
-        self.shown.as_ref()
+    pub fn current(&self) -> Option<&P> {
+        self.current.as_ref()
     }
 
     /// Sets the target to `target`: animated over `tween` from what
     /// is written now, or immediately when there is no tween, nothing
     /// written yet, or motion is reduced.
-    pub fn aim(
+    pub fn set_target(
         &mut self,
         target: P,
         tween: Option<Tween<P>>,
@@ -59,12 +59,12 @@ impl<P: Clone + PartialEq> Slot<P> {
         if self.target.as_ref() == Some(&target) {
             return;
         }
-        self.run = match (&self.shown, tween) {
+        self.active_tween = match (&self.current, tween) {
             (Some(shown), Some(tween))
                 if !tick.reduced_motion
                     && !tween.curve.duration.is_zero() =>
             {
-                Some(Run::new(shown.clone(), tween))
+                Some(ActiveTween::new(shown.clone(), tween))
             }
             _ => None,
         };
@@ -83,22 +83,22 @@ impl<P: Clone + PartialEq> Slot<P> {
             return false;
         };
         if tick.reduced_motion {
-            self.run = None;
+            self.active_tween = None;
         }
-        let next = match &mut self.run {
+        let next = match &mut self.active_tween {
             Some(run) => match run.advance(tick.delta, target) {
                 Some(next) => next,
                 None => {
-                    self.run = None;
+                    self.active_tween = None;
                     target.clone()
                 }
             },
             None => target.clone(),
         };
-        if self.shown.as_ref() != Some(&next) {
+        if self.current.as_ref() != Some(&next) {
             write(&next);
-            self.shown = Some(next);
+            self.current = Some(next);
         }
-        self.run.is_some()
+        self.active_tween.is_some()
     }
 }

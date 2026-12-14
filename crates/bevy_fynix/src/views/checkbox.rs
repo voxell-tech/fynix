@@ -48,7 +48,7 @@ struct ChangeHandler(Write<bool>);
 
 /// The length of a side of the box.
 fn side<T: SpacingTokens>(theme: &T) -> f32 {
-    theme.row() * 0.8
+    theme.row_height() * 0.8
 }
 
 /// A checkbox's defaults, for its root frame alone.
@@ -171,7 +171,7 @@ mod tests {
 
     /// The states the box requested, in order.
     #[derive(Resource, Default)]
-    struct Asked(Vec<bool>);
+    struct Requested(Vec<bool>);
 
     fn app() -> App {
         let mut app = tests::app_with(Plain {
@@ -180,7 +180,8 @@ mod tests {
             accent: Some(ACCENT),
             ..Plain::default()
         });
-        app.insert_resource(Flag(false)).init_resource::<Asked>();
+        app.insert_resource(Flag(false))
+            .init_resource::<Requested>();
         app
     }
 
@@ -198,7 +199,7 @@ mod tests {
         app.world().get::<Checked>(node).is_some()
     }
 
-    fn ask(app: &mut App, node: Entity, value: bool) {
+    fn request(app: &mut App, node: Entity, value: bool) {
         app.world_mut().trigger(ValueChange {
             source: node,
             value,
@@ -229,19 +230,22 @@ mod tests {
     }
 
     #[test]
-    fn activating_it_calls_the_handler_with_the_state_asked_for() {
+    fn activating_it_calls_the_handler_with_the_requested_state() {
         let mut app = app();
         let node = mount::<Plain>(
             app.world_mut(),
             checkbox(Binding::new(false, |world, value| {
-                world.resource_mut::<Asked>().0.push(value);
+                world.resource_mut::<Requested>().0.push(value);
             })),
         );
 
-        ask(&mut app, node, true);
-        ask(&mut app, node, false);
+        request(&mut app, node, true);
+        request(&mut app, node, false);
 
-        assert_eq!(app.world().resource::<Asked>().0, [true, false]);
+        assert_eq!(
+            app.world().resource::<Requested>().0,
+            [true, false]
+        );
         assert!(!checked(&app, node), "it does not toggle itself");
     }
 }

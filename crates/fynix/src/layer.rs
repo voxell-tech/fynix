@@ -18,7 +18,7 @@ pub(crate) struct Layer<B: Backend, E> {
     pub view: E,
     pub when: When<B>,
     /// The node the state is read on. `None` is the element's own.
-    pub on: Option<B::Node>,
+    pub state_node: Option<B::Node>,
     /// Whether the rule was written on the element itself, so it
     /// overrides the call site. One written on an ancestor only
     /// sets what the call site left unset.
@@ -27,23 +27,23 @@ pub(crate) struct Layer<B: Backend, E> {
 
 impl<B: Backend, E> Layer<B, E> {
     /// The node the state is read on, for an element on `node`.
-    pub fn on(&self, node: B::Node) -> B::Node {
-        self.on.unwrap_or(node)
+    pub fn state_node(&self, node: B::Node) -> B::Node {
+        self.state_node.unwrap_or(node)
     }
 }
 
 impl<B: Backend, E: Layered> Layer<B, E> {
     /// The bits of the props to swap in for an element on `node`
-    /// whose call site set `call`, or `None` while the state does
-    /// not hold.
+    /// whose call site set `call_mask`, or `None` while the state
+    /// does not hold.
     fn mask(
         &self,
         world: &B::World,
         node: B::Node,
-        call: u64,
+        call_mask: u64,
     ) -> Option<u64> {
-        let holds = (self.when.holds)(world, self.on(node));
-        let allowed = if self.own { u64::MAX } else { !call };
+        let holds = (self.when.holds)(world, self.state_node(node));
+        let allowed = if self.own { u64::MAX } else { !call_mask };
         holds.then(|| self.view.set_mask() & allowed)
     }
 }
@@ -53,14 +53,14 @@ pub(crate) struct Live<B: Backend, E> {
     /// Weakest first.
     pub layers: Vec<Layer<B, E>>,
     /// The props the call site set.
-    pub call: u64,
+    pub call_mask: u64,
     /// Layers from rules for every kind of element, weakest first.
     pub visual_layers: Vec<Layer<B, Visual<B::World>>>,
     /// The [`Visual`] props the call site set.
-    pub visual_call: u64,
+    pub visual_call_mask: u64,
     /// The curve its props animate over, if a transition rule
     /// applies to it.
-    pub travel: Option<Curve>,
+    pub transition: Option<Curve>,
 }
 
 impl<B: Backend, E> Live<B, E> {
@@ -71,12 +71,14 @@ impl<B: Backend, E> Live<B, E> {
 
     /// Makes the backend report every node a state rule is read on.
     pub fn watch(&self, world: &mut B::World, node: B::Node) {
-        let whens =
-            self.layers.iter().map(|layer| (layer.when, layer.on));
+        let whens = self
+            .layers
+            .iter()
+            .map(|layer| (layer.when, layer.state_node));
         let visual = self
             .visual_layers
             .iter()
-            .map(|layer| (layer.when, layer.on));
+            .map(|layer| (layer.when, layer.state_node));
         for (when, on) in whens.chain(visual) {
             (when.watch)(world, on.unwrap_or(node));
         }
@@ -84,12 +86,13 @@ impl<B: Backend, E> Live<B, E> {
 
     /// The nodes other than the element's own that its state rules
     /// are read on.
-    pub fn read_on(
+    pub fn other_state_nodes(
         &self,
         node: B::Node,
     ) -> impl Iterator<Item = B::Node> {
-        let ons = self.layers.iter().map(|layer| layer.on);
-        let visual = self.visual_layers.iter().map(|layer| layer.on);
+        let ons = self.layers.iter().map(|layer| layer.state_node);
+        let visual =
+            self.visual_layers.iter().map(|layer| layer.state_node);
         ons.chain(visual).flatten().filter(move |&on| on != node)
     }
 
@@ -102,7 +105,7 @@ impl<B: Backend, E> Live<B, E> {
     pub fn update<T>(
         &mut self,
         element: &mut E,
-        shown: &mut E::Shown,
+        slots: &mut E::Slots,
         dirty: u64,
         world: &mut B::World,
         node: B::Node,
@@ -117,7 +120,7 @@ impl<B: Backend, E> Live<B, E> {
             self.visual_layers.iter_mut().enumerate()
         {
             let Some(mask) =
-                layer.mask(world, node, self.visual_call)
+                layer.mask(world, node, self.visual_call_mask)
             else {
                 continue;
             };
@@ -128,7 +131,7 @@ impl<B: Backend, E> Live<B, E> {
         }
         let mut swapped = Vec::new();
         for (index, layer) in self.layers.iter_mut().enumerate() {
-            let Some(mask) = layer.mask(world, node, self.call)
+            let Some(mask) = layer.mask(world, node, self.call_mask)
             else {
                 continue;
             };
@@ -136,14 +139,14 @@ impl<B: Backend, E> Live<B, E> {
             swapped.push((index, mask));
         }
 
-        let moving = element.update(
-            shown,
+        let animating = element.update(
+            slots,
             dirty,
             world,
             node,
             theme,
             tick,
-            self.travel,
+            self.transition,
         );
 
         for (index, mask) in swapped.into_iter().rev() {
@@ -157,7 +160,7 @@ impl<B: Backend, E> Live<B, E> {
                 );
             }
         }
-        moving
+        animating
     }
 
     /// The bits of the props a bound prop in any layer may have

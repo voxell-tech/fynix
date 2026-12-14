@@ -32,7 +32,7 @@ impl TextTokens for Monokai {
             Tone::Info => hex(0x78DCE8),
             Tone::Attention => hex(0xFC9867),
             Tone::Reference => hex(0x78DCE8),
-            Tone::Rest => hex(0x939293),
+            Tone::Neutral => hex(0x939293),
             Tone::OnSolid => hex(0x2D2A2E),
         }
     }
@@ -75,7 +75,7 @@ impl SpacingTokens for Monokai {
         8.0
     }
 
-    fn row(&self) -> f32 {
+    fn row_height(&self) -> f32 {
         24.0
     }
 
