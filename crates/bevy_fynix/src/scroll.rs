@@ -281,7 +281,11 @@ pub(crate) fn ease(
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::NormalizedRenderTarget;
     use bevy::ecs::entity::Entity;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerId};
+    use bevy::ui::Overflow;
 
     use super::*;
     use crate::tests;
@@ -370,6 +374,46 @@ mod tests {
             app.update();
         }
         assert_eq!(at(&app, area), 900.0 + 5.0 * 50.0);
+    }
+
+    /// Drags `pointer` over `area` by `delta`, `distance` from where
+    /// it went down, as picking reports it.
+    fn drag(
+        app: &mut App,
+        area: Entity,
+        pointer: PointerId,
+        distance: f32,
+        delta: f32,
+    ) {
+        let location = Location {
+            target: NormalizedRenderTarget::None {
+                width: 800,
+                height: 600,
+            },
+            position: Vec2::ZERO,
+        };
+        app.world_mut().trigger(PointerDrag {
+            entity: area,
+            pointer: Pointer::new(pointer, location),
+            button: PointerButton::Primary,
+            distance: Vec2::Y * distance,
+            delta: Vec2::Y * delta,
+        });
+    }
+
+    #[test]
+    fn a_finger_dragged_up_scrolls_the_area_down() {
+        let mut app = tests::app();
+        let area = area(&mut app, flung(0.0));
+        app.world_mut().get_mut::<Node>(area).unwrap().overflow =
+            Overflow::scroll_y();
+
+        drag(&mut app, area, PointerId::Touch(0), -5.0, -5.0);
+        assert_eq!(at(&app, area), 0.0, "a tap's shake");
+        drag(&mut app, area, PointerId::Mouse, -40.0, -30.0);
+        assert_eq!(at(&app, area), 0.0, "a mouse drags no area");
+        drag(&mut app, area, PointerId::Touch(0), -40.0, -30.0);
+        assert_eq!(at(&app, area), 30.0);
     }
 
     #[test]

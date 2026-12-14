@@ -91,8 +91,7 @@ where
 }
 
 /// The active segment: a soft wash of the accent with a fine accent
-/// edge and accent text, the way an "on" control looks elsewhere,
-/// rather than a solid block.
+/// edge and accent text.
 fn lit<T>(cx: &mut Cx<'_, Bevy, T>)
 where
     T: SurfaceTokens + 'static,
