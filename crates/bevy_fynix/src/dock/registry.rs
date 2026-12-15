@@ -40,8 +40,9 @@ impl<T> DockWindowKind<T> {
         self
     }
 
-    /// Shows `subtitle` after the name in the window's tab: words the
-    /// tab's press reaches too, so any press of its own adds to it.
+    /// Shows `subtitle` after the name in the window's tab. It is
+    /// inside the tab's button, so a press on it selects the tab and
+    /// never reaches a control of its own.
     pub fn subtitle(
         mut self,
         subtitle: impl Fn() -> AnyView<Bevy, T> + Send + Sync + 'static,
