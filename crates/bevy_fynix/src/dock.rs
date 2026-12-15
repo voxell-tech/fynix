@@ -907,6 +907,36 @@ mod tests {
     }
 
     #[test]
+    fn the_close_button_of_a_tab_is_pickable() {
+        let (mut app, left, _) = app_with(Some(DockIcons {
+            close: Some(Handle::default()),
+            add: Some(Handle::default()),
+        }));
+        finish_animations(&mut app);
+        let tabs = find::<DockTab>(&mut app);
+        let tab = tabs
+            .iter()
+            .find(|(_, t)| t.leaf == left)
+            .map(|(e, _)| *e)
+            .unwrap();
+        let close = subtree(&app, tab)
+            .into_iter()
+            .find(|&node| {
+                app.world()
+                    .get::<bevy::ui_widgets::Button>(node)
+                    .is_some()
+                    && node != tab
+            })
+            .expect("a close button");
+        assert_ne!(
+            app.world().get::<bevy::picking::Pickable>(close),
+            Some(&bevy::picking::Pickable::IGNORE),
+            "the close button under the tab's own button is not \
+             picked"
+        );
+    }
+
+    #[test]
     fn the_buttons_draw_the_apps_icons_and_only_tint() {
         let (mut app, _, _) = app_with(Some(DockIcons {
             close: Some(Handle::default()),
