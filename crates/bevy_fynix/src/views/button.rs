@@ -32,8 +32,8 @@ use bevy::color::Color;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
-use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::lifecycle::Add;
+use bevy::ecs::hierarchy::{ChildOf, Children};
+use bevy::ecs::lifecycle::{Add, Insert};
 use bevy::ecs::observer::On;
 use bevy::ecs::query::With;
 use bevy::ecs::system::{Commands, Query};
@@ -392,6 +392,7 @@ where
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_observer(ignore_under_buttons);
+    app.add_observer(ignore_under_new_buttons);
 }
 
 /// On a button's root: the button is picked as a whole, and no node
@@ -404,7 +405,9 @@ struct SinglePickTarget;
 
 /// Inserts [`Pickable::IGNORE`] on each node parented under a
 /// [`SinglePickTarget`] button, including nodes a `keyed` or `each`
-/// builds after the button.
+/// builds after the button. A button under another button, such as a
+/// tab's close cross, is a pick target of its own and stays pickable
+/// with what is under it.
 fn ignore_under_buttons(
     added: On<Add<ChildOf>>,
     parents: Query<&ChildOf>,
@@ -412,11 +415,44 @@ fn ignore_under_buttons(
     mut commands: Commands,
 ) {
     let node = added.event_target();
-    if parents
+    if pick_targets.contains(node) {
+        return;
+    }
+    let under = parents
         .iter_ancestors(node)
-        .any(|ancestor| pick_targets.contains(ancestor))
-    {
+        .any(|ancestor| pick_targets.contains(ancestor));
+    if under {
         commands.entity(node).insert(Pickable::IGNORE);
+    }
+}
+
+/// As [`ignore_under_buttons`], for the children a button already has
+/// when it becomes a [`SinglePickTarget`]: a button is added to its
+/// parent before the target is put on it, so `Add<ChildOf>` fires too
+/// early for its own content. Nodes under a nested button are left to
+/// that button.
+fn ignore_under_new_buttons(
+    insert: On<Insert<SinglePickTarget>>,
+    children: Query<&Children>,
+    pick_targets: Query<(), With<SinglePickTarget>>,
+    mut commands: Commands,
+) {
+    let root = insert.event_target();
+    // A nested button is added under its parent before it becomes a
+    // target, so it was marked unpickable; it is a target of its own.
+    commands.entity(root).try_remove::<Pickable>();
+    let mut stack: Vec<Entity> = children
+        .get(root)
+        .map(|c: &Children| c.iter().copied().collect::<Vec<_>>())
+        .unwrap_or_default();
+    while let Some(node) = stack.pop() {
+        if pick_targets.contains(node) {
+            continue;
+        }
+        commands.entity(node).insert(Pickable::IGNORE);
+        if let Ok(kids) = children.get(node) {
+            stack.extend(kids.iter().copied());
+        }
     }
 }
 
@@ -693,5 +729,24 @@ mod tests {
             );
         }
         assert_eq!(app.world().get::<Pickable>(root), None);
+    }
+
+    #[test]
+    fn a_button_under_a_button_stays_pickable() {
+        let mut app = app();
+        let outer = mount::<Plain>(
+            app.world_mut(),
+            button(button(label("close"))),
+        );
+        app.update();
+        let inner = app.world().get::<Children>(outer).unwrap()[0];
+        let text = app.world().get::<Children>(inner).unwrap()[0];
+
+        assert_eq!(app.world().get::<Pickable>(outer), None);
+        assert_eq!(app.world().get::<Pickable>(inner), None);
+        assert_eq!(
+            app.world().get::<Pickable>(text),
+            Some(&Pickable::IGNORE)
+        );
     }
 }
