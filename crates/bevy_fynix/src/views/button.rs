@@ -403,6 +403,11 @@ pub(crate) fn plugin(app: &mut App) {
 #[derive(Component)]
 struct SinglePickTarget;
 
+/// On a node made unpickable because it is under a button, so a
+/// button that becomes a target of its own can be pickable again.
+#[derive(Component)]
+struct IgnoredUnderButton;
+
 /// Inserts [`Pickable::IGNORE`] on each node parented under a
 /// [`SinglePickTarget`] button, including nodes a `keyed` or `each`
 /// builds after the button. A button under another button, such as a
@@ -422,7 +427,9 @@ fn ignore_under_buttons(
         .iter_ancestors(node)
         .any(|ancestor| pick_targets.contains(ancestor));
     if under {
-        commands.entity(node).insert(Pickable::IGNORE);
+        commands
+            .entity(node)
+            .insert((IgnoredUnderButton, Pickable::IGNORE));
     }
 }
 
@@ -435,12 +442,18 @@ fn ignore_under_new_buttons(
     insert: On<Insert<SinglePickTarget>>,
     children: Query<&Children>,
     pick_targets: Query<(), With<SinglePickTarget>>,
+    ignored: Query<(), With<IgnoredUnderButton>>,
     mut commands: Commands,
 ) {
     let root = insert.event_target();
     // A nested button is added under its parent before it becomes a
-    // target, so it was marked unpickable; it is a target of its own.
-    commands.entity(root).try_remove::<Pickable>();
+    // target, so it was made unpickable; it is a target of its own.
+    // A top-level button keeps any `Pickable` its caller gave it.
+    if ignored.contains(root) {
+        commands
+            .entity(root)
+            .remove::<(IgnoredUnderButton, Pickable)>();
+    }
     let mut stack: Vec<Entity> = children
         .get(root)
         .map(|c: &Children| c.iter().copied().collect::<Vec<_>>())
@@ -449,7 +462,9 @@ fn ignore_under_new_buttons(
         if pick_targets.contains(node) {
             continue;
         }
-        commands.entity(node).insert(Pickable::IGNORE);
+        commands
+            .entity(node)
+            .insert((IgnoredUnderButton, Pickable::IGNORE));
         if let Ok(kids) = children.get(node) {
             stack.extend(kids.iter().copied());
         }
@@ -475,7 +490,7 @@ mod tests {
     use super::*;
     use crate::tests::{self, Plain};
     use crate::transition::BevyMarker;
-    use crate::views::{Label, label};
+    use crate::views::{BehaviorExt, Label, label};
     use crate::{
         AnyView, Hovered, Pressed, ScopedExt, StateExt, mount,
     };
@@ -748,5 +763,20 @@ mod tests {
             app.world().get::<Pickable>(text),
             Some(&Pickable::IGNORE)
         );
+    }
+
+    #[test]
+    fn a_top_level_button_keeps_the_pickable_its_caller_gave_it() {
+        let mut app = app();
+        let mine = Pickable {
+            is_hoverable: false,
+            should_block_lower: true,
+        };
+        let root = mount::<Plain>(
+            app.world_mut(),
+            button(label("x")).spawned_with(mine),
+        );
+        app.update();
+        assert_eq!(app.world().get::<Pickable>(root), Some(&mine));
     }
 }
