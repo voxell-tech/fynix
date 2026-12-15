@@ -74,6 +74,11 @@ impl<T> DockWindowKind<T> {
     pub fn build_actions(&self) -> Option<AnyView<Bevy, T>> {
         self.actions.as_ref().map(|actions| actions())
     }
+
+    /// Whether the bar ends with actions while the window is shown.
+    pub fn has_actions(&self) -> bool {
+        self.actions.is_some()
+    }
 }
 
 /// The window kinds of an app, by id, in the order they were

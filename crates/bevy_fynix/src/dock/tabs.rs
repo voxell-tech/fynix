@@ -25,7 +25,7 @@ use super::registry::DockRegistry;
 use super::tree::{DockTabEntry, DockTree, NodeId, TabId};
 use super::{DockTokens, popup};
 use crate::cursor::EntityCursor;
-use crate::prop::{keyed, resource};
+use crate::prop::{derived, keyed, resource};
 use crate::scroll::{
     OwnScrollbar, ScrollbarStyle, ScrollbarVisibility,
 };
@@ -147,35 +147,40 @@ pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
                 .min_width(px(0.0))
                 .align(AlignItems::Center),
         );
-        // The shown window's actions, at the bar's end.
-        let actions = keyed(
-            resource::<DockTree, _>(move |tree| {
-                let leaf = tree.leaf(leaf)?;
-                let active = leaf.active?;
-                leaf.windows
-                    .iter()
-                    .find(|tab| tab.id == active)
-                    .map(|tab| tab.window_id.clone())
-            }),
-            |window| {
-                let window = window.clone();
-                AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
-                    let actions =
-                        window.as_ref().and_then(|window| {
-                            cx.world
-                                .get_resource::<DockRegistry<T>>()
-                                .and_then(|registry| {
-                                    registry.get(window)
-                                })
-                                .and_then(|kind| kind.build_actions())
-                        });
-                    match actions {
-                        Some(actions) => cx.build(actions),
-                        None => cx.build(row(())),
-                    }
-                })
-            },
-        )
+        // The shown window's actions, at the bar's end. Keyed on the
+        // shown window only when it has actions, so a switch between
+        // windows without them rebuilds nothing.
+        let mut tree = resource::<DockTree, _>(|_| ());
+        let shown = derived(move |world: &World| {
+            let found = world.resource::<DockTree>().leaf(leaf)?;
+            let active = found.active?;
+            let window = &found
+                .windows
+                .iter()
+                .find(|tab| tab.id == active)?
+                .window_id;
+            world
+                .get_resource::<DockRegistry<T>>()?
+                .get(window)?
+                .has_actions()
+                .then(|| window.clone())
+        })
+        .when(move |world| tree.changed(world));
+        let actions = keyed(shown, |window| {
+            let window = window.clone();
+            AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
+                let actions = window.as_ref().and_then(|window| {
+                    cx.world
+                        .get_resource::<DockRegistry<T>>()
+                        .and_then(|registry| registry.get(window))
+                        .and_then(|kind| kind.build_actions())
+                });
+                match actions {
+                    Some(actions) => cx.build(actions),
+                    None => cx.build(row(())),
+                }
+            })
+        })
         .within(
             row(())
                 .grow(1.0)
