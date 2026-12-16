@@ -305,7 +305,7 @@ impl RichField {
 
     /// Types `text` at the caret, in place of what is selected.
     pub fn insert_text(&mut self, text: impl Into<String>) {
-        self.pending.push(Edit::Insert(text.into()));
+        self.pending.push(Edit::Commit(text.into()));
     }
 
     /// Removes the atoms with `key`. A caret after one of them
@@ -665,7 +665,7 @@ fn apply(
             {
                 untracked.pending.insert(
                     0,
-                    Edit::Insert(edit::normalize_line_breaks(&text)),
+                    Edit::Commit(edit::normalize_line_breaks(&text)),
                 );
             }
         }

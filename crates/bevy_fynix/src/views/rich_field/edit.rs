@@ -48,7 +48,11 @@ pub(super) enum Edit {
     SelectAll,
     /// Drops the selection, leaving the caret where it ended.
     Collapse,
+    /// Types text at the caret, which joins the typing before it.
     Insert(String),
+    /// Puts text in at the caret that came from elsewhere, a paste,
+    /// an input method's commit or a call, as a step of its own.
+    Commit(String),
     InsertAtom(Atom),
     /// Removes the atoms with this key.
     RemoveAtom(String),
@@ -97,6 +101,7 @@ impl RichField {
         let range = range.start.min(len)..range.end.min(len);
         let focus = selection.focus();
         let is_cut = matches!(edit, Edit::Cut);
+        let is_typed = matches!(edit, Edit::Insert(_));
         let moved = match edit {
             Edit::Move(motion, extend) => {
                 motion.apply(selection, layout, extend)
@@ -140,9 +145,10 @@ impl RichField {
                 Some((cursor, _)) => selection.extend(cursor),
                 None => selection.extend_to_point(layout, at.x, at.y),
             },
-            Edit::Insert(text) => {
+            Edit::Insert(text) | Edit::Commit(text) => {
                 let change = Some(&range)
                     .filter(|range| range.is_empty())
+                    .filter(|_| is_typed)
                     .and_then(|range| {
                         history::typing(
                             &self.content.text()[..range.start],
@@ -713,6 +719,32 @@ mod tests {
     /// The text of the field with each atom as its copy.
     fn text(field: &RichField) -> String {
         field.content.copy_text(0..field.content.len())
+    }
+
+    #[test]
+    fn a_committed_character_and_typing_at_another_place_are_own_steps()
+     {
+        let mut field = field();
+        let end = field.content.len();
+        caret_at(&mut field, end);
+        edit(&mut field, Edit::Insert("e".into()));
+        // A paste or an input method's commit of one character.
+        edit(&mut field, Edit::Commit("f".into()));
+        edit(&mut field, Edit::Insert("g".into()));
+        assert_eq!(text(&field), "ab<a>cdefg");
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cdef");
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cde");
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cd");
+        // Typing, a move, then typing elsewhere within a second.
+        caret_at(&mut field, 0);
+        edit(&mut field, Edit::Insert("x".into()));
+        edit(&mut field, Edit::Move(Motion::Right, false));
+        edit(&mut field, Edit::Insert("y".into()));
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "xab<a>cd");
     }
 
     #[test]
