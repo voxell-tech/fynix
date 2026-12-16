@@ -255,29 +255,25 @@ impl RichField {
                 };
             }
             Edit::Erase(erase) => {
-                let one = selection.is_collapsed()
-                    && matches!(erase, Erase::Back | Erase::Forward);
                 let span = if selection.is_collapsed() {
                     self.erase_range(erase, focus, layout)
                 } else {
                     range
                 };
                 let span = span.start.min(len)..span.end.min(len);
-                let change = match one {
-                    true => Change::Erasing,
-                    false => Change::Other,
-                };
                 return !span.is_empty()
                     && self.replace(
                         span,
                         Replacement::Text(String::new()),
-                        change,
+                        Change::Other,
                         focus.index(),
                     );
             }
         };
         self.selection = moved;
         self.requested_caret = None;
+        // Moving the caret ends a run of typing.
+        self.history.break_run();
         false
     }
 

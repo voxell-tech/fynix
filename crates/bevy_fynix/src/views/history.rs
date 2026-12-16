@@ -17,9 +17,7 @@ pub(crate) enum Change {
     /// One typed character, which begins a word when it is not a
     /// space after one.
     Typing { starts_word: bool },
-    /// One character erased.
-    Erasing,
-    /// Anything else, a paste, a cut or a range erased: its own step.
+    /// Anything else, an erase, a paste or a cut: its own step.
     Other,
 }
 
@@ -65,9 +63,6 @@ impl<S> History<S> {
                 Some((Change::Typing { .. }, at)),
                 Change::Typing { starts_word: false },
             ) => now.saturating_sub(at) < PAUSE,
-            (Some((Change::Erasing, at)), Change::Erasing) => {
-                now.saturating_sub(at) < PAUSE
-            }
             _ => false,
         };
         if joins {
@@ -99,6 +94,12 @@ impl<S> History<S> {
         self.undo.push(current);
         self.last = None;
         Some(after)
+    }
+
+    /// Ends the run of typing, as when the caret moves, so the next
+    /// letter is a step of its own.
+    pub fn break_run(&mut self) {
+        self.last = None;
     }
 
     /// Forgets every step, as when the text is replaced from outside.
@@ -233,15 +234,23 @@ mod tests {
     }
 
     #[test]
-    fn erasing_one_character_at_a_time_is_one_step() {
+    fn each_erase_is_a_step_of_its_own() {
         let mut history = History::default();
-        history.record("abc".to_string(), Change::Erasing, ms(0));
-        history.record("ab".to_string(), Change::Erasing, ms(100));
-        history.record("a".to_string(), Change::Erasing, ms(200));
-        assert_eq!(
-            history.undo(String::new()).as_deref(),
-            Some("abc")
-        );
+        history.record("abc".to_string(), Change::Other, ms(0));
+        history.record("ab".to_string(), Change::Other, ms(100));
+        assert_eq!(history.undo("a".into()).as_deref(), Some("ab"));
+        assert_eq!(history.undo("ab".into()).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn moving_the_caret_ends_a_run_of_typing() {
+        let mut history = History::default();
+        history.record("".to_string(), T(true), ms(0));
+        history.record("a".to_string(), T(false), ms(100));
+        history.break_run();
+        history.record("ab".to_string(), T(false), ms(200));
+        assert_eq!(history.undo("abc".into()).as_deref(), Some("ab"));
+        assert_eq!(history.undo("ab".into()).as_deref(), Some(""));
     }
 
     #[test]
