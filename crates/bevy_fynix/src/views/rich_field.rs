@@ -51,6 +51,7 @@ use scroll::{CaretReveal, MaxLines};
 use super::atom::{Atom, AtomBox};
 use super::field::defaults;
 use super::frame::{Frame, FrameProps, frame};
+use super::history::History;
 use super::label::label;
 use super::overlay::{DrawnLayout, sync_drawn_layout};
 use super::rich::{Span, rich};
@@ -118,6 +119,8 @@ pub struct RichField {
     /// selection until the layout catches up.
     requested_caret: Option<usize>,
     pending: Vec<Edit>,
+    /// The content and caret before each step of editing.
+    history: History<(Content, usize)>,
     /// A paste the clipboard has yet to return, which the pending
     /// edits wait for.
     paste: Option<ClipboardRead>,
@@ -163,6 +166,7 @@ impl RichField {
             selection: Selection::default(),
             requested_caret: None,
             pending: Vec::new(),
+            history: History::default(),
             paste: None,
             preedit: None,
             text,
@@ -280,6 +284,7 @@ impl RichField {
         pieces: impl IntoIterator<Item = Piece>,
     ) {
         self.content = Content::new(pieces);
+        self.history.reset();
         self.requested_caret = Some(self.content.len());
         self.changed();
         self.pending.clear();

@@ -156,7 +156,11 @@ impl Plugin for CorePlugin {
         )
         .add_systems(
             Update,
-            (views::sync_text_inputs, leave::clear_entering)
+            (
+                views::sync_text_inputs,
+                views::track_edits,
+                leave::clear_entering,
+            )
                 .chain()
                 .in_set(FynixSystems::PostMount),
         )

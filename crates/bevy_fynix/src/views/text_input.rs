@@ -10,18 +10,21 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::Changed;
-use bevy::ecs::system::{Commands, Query};
+use bevy::ecs::system::{Commands, Query, Res};
 use bevy::ecs::world::World;
+use bevy::input::ButtonInput;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{
     FocusCause, FocusGained, FocusLost, FocusedInput, InputFocus,
 };
 use bevy::text::{EditableText, LineBreak, TextEdit, TextLayout};
+use bevy::time::{Real, Time};
 use bevy::ui::{Node, px};
 use bevy::window::SystemCursorIcon;
 use fynix::element;
 
+use super::history::{self, Change, Direction, History};
 use super::label::PatchTextSize;
 use crate::Bevy;
 use crate::cursor::EntityCursor;
@@ -80,6 +83,13 @@ pub(crate) struct Entry {
     /// From the focus gained until the edit ends, which may be ahead
     /// of the focus leaving.
     editing: bool,
+}
+
+/// The undo history of a field, and the text it last saw in it.
+#[derive(Component, Default)]
+pub(crate) struct Undoing {
+    history: History<String>,
+    last: String,
 }
 
 /// How a number is read and written. On the node of an input that
@@ -180,6 +190,7 @@ fn prepare(world: &mut World, node: Entity) {
             },
             Paint::default(),
             Entry::default(),
+            Undoing::default(),
             EntityCursor(SystemCursorIcon::Text),
             TabIndex(0),
         ))
@@ -230,6 +241,104 @@ pub(super) fn refresh_display(world: &mut World, node: Entity) {
         && text.value().to_string() != shown
     {
         text.editor_mut().set_text(&shown);
+        // What is put there from outside is not an edit to undo.
+        if let Some(mut undoing) = entity.get_mut::<Undoing>() {
+            undoing.history.reset();
+            undoing.last = shown;
+        }
+    }
+}
+
+/// What a text change from `before` to `text` was, by whether it
+/// added or took out one character.
+fn change_of(before: &str, text: &str) -> Change {
+    let (was, now) = (before.chars().count(), text.chars().count());
+    let at = before
+        .chars()
+        .zip(text.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    if now == was + 1
+        && let Some(added) = text[at..].chars().next()
+        && format!(
+            "{}{}",
+            &text[..at],
+            &text[at + added.len_utf8()..]
+        ) == before
+    {
+        return history::typing(&before[..at], &added.to_string())
+            .unwrap_or(Change::Other);
+    }
+    if was == now + 1
+        && let Some(removed) = before[at..].chars().next()
+        && format!(
+            "{}{}",
+            &before[..at],
+            &before[at + removed.len_utf8()..]
+        ) == text
+    {
+        return Change::Erasing;
+    }
+    Change::Other
+}
+
+/// Notes in the history of `node` what was typed since it last
+/// looked.
+fn track(world: &mut World, node: Entity) {
+    let now = world
+        .get_resource::<Time<Real>>()
+        .map_or(core::time::Duration::ZERO, |time| time.elapsed());
+    let Some(text) = world
+        .get::<EditableText>(node)
+        .map(|text| text.value().to_string())
+    else {
+        return;
+    };
+    let Some(mut undoing) = world.get_mut::<Undoing>(node) else {
+        return;
+    };
+    if undoing.last == text {
+        return;
+    }
+    let before = core::mem::replace(&mut undoing.last, text.clone());
+    let change = change_of(&before, &text);
+    undoing.history.record(before, change, now);
+}
+
+/// Has each input whose text changed note it in its history.
+pub(crate) fn track_edits(
+    changed: Query<Entity, Changed<EditableText>>,
+    mut commands: Commands,
+) {
+    for node in &changed {
+        commands.queue(move |world: &mut World| track(world, node));
+    }
+}
+
+/// Goes back or forward one step in the text of `node`.
+fn step(world: &mut World, node: Entity, way: Direction) {
+    track(world, node);
+    let Some(current) = world
+        .get::<EditableText>(node)
+        .map(|text| text.value().to_string())
+    else {
+        return;
+    };
+    let Some(mut undoing) = world.get_mut::<Undoing>(node) else {
+        return;
+    };
+    let stepped = match way {
+        Direction::Undo => undoing.history.undo(current),
+        Direction::Redo => undoing.history.redo(current),
+    };
+    let Some(text) = stepped else {
+        return;
+    };
+    undoing.last.clone_from(&text);
+    if let Some(mut field) = world.get_mut::<EditableText>(node) {
+        field.editor_mut().set_text(&text);
+        field.queue_edit(TextEdit::TextEnd(false));
     }
 }
 
@@ -264,6 +373,11 @@ pub(super) fn focus(world: &mut World, node: Entity) {
 fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
     let node = gained.event_target();
     commands.queue(move |world: &mut World| {
+        // A new edit starts from what is shown.
+        track(world, node);
+        if let Some(mut undoing) = world.get_mut::<Undoing>(node) {
+            undoing.history.reset();
+        }
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
             entry.editing = true;
         }
@@ -280,14 +394,36 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
 }
 
 fn key(
-    key: On<FocusedInput<KeyboardInput>>,
+    mut key: On<FocusedInput<KeyboardInput>>,
     texts: Query<&EditableText>,
+    keys: Option<Res<ButtonInput<Key>>>,
     mut commands: Commands,
 ) {
     let node = key.focused_entity;
     let composing =
         texts.get(node).is_ok_and(EditableText::is_composing);
     if !key.input.state.is_pressed() || composing {
+        return;
+    }
+    let mac = cfg!(target_os = "macos");
+    let (command, other) = match mac {
+        true => (Key::Super, Key::Control),
+        false => (Key::Control, Key::Super),
+    };
+    let down = |held: Key| {
+        keys.as_ref().is_some_and(|keys| keys.pressed(held))
+    };
+    let only_command =
+        down(command) && !down(other) && !down(Key::Alt);
+    if let Some(way) = history::direction(
+        &key.input,
+        only_command,
+        down(Key::Shift),
+        mac,
+    ) {
+        key.propagate(false);
+        commands
+            .queue(move |world: &mut World| step(world, node, way));
         return;
     }
     let enter = match key.input.logical_key {
@@ -351,4 +487,23 @@ fn commit(world: &mut World, node: Entity, always: bool) {
         entry.editing = false;
     }
     refresh_display(world, node);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_change_is_typing_or_erasing_when_it_is_one_character() {
+        let typing = |starts_word| Change::Typing { starts_word };
+        assert_eq!(change_of("", "a"), typing(true));
+        assert_eq!(change_of("a", "ab"), typing(false));
+        assert_eq!(change_of("a b", "a bc"), typing(false));
+        assert_eq!(change_of("a ", "a b"), typing(true));
+        assert_eq!(change_of("ac", "abc"), typing(false));
+        assert_eq!(change_of("ab", "a"), Change::Erasing);
+        assert_eq!(change_of("abc", "ac"), Change::Erasing);
+        assert_eq!(change_of("abc", "xyz"), Change::Other);
+        assert_eq!(change_of("a", "abc"), Change::Other);
+    }
 }

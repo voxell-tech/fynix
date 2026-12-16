@@ -11,6 +11,7 @@ mod field;
 mod field_row;
 mod foldable;
 mod frame;
+mod history;
 mod icon;
 mod label;
 mod menu;
@@ -79,8 +80,8 @@ pub use slider::{Slider, slider};
 pub use stack::{
     RootComponents, Stack, column, overlay, row, scroll,
 };
-pub(crate) use text_input::sync_text_inputs;
 pub use text_input::{TextInput, TextInputProps};
+pub(crate) use text_input::{sync_text_inputs, track_edits};
 pub(crate) use tooltip::tick as tick_tooltips;
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
 pub(crate) use virtual_list::plugin as virtual_list_plugin;
