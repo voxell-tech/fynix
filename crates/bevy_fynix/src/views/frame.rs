@@ -4,9 +4,9 @@ use bevy::color::Color;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui::{
-    AlignItems, BackgroundColor, BorderColor, BorderRadius, Display,
-    FlexDirection, JustifyContent, Overflow, OverflowClipMargin,
-    PositionType, UiRect, Val,
+    AlignItems, AlignSelf, BackgroundColor, BorderColor,
+    BorderRadius, Display, FlexDirection, JustifyContent, Overflow,
+    OverflowClipMargin, PositionType, UiRect, Val,
 };
 use fynix::element;
 
@@ -57,6 +57,11 @@ pub struct Frame {
     pub justify: Prop<JustifyContent>,
     #[elem(patch = PatchAlign)]
     pub align: Prop<AlignItems>,
+    /// Where this frame sits across its parent's main axis, in place
+    /// of the parent's `align`: the first line of a row of several
+    /// lines is `AlignSelf::FlexStart`.
+    #[elem(patch = PatchAlignSelf)]
+    pub align_self: Prop<AlignSelf>,
     /// Absolute for a frame that positions itself, with `inset`
     /// setting where.
     #[elem(patch = PatchPosition)]
@@ -201,6 +206,16 @@ mod tests {
 
         assert_eq!(ui(&app, node).width, Val::Px(20.0));
         assert_eq!(ui(&app, node).padding, UiRect::all(Val::Px(7.0)));
+    }
+
+    #[test]
+    fn a_frame_aligns_itself_apart_from_its_parents_align() {
+        let mut app = app();
+        let node = mount::<Plain>(
+            app.world_mut(),
+            frame().align_self(AlignSelf::FlexStart),
+        );
+        assert_eq!(ui(&app, node).align_self, AlignSelf::FlexStart);
     }
 
     #[derive(Resource)]
