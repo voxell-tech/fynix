@@ -138,6 +138,7 @@ pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
                         ..Default::default()
                     }),
                 ))
+                .no_edge_fade()
                 .direction(FlexDirection::Row)
                 .overflow(Overflow::scroll_x())
                 .gap(gap)

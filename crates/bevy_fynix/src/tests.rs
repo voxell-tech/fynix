@@ -12,7 +12,7 @@ use bevy::text::TextColor;
 use bevy::time::TimePlugin;
 use bevy::ui::widget::Text;
 
-mod layout;
+pub(crate) mod layout;
 mod rich_field;
 mod structure;
 mod support;

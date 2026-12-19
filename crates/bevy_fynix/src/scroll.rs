@@ -5,9 +5,11 @@
 //! already reports small steps with momentum of its own, and those
 //! are followed as they come.
 //!
-//! An area's bars are styled by [`ScrollbarStyle`].
+//! An area's bars are styled by [`ScrollbarStyle`], and its ends fade
+//! where there is more, unless the area has [`NoEdgeFade`].
 
 mod bar;
+mod edges;
 
 use core::time::Duration;
 
@@ -30,13 +32,14 @@ use bevy::ui::{
     UiScale,
 };
 use bevy::ui_widgets::Button;
+pub use edges::{EdgeFade, NoEdgeFade};
 
 use crate::transition::ReducedMotion;
 
 pub(crate) fn plugin(app: &mut App) {
     // Kept as the input plugin set it, if that plugin inserted it
     // first.
-    app.add_plugins(bar::plugin)
+    app.add_plugins((bar::plugin, edges::plugin))
         .init_resource::<ScrollMotion>()
         .init_resource::<MouseScrollPixelsPerLine>()
         .add_observer(on_scroll)
@@ -77,7 +80,7 @@ pub fn wheel_delta(
 
 /// A node the wheel scrolls, and its easing target, if any.
 #[derive(Component, Clone, Copy, Debug, Default)]
-#[require(ScrollPosition)]
+#[require(ScrollPosition, EdgeFade)]
 pub struct ScrollGoal(Option<EaseTarget>);
 
 /// The target a notched wheel is easing to. An axis the wheel

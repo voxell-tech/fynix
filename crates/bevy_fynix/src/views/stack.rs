@@ -64,7 +64,10 @@ pub fn column<C>(children: C) -> Stack<C> {
 /// A column that scrolls what does not fit, by wheel or trackpad. It
 /// can shrink below its content, which is what leaves something to
 /// scroll. What scrolls is clipped inside its padding, and a wheel
-/// notch eases to its target offset.
+/// notch eases to its target offset. Its ends fade where there is
+/// more to scroll, unless it has [`NoEdgeFade`].
+///
+/// [`NoEdgeFade`]: crate::scroll::NoEdgeFade
 pub fn scroll<C>(children: C) -> Stack<C, ((), ScrollGoal)> {
     column(children)
         .overflow(Overflow::scroll())

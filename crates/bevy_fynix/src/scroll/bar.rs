@@ -169,7 +169,7 @@ impl Axis {
     BackgroundColor,
     FocusPolicy::Block,
     Visibility,
-    ZIndex(1),
+    ZIndex(2),
     OverrideClip,
     Hovered
 )]

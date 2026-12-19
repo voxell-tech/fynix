@@ -13,7 +13,8 @@ use bevy::ecs::system::Query;
 use bevy::math::Vec2;
 use bevy::text::{FontSize, TextFont};
 use bevy::ui::{
-    ComputedNode, Node, ScrollPosition, UiGlobalTransform, Val, px,
+    ComputedNode, IgnoreScroll, Node, ScrollPosition,
+    UiGlobalTransform, Val, px,
 };
 use parley::{Brush, Layout};
 
@@ -138,7 +139,11 @@ pub(super) fn reveal(
         &mut ScrollGoal,
         &Children,
     )>,
-    mut drawn: Query<(&mut UiGlobalTransform, Option<&Children>)>,
+    mut drawn: Query<(
+        &mut UiGlobalTransform,
+        Option<&Children>,
+        Option<&IgnoreScroll>,
+    )>,
 ) {
     for (mut field, MaxLines(lines)) in &mut fields {
         let field = field.bypass_change_detection();

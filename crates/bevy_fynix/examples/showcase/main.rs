@@ -250,6 +250,9 @@ fn app() -> AnyView<Bevy, Monokai> {
             ))
             .width(percent(100.0))
             .height(percent(100.0))
+            // The window bounds it, not its content, so the panels
+            // scroll what does not fit.
+            .min_height(px(0.0))
             .gap(0.0)
             .fill(panel),
         )
