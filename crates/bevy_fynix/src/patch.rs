@@ -10,8 +10,8 @@ use bevy::math::{Rot2, Vec2};
 use bevy::text::TextColor;
 use bevy::ui::widget::ImageNode;
 use bevy::ui::{
-    AlignItems, BackgroundColor, BorderColor, BorderRadius,
-    CornerRadius, Display, FlexDirection, GlobalZIndex,
+    AlignItems, AlignSelf, BackgroundColor, BorderColor,
+    BorderRadius, CornerRadius, Display, FlexDirection, GlobalZIndex,
     JustifyContent, Overflow, OverflowClipMargin, PositionType,
     UiRect, UiTransform, Val, px,
 };
@@ -114,6 +114,7 @@ node_patch!(PatchJustify, JustifyContent, |ui, v| ui
     .justify_content =
     *v);
 node_patch!(PatchAlign, AlignItems, |ui, v| ui.align_items = *v);
+node_patch!(PatchAlignSelf, AlignSelf, |ui, v| ui.align_self = *v);
 size_patch!(PatchPosition, PositionType, |ui, v| ui.position_type =
     *v);
 size_patch!(PatchInset, UiRect, |ui, v| {

@@ -4,9 +4,9 @@ use bevy::color::Color;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui::{
-    AlignItems, BackgroundColor, BorderColor, BorderRadius, Display,
-    FlexDirection, JustifyContent, Overflow, OverflowClipMargin,
-    PositionType, UiRect, Val,
+    AlignItems, AlignSelf, BackgroundColor, BorderColor,
+    BorderRadius, Display, FlexDirection, JustifyContent, Overflow,
+    OverflowClipMargin, PositionType, UiRect, Val,
 };
 use fynix::element;
 
@@ -57,6 +57,10 @@ pub struct Frame {
     pub justify: Prop<JustifyContent>,
     #[elem(patch = PatchAlign)]
     pub align: Prop<AlignItems>,
+    /// Where this frame sits on its parent's cross axis, overriding
+    /// the parent's `align`.
+    #[elem(patch = PatchAlignSelf)]
+    pub align_self: Prop<AlignSelf>,
     /// Absolute for a frame that positions itself, with `inset`
     /// setting where.
     #[elem(patch = PatchPosition)]
