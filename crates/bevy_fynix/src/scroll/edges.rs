@@ -20,7 +20,7 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::lifecycle::Add;
 use bevy::ecs::observer::On;
-use bevy::ecs::query::{With, Without};
+use bevy::ecs::query::{Has, With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs;
 use bevy::ecs::system::{Commands, Query};
 use bevy::math::{BVec2, Vec2};
@@ -35,10 +35,6 @@ use bevy::ui::{
 use super::ScrollGoal;
 use crate::backend::Retained;
 use crate::views::Stack;
-
-/// How far in from an end of a scroll area's viewport its fade
-/// reaches, in logical pixels, at most half the viewport.
-const REACH: f32 = 28.0;
 
 /// A gradient running from an end of a viewport inwards.
 type Runs = fn(Vec<ColorStop>) -> LinearGradient;
@@ -73,28 +69,43 @@ pub(super) fn plugin(app: &mut App) {
 )]
 struct Fade;
 
-/// Whether the ends of a [`scroll`](crate::views::scroll) area fade
-/// into what it sits on while there is more to scroll that way. Only
-/// the axes the area scrolls are faded. It is on to begin with.
+/// How the ends of a [`scroll`](crate::views::scroll) area fade into
+/// what it sits on while there is more to scroll that way. Only the
+/// axes the area scrolls are faded. A scroll area has it to begin
+/// with, and [`NoEdgeFade`] turns it off.
 ///
 /// An end fades into the colour of the nearest of the area and its
 /// ancestors that paints one. See the module docs for what is read;
 /// with any other paint the end shows no fade. The fade takes effect
 /// a frame after the area's layout changes.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct EdgeFade(pub bool);
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub struct EdgeFade {
+    /// How far in from an end of the viewport the fade reaches, in
+    /// logical pixels, at most half the viewport.
+    pub reach: f32,
+}
 
 impl Default for EdgeFade {
     fn default() -> Self {
-        Self(true)
+        Self { reach: 28.0 }
     }
 }
 
+/// Marks a scroll area whose ends do not fade.
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct NoEdgeFade;
+
 impl<C, X> Stack<C, X> {
-    /// This, with the ends of its scroll area faded as `is_on`
-    /// says: see [`EdgeFade`].
-    pub fn edge_fade(self, is_on: bool) -> Stack<C, (X, EdgeFade)> {
-        self.with(EdgeFade(is_on))
+    /// This, with the ends of its scroll area fading `reach` logical
+    /// pixels in: see [`EdgeFade`].
+    pub fn edge_fade(self, reach: f32) -> Stack<C, (X, EdgeFade)> {
+        self.with(EdgeFade { reach })
+    }
+
+    /// This, with the ends of its scroll area not fading: see
+    /// [`NoEdgeFade`].
+    pub fn no_edge_fade(self) -> Stack<C, (X, NoEdgeFade)> {
+        self.with(NoEdgeFade)
     }
 }
 
@@ -120,6 +131,7 @@ type Areas<'w, 's> = Query<
         &'static UiGlobalTransform,
         &'static Node,
         &'static EdgeFade,
+        Has<NoEdgeFade>,
     ),
     (With<ScrollGoal>, Without<Fade>),
 >;
@@ -181,11 +193,12 @@ fn shade(
 ) {
     for (parent, mut gradient, mut node) in &mut fades {
         let parent = parent.parent();
-        let Ok((area, at, ui, edge_fade)) = areas.get(parent) else {
+        let Ok((area, at, ui, edge_fade, is_off)) = areas.get(parent)
+        else {
             gradient.set_if_neq(BackgroundGradient::default());
             continue;
         };
-        if !edge_fade.0 {
+        if is_off {
             gradient.set_if_neq(BackgroundGradient::default());
             continue;
         }
@@ -197,7 +210,7 @@ fn shade(
             (node.width, node.height) = size;
         }
 
-        let whole = REACH / scale;
+        let whole = edge_fade.reach / scale;
         let mut layers = Vec::new();
         for (is_vertical, is_far, line) in ENDS {
             let (along, scrolled, content, overflow) = if is_vertical
@@ -635,6 +648,24 @@ mod tests {
     }
 
     #[test]
+    fn the_reach_of_a_fade_is_a_parameter() {
+        let mut app = laid_out_at(1.0);
+        let (_, area, fade) = page_of(
+            &mut app,
+            scroll((frame()
+                .width(px(500.0))
+                .height(px(400.0))
+                .shrink(0.0),))
+            .edge_fade(14.0)
+            .width(px(200.0))
+            .height(px(100.0)),
+        );
+        scroll_to(&mut app, area, 0.0, 7.0);
+        let (_, top) = layers(&app, fade)[0];
+        assert!((top.alpha() - 7.0 / 14.0).abs() < 0.02);
+    }
+
+    #[test]
     fn an_axis_that_does_not_scroll_shows_no_fade() {
         let mut app = laid_out_at(1.0);
         let (_, _, fade) = page_of(
@@ -652,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn the_edge_fade_follows_the_area_s_setting() {
+    fn the_edge_fade_follows_the_area_s_marker() {
         let mut app = laid_out_at(1.0);
         let (_, area, fade) = page_of(
             &mut app,
@@ -660,17 +691,17 @@ mod tests {
                 .width(px(500.0))
                 .height(px(400.0))
                 .shrink(0.0),))
-            .edge_fade(false)
+            .no_edge_fade()
             .width(px(200.0))
             .height(px(100.0)),
         );
         assert!(layers(&app, fade).is_empty());
 
-        app.world_mut().entity_mut(area).insert(EdgeFade(true));
+        app.world_mut().entity_mut(area).remove::<NoEdgeFade>();
         run_frames(&mut app, 2);
         assert!(!layers(&app, fade).is_empty());
 
-        app.world_mut().entity_mut(area).insert(EdgeFade(false));
+        app.world_mut().entity_mut(area).insert(NoEdgeFade);
         run_frames(&mut app, 2);
         assert!(layers(&app, fade).is_empty());
     }

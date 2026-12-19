@@ -30,6 +30,9 @@ pub fn styles() -> AnyView<Bevy, Monokai> {
         section("One state rule across a button's parts", parts()),
         section("Rules in a scope", scoped()),
     ))
+    // The ends fade where there is more, over a longer reach than
+    // the default.
+    .edge_fade(48.0)
     .width(percent(100.0))
     .height(percent(100.0))
     .padding(UiRect::all(px(16.0)))

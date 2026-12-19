@@ -65,7 +65,7 @@ pub fn column<C>(children: C) -> Stack<C> {
 /// can shrink below its content, which is what leaves something to
 /// scroll. What scrolls is clipped inside its padding, and a wheel
 /// notch eases to its target offset. Its ends fade where there is
-/// more to scroll, unless [`Stack::edge_fade`] is off.
+/// more to scroll, unless it has [`NoEdgeFade`](crate::scroll::NoEdgeFade).
 pub fn scroll<C>(children: C) -> Stack<C, ((), ScrollGoal)> {
     column(children)
         .overflow(Overflow::scroll())
