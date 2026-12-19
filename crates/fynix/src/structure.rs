@@ -355,6 +355,9 @@ fn merge_leaving<N: Copy + PartialEq>(
     mut live: Vec<N>,
     leaving: impl Fn(N) -> bool,
 ) -> Vec<N> {
+    if !before.iter().any(|&node| leaving(node)) {
+        return live;
+    }
     let mut anchor = None;
     for &node in before {
         if leaving(node) {
@@ -392,10 +395,19 @@ where
         let items = self.items.get(world);
         let curve = curve_of(self.presence, theme);
         // Rows still animating out keep their place among the rest.
-        self.child_order.retain(|&node| {
-            mounted.is_leaving(node)
-                || self.rows.iter().any(|row| row.node == node)
-        });
+        let leaving_now = self
+            .child_order
+            .iter()
+            .filter(|&&node| mounted.is_leaving(node))
+            .count();
+        // Only rows and rows animating out are ever ordered, so a
+        // node is stale only when the counts differ.
+        if self.child_order.len() != self.rows.len() + leaving_now {
+            self.child_order.retain(|&node| {
+                mounted.is_leaving(node)
+                    || self.rows.iter().any(|row| row.node == node)
+            });
+        }
         let before = self.child_order.clone();
 
         // Keys may repeat, so each old row is matched at most once.
@@ -403,13 +415,24 @@ where
             .into_iter()
             .map(Some)
             .collect::<Vec<_>>();
+        // The search starts after the last match, so a list in the
+        // same order matches in linear time.
+        let mut next = 0;
         let matched = items
             .iter()
             .map(|item| {
                 let key = (self.key)(item);
-                let at = old.iter().position(|row| {
+                let is_match = |row: &Option<Row<B, K>>| {
                     row.as_ref().is_some_and(|row| row.key == key)
-                })?;
+                };
+                let at = old[next..]
+                    .iter()
+                    .position(is_match)
+                    .map(|at| at + next)
+                    .or_else(|| {
+                        old[..next].iter().position(is_match)
+                    })?;
+                next = at + 1;
                 old[at].take()
             })
             .collect::<Vec<_>>();

@@ -409,3 +409,18 @@ fn a_keyed_view_despawned_by_an_earlier_rebuild_is_dropped() {
 
     assert_eq!(ui.mounted.structure_len(), 1);
 }
+
+#[test]
+fn an_each_view_keeps_a_node_per_repeated_key_when_reordered() {
+    let (mut ui, container) = list_ui(&[1, 2, 1, 3]);
+    let mut nodes = ui.world.children(container);
+
+    ui.world.set_list(&[3, 1, 2, 1]);
+    ui.update(Duration::ZERO, false);
+
+    assert_eq!(texts(&ui, container), ["3", "1", "2", "1"]);
+    let mut after = ui.world.children(container);
+    nodes.sort_unstable();
+    after.sort_unstable();
+    assert_eq!(after, nodes);
+}
