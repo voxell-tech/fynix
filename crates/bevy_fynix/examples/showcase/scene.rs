@@ -3,6 +3,7 @@
 use bevy::ecs::world::World;
 use bevy::ui::{AlignItems, JustifyContent, UiRect, percent, px};
 use bevy_fynix::icons::PLUS;
+use bevy_fynix::scroll::faded;
 use bevy_fynix::tokens::{MotionTokens, Tone};
 use bevy_fynix::views::{
     Axis, BehaviorExt, ContextMenuExt, FrameProps, Icon, Label,
@@ -25,38 +26,42 @@ const ASSETS: [&str; 4] = [
 ];
 
 pub fn scene() -> AnyView<Bevy, Monokai> {
-    scroll((
-        foldable(
-            label("Assets"),
-            column(ASSETS.into_iter().map(asset).collect::<Vec<_>>())
+    faded(
+        scroll((
+            foldable(
+                label("Assets"),
+                column(
+                    ASSETS.into_iter().map(asset).collect::<Vec<_>>(),
+                )
                 .gap(2.0)
                 .padding(UiRect::left(px(20.0))),
-        )
-        .open(true),
-        divider(Axis::Horizontal),
-        row((
-            label("Layers").tone(Tone::Dim),
-            tinted_icon(PLUS)
-                .on_activate(commands::run(commands::NEW_LAYER))
-                .tooltip(|| label("New layer")),
+            )
+            .open(true),
+            divider(Axis::Horizontal),
+            row((
+                label("Layers").tone(Tone::Dim),
+                tinted_icon(PLUS)
+                    .on_activate(commands::run(commands::NEW_LAYER))
+                    .tooltip(|| label("New layer")),
+            ))
+            .justify(JustifyContent::SpaceBetween)
+            .align(AlignItems::Center),
+            // A layer that remains keeps its node through a reorder.
+            // A new one expands its space and fades in, and a
+            // removed one fades out and collapses it.
+            each(
+                resource::<Layers, _>(|layers| layers.ids.clone()),
+                |id| *id,
+                |id| layer(*id).appear::<Monokai>(hidden).boxed(),
+            )
+            .presence(Monokai::interact)
+            .within(column(()).gap(2.0)),
         ))
-        .justify(JustifyContent::SpaceBetween)
-        .align(AlignItems::Center),
-        // A layer that remains keeps its node through a reorder. A
-        // new one expands its space and fades in, and a removed one
-        // fades out and collapses it.
-        each(
-            resource::<Layers, _>(|layers| layers.ids.clone()),
-            |id| *id,
-            |id| layer(*id).appear::<Monokai>(hidden).boxed(),
-        )
-        .presence(Monokai::interact)
-        .within(column(()).gap(2.0)),
-    ))
-    .width(percent(100.0))
-    .height(percent(100.0))
-    .padding(UiRect::all(px(12.0)))
-    .gap(10.0)
+        .width(percent(100.0))
+        .height(percent(100.0))
+        .padding(UiRect::all(px(12.0)))
+        .gap(10.0),
+    )
     .boxed()
 }
 

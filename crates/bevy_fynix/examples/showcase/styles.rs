@@ -3,6 +3,7 @@
 use bevy::color::Color;
 use bevy::ui::{AlignItems, FlexDirection, UiRect, percent, px};
 use bevy_fynix::icons::PLUS;
+use bevy_fynix::scroll::faded;
 use bevy_fynix::tokens::{
     MotionTokens, SpacingTokens, SurfaceTokens, Tone,
 };
@@ -22,18 +23,23 @@ use crate::markdown::markdown;
 use crate::{Build, icons, section};
 
 pub fn styles() -> AnyView<Bevy, Monokai> {
-    scroll((
-        section("Text in several styles", rich_text()),
-        section("Text with chips in it", chips()),
-        section("Markdown as it is typed", markdown()),
-        section("Button looks, as rule bundles", looks()),
-        section("One state rule across a button's parts", parts()),
-        section("Rules in a scope", scoped()),
-    ))
-    .width(percent(100.0))
-    .height(percent(100.0))
-    .padding(UiRect::all(px(16.0)))
-    .gap(20.0)
+    faded(
+        scroll((
+            section("Text in several styles", rich_text()),
+            section("Text with chips in it", chips()),
+            section("Markdown as it is typed", markdown()),
+            section("Button looks, as rule bundles", looks()),
+            section(
+                "One state rule across a button's parts",
+                parts(),
+            ),
+            section("Rules in a scope", scoped()),
+        ))
+        .width(percent(100.0))
+        .height(percent(100.0))
+        .padding(UiRect::all(px(16.0)))
+        .gap(20.0),
+    )
     .boxed()
 }
 

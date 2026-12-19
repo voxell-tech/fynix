@@ -5,6 +5,7 @@ use bevy::ecs::query::With;
 use bevy::ecs::world::World;
 use bevy::ui::{UiRect, percent, px};
 use bevy_fynix::icons::CHEVRON;
+use bevy_fynix::scroll::faded;
 use bevy_fynix::tokens::{MotionTokens, Tone};
 use bevy_fynix::views::{
     AnimatedField, BehaviorExt, FrameProps, HasAction, button,
@@ -25,28 +26,29 @@ use crate::{
 };
 
 pub fn inspector() -> AnyView<Bevy, Monokai> {
-    scroll((
-        segmented(
-            ["Shape", "Scene"],
-            bind_resource(Page::cursor()._0()),
-        ),
-        // Each page is built when it is shown. The previous one
-        // fades out and collapses its space, then the next expands
-        // its space and fades in.
-        keyed(
-            resource::<Page, _>(|page| page.0),
-            |page| match page {
-                0 => shape_page().boxed(),
-                _ => scene_page().boxed(),
-            },
-        )
-        .presence(Monokai::expand)
-        .within(column(())),
-    ))
-    .width(percent(100.0))
-    .height(percent(100.0))
-    .padding(UiRect::all(px(12.0)))
-    .gap(12.0)
+    faded(
+        scroll((
+            segmented(
+                ["Shape", "Scene"],
+                bind_resource(Page::cursor()._0()),
+            ),
+            // Each page is built when it is shown. The previous one
+            // fades out and collapses its space, then the next
+            // expands its space and fades in.
+            keyed(resource::<Page, _>(|page| page.0), |page| {
+                match page {
+                    0 => shape_page().boxed(),
+                    _ => scene_page().boxed(),
+                }
+            })
+            .presence(Monokai::expand)
+            .within(column(())),
+        ))
+        .width(percent(100.0))
+        .height(percent(100.0))
+        .padding(UiRect::all(px(12.0)))
+        .gap(12.0),
+    )
     .boxed()
 }
 
