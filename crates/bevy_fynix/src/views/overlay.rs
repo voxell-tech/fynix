@@ -150,8 +150,9 @@ fn shift(transform: &mut UiGlobalTransform, offset: Vec2) {
 
 /// Moves the rendered position of each node under `children`, and of
 /// the nodes under them, by `by`, physical pixels of the window. A
-/// node with [`IgnoreScroll`] stays put along the axes it ignores,
-/// and so do the nodes under it.
+/// child with [`IgnoreScroll`] stays put along the axes it ignores,
+/// and so do the nodes under it. Deeper nodes ignore only their own
+/// parent's scroll, so their mask does not apply here.
 pub(crate) fn shift_descendants<F: QueryFilter>(
     children: &Children,
     by: Vec2,
@@ -164,21 +165,26 @@ pub(crate) fn shift_descendants<F: QueryFilter>(
         F,
     >,
 ) {
-    let mut stack =
-        children.iter().map(|kid| (*kid, by)).collect::<Vec<_>>();
-    while let Some((kid, by)) = stack.pop() {
+    let mut stack = children
+        .iter()
+        .map(|kid| (*kid, by, true))
+        .collect::<Vec<_>>();
+    while let Some((kid, by, is_child)) = stack.pop() {
         let Ok((mut transform, children, ignore)) =
             under.get_mut(kid)
         else {
             continue;
         };
-        let by =
-            ignore.map_or(by, |ignore| by * Vec2::from(!ignore.0));
+        let by = match ignore {
+            Some(ignore) if is_child => by * Vec2::from(!ignore.0),
+            _ => by,
+        };
         let mut affine = transform.affine();
         affine.translation += by;
         *transform = affine.into();
         if let Some(children) = children {
-            stack.extend(children.iter().map(|kid| (*kid, by)));
+            stack
+                .extend(children.iter().map(|kid| (*kid, by, false)));
         }
     }
 }
