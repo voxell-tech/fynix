@@ -71,8 +71,9 @@ struct Fade;
 
 /// How the ends of a [`scroll`](crate::views::scroll) area fade into
 /// what it sits on while there is more to scroll that way. Only the
-/// axes the area scrolls are faded. A scroll area has it to begin
-/// with, and [`NoEdgeFade`] turns it off.
+/// axes the area scrolls are faded. A scroll area has the default
+/// reach to begin with, and [`NoEdgeFade`] turns the fade off, over
+/// any `EdgeFade`.
 ///
 /// An end fades into the colour of the nearest of the area and its
 /// ancestors that paints one. See the module docs for what is read;
@@ -151,18 +152,19 @@ type Paints<'w, 's> = Query<
 
 /// Where a box sits and what room it leaves, in physical pixels.
 struct Placed {
-    /// The top left of the box's padding box.
+    /// The top left of the box's padding box, relative to the
+    /// centre of the box.
     origin: Vec2,
     /// The room inside its border.
     inner: Vec2,
 }
 
-fn placed(node: &ComputedNode, at: &UiGlobalTransform) -> Placed {
+fn placed(node: &ComputedNode) -> Placed {
     let size = node.size();
     let border = node.border;
     Placed {
-        origin: at.translation - size / 2.0
-            + Vec2::new(border.min_inset.x, border.min_inset.y),
+        origin: Vec2::new(border.min_inset.x, border.min_inset.y)
+            - size / 2.0,
         inner: size
             - Vec2::new(
                 border.min_inset.x + border.max_inset.x,
@@ -173,8 +175,8 @@ fn placed(node: &ComputedNode, at: &UiGlobalTransform) -> Placed {
 
 /// The viewport of a scroll area: its padding box less the gutters a
 /// bar keeps.
-fn viewport(node: &ComputedNode, at: &UiGlobalTransform) -> Placed {
-    let mut view = placed(node, at);
+fn viewport(node: &ComputedNode) -> Placed {
+    let mut view = placed(node);
     view.inner = (view.inner - node.scrollbar_size).max(Vec2::ZERO);
     view
 }
@@ -203,7 +205,7 @@ fn shade(
             continue;
         }
         let scale = area.inverse_scale_factor();
-        let view = viewport(area, at);
+        let view = viewport(area);
         let size =
             (px(view.inner.x * scale), px(view.inner.y * scale));
         if (node.width, node.height) != size {
@@ -211,6 +213,11 @@ fn shade(
         }
 
         let whole = edge_fade.reach / scale;
+        // A reach that is not positive and finite fades nothing.
+        if !(whole.is_finite() && whole > 0.0) {
+            gradient.set_if_neq(BackgroundGradient::default());
+            continue;
+        }
         let mut layers = Vec::new();
         for (is_vertical, is_far, line) in ENDS {
             let (along, scrolled, content, overflow) = if is_vertical
@@ -242,11 +249,18 @@ fn shade(
             if shown <= 0.0 {
                 continue;
             }
+            let middle = view.origin + view.inner / 2.0;
             let edge = match (is_vertical, is_far) {
-                (true, false) => view.origin.y,
-                (true, true) => view.origin.y + view.inner.y,
-                (false, _) => view.origin.y + view.inner.y / 2.0,
+                (true, false) => Vec2::new(middle.x, view.origin.y),
+                (true, true) => {
+                    Vec2::new(middle.x, view.origin.y + view.inner.y)
+                }
+                (false, false) => Vec2::new(view.origin.x, middle.y),
+                (false, true) => {
+                    Vec2::new(view.origin.x + view.inner.x, middle.y)
+                }
             };
+            let edge = at.affine().transform_point2(edge);
             let Some(ground) =
                 ground(parent, edge, &parents, &paints)
             else {
@@ -262,12 +276,12 @@ fn shade(
     }
 }
 
-/// The colour at physical height `y` of the nearest of `from` and
-/// its ancestors to paint one, or `None` when that paint is
-/// translucent or cannot be read.
+/// The colour at the physical window position `point` of the nearest
+/// of `from` and its ancestors to paint one, or `None` when that
+/// paint is translucent or cannot be read.
 fn ground(
     from: Entity,
-    y: f32,
+    point: Vec2,
     parents: &Query<&ChildOf>,
     paints: &Paints,
 ) -> Option<Color> {
@@ -280,8 +294,10 @@ fn ground(
         let mut paint = fill.map_or(Color::NONE, |fill| fill.0);
         if let Some(laid) = laid.filter(|laid| !laid.0.is_empty()) {
             let height = node.size().y.max(1.0);
-            let along =
-                (y - (at.translation.y - height / 2.0)) / height;
+            // The point in the ancestor's own space, which a scale or
+            // rotation of the ancestor does not change.
+            let local = at.affine().inverse().transform_point2(point);
+            let along = (local.y + height / 2.0) / height;
             let sample = sample(
                 laid,
                 along.clamp(0.0, 1.0),
@@ -791,6 +807,25 @@ mod tests {
             .gap(0.0),
         );
         assert!(layers(&app, fade).is_empty());
+    }
+
+    #[test]
+    fn a_reach_that_is_not_positive_shows_no_fade() {
+        for reach in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+            let mut app = laid_out_at(1.0);
+            let (_, area, fade) = page_of(
+                &mut app,
+                scroll((frame()
+                    .width(px(500.0))
+                    .height(px(400.0))
+                    .shrink(0.0),))
+                .edge_fade(reach)
+                .width(px(200.0))
+                .height(px(100.0)),
+            );
+            scroll_to(&mut app, area, 0.0, 7.0);
+            assert!(layers(&app, fade).is_empty(), "{reach}");
+        }
     }
 
     #[test]
