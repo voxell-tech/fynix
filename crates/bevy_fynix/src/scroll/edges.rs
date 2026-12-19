@@ -26,7 +26,8 @@ use bevy::picking::Pickable;
 use bevy::ui::{
     BackgroundColor, BackgroundGradient, ColorStop, ComputedNode,
     Gradient, InterpolationColorSpace, LinearGradient, Node,
-    PositionType, UiGlobalTransform, UiSystems, Val, percent, px,
+    OverflowAxis, PositionType, UiGlobalTransform, UiSystems, Val,
+    percent, px,
 };
 
 use super::ScrollGoal;
@@ -64,7 +65,7 @@ impl End {
 /// its viewport fading where there is more to scroll, up and down
 /// and side to side. It takes the height left, as the area did. A
 /// bar's gutter is left out of the viewport, so a fade never covers
-/// a thumb.
+/// a thumb. Only the axes the area scrolls are faded.
 ///
 /// An end fades into the colour of the nearest ancestor that paints
 /// one. See the module docs for what is read; with any other
@@ -150,6 +151,7 @@ fn shade(
         (&ComputedNode, &UiGlobalTransform),
         With<ScrollGoal>,
     >,
+    styles: Query<&Node, (With<ScrollGoal>, Without<End>)>,
     boxes: Query<(&ComputedNode, &UiGlobalTransform)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
@@ -157,12 +159,16 @@ fn shade(
 ) {
     for (end, parent, mut gradient, mut node) in &mut ends {
         let parent = parent.parent();
-        let area = children
-            .get(parent)
-            .into_iter()
-            .flatten()
-            .find_map(|&child| areas.get(child).ok());
-        let (Some((area, at)), Ok((wrapper, wrapper_at))) =
+        let area =
+            children.get(parent).into_iter().flatten().find_map(
+                |&child| {
+                    Some((
+                        areas.get(child).ok()?,
+                        styles.get(child).ok()?,
+                    ))
+                },
+            );
+        let (Some(((area, at), ui)), Ok((wrapper, wrapper_at))) =
             (area, boxes.get(parent))
         else {
             gradient.set_if_neq(BackgroundGradient::default());
@@ -215,11 +221,24 @@ fn shade(
             gradient.set_if_neq(BackgroundGradient::default());
             continue;
         };
-        let (scrolled, content) = if end.is_horizontal() {
-            (area.scroll_position.y, area.content_size().y)
+        let (axis, scrolled, content) = if end.is_horizontal() {
+            (
+                ui.overflow.y,
+                area.scroll_position.y,
+                area.content_size().y,
+            )
         } else {
-            (area.scroll_position.x, area.content_size().x)
+            (
+                ui.overflow.x,
+                area.scroll_position.x,
+                area.content_size().x,
+            )
         };
+        // An axis that does not scroll has nothing past its ends.
+        if axis != OverflowAxis::Scroll {
+            gradient.set_if_neq(BackgroundGradient::default());
+            continue;
+        }
         let past = match end {
             End::Top | End::Left => scrolled,
             End::Bottom | End::Right => content - along - scrolled,
@@ -381,7 +400,7 @@ fn fade(end: End, ground: Color, shown: f32) -> BackgroundGradient {
 mod tests {
     use bevy::app::App;
     use bevy::ecs::entity::Entity;
-    use bevy::ui::{ScrollPosition, UiRect};
+    use bevy::ui::{Overflow, ScrollPosition, UiRect};
 
     use super::*;
     use crate::mount;
@@ -620,6 +639,34 @@ mod tests {
         let (_, fade) = read(&app, top);
         let alpha = fade.unwrap().1.alpha();
         assert!((alpha - 7.0 / 28.0).abs() < 0.02, "{alpha}");
+    }
+
+    #[test]
+    fn an_axis_that_does_not_scroll_shows_no_fade() {
+        let mut app = laid_out_at(1.0);
+        mount::<Plain>(
+            app.world_mut(),
+            column((faded(
+                scroll((frame()
+                    .width(px(500.0))
+                    .height(px(400.0))
+                    .shrink(0.0),))
+                .overflow(Overflow::scroll_y())
+                .width(px(200.0))
+                .height(px(100.0))
+                .gap(0.0),
+            ),))
+            .fill(BACK)
+            .width(px(600.0))
+            .height(px(300.0)),
+        );
+        run_frames(&mut app, 4);
+        let mut fades =
+            app.world_mut().query::<(&End, &BackgroundGradient)>();
+        for (end, fade) in fades.iter(app.world()) {
+            let shown = !fade.0.is_empty();
+            assert_eq!(shown, *end == End::Bottom);
+        }
     }
 
     #[test]
