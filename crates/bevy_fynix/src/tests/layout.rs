@@ -40,7 +40,7 @@ pub(super) fn laid_out() -> App {
 }
 
 /// [`laid_out`] with the window at the scale factor `scale_factor`.
-pub(super) fn laid_out_at(scale_factor: f32) -> App {
+pub(crate) fn laid_out_at(scale_factor: f32) -> App {
     let mut app = app_with(Plain::default());
     app.insert_resource(TimeUpdateStrategy::ManualDuration(
         Duration::from_millis(10),
@@ -194,7 +194,7 @@ fn list(
     (root, children(app, root)[1])
 }
 
-pub(super) fn run_frames(app: &mut App, frames: usize) {
+pub(crate) fn run_frames(app: &mut App, frames: usize) {
     for _ in 0..frames {
         app.update();
     }
