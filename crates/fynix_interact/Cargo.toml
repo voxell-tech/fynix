@@ -11,6 +11,12 @@ repository.workspace = true
 
 [dependencies]
 fynix = { workspace = true }
+accesskit = { workspace = true, optional = true }
+
+[features]
+default = ["accesskit"]
+# Converts a Role into AccessKit's.
+accesskit = ["dep:accesskit"]
 
 [lints]
 workspace = true

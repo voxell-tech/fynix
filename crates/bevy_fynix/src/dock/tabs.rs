@@ -211,7 +211,7 @@ fn tab<T: DockTokens>(
             .shrink(0.0)
             .tagged(DockTab { leaf, tab: id })
             .tagged(EntityCursor(SystemCursorIcon::Grab))
-            .on_activate(move |world: &mut World| {
+            .on_activate(move |world| {
                 world.resource_mut::<DockTree>().set_active(leaf, id);
             })
             .when::<ActiveTab, _>(lit::<T>)

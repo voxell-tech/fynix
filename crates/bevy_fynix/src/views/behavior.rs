@@ -46,9 +46,6 @@ pub struct Toned<V> {
 fn activated(activate: On<Activate>, mut commands: Commands) {
     let node = activate.event_target();
     commands.queue(move |world: &mut World| {
-        // The list is lent out and the component left in place, so a
-        // handler given while these run joins it rather than
-        // observing the node a second time.
         let Some(handlers) =
             world.get_entity_mut(node).ok().and_then(|mut entity| {
                 let mut kept =

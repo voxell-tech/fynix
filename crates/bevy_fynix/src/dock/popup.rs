@@ -87,7 +87,7 @@ fn choice_row<T: DockTokens>(
     }
     parts.push(label(name).boxed());
     menu_item(row(parts).align(AlignItems::Center))
-        .on_activate(move |world: &mut World| {
+        .on_activate(move |world| {
             world
                 .resource_mut::<DockTree>()
                 .add_tab(leaf, id.clone());

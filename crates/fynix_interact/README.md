@@ -15,7 +15,8 @@ A backend that has no pointer can leave this crate out.
   view's root is clicked, or pressed with a key while it has focus.
 - **Accessibility.** `.accessible(Role::Button)` and
   `.described(Role::Slider, "Volume")` tell assistive technology what
-  the view's root is.
+  the view's root is. With the default `accesskit` feature, a
+  `Role` converts into AccessKit's.
 
 ```rust,ignore
 use fynix::{Backend, ScopedExt, View};

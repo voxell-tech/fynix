@@ -13,7 +13,7 @@ repository.workspace = true
 # fynix
 fynix = { workspace = true }
 motiongfx_interp = { workspace = true }
-fynix_interact = { workspace = true }
+fynix_interact = { workspace = true, features = ["accesskit"] }
 accesskit = { workspace = true }
 
 # bevy

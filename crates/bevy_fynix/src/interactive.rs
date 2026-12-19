@@ -3,14 +3,13 @@
 //! [`Activate`](bevy::ui_widgets::Activate), and semantics go to
 //! AccessKit through [`AccessibilityNode`].
 
-use accesskit::Role as AccessRole;
 use bevy::a11y::AccessibilityNode;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui_widgets::{Button, MenuItem};
 
 use crate::Bevy;
-use crate::interact::{Action, Interactive, Role, Semantics};
+use crate::interact::{Action, Interactive, Semantics};
 use crate::state::{Focused, Hovered, Pressed, State};
 use crate::views::behavior::add_activate;
 
@@ -47,7 +46,7 @@ impl Interactive for Bevy {
         let Ok(mut entity) = world.get_entity_mut(node) else {
             return;
         };
-        let role = access_role(semantics.role);
+        let role = accesskit::Role::from(semantics.role);
         // A widget of Bevy's own already has one.
         let mut accessible =
             entity.take::<AccessibilityNode>().unwrap_or_else(|| {
@@ -62,32 +61,6 @@ impl Interactive for Bevy {
     }
 }
 
-/// AccessKit's name for `role`.
-fn access_role(role: Role) -> AccessRole {
-    match role {
-        Role::Button => AccessRole::Button,
-        Role::CheckBox => AccessRole::CheckBox,
-        Role::RadioButton => AccessRole::RadioButton,
-        Role::Switch => AccessRole::Switch,
-        Role::Slider => AccessRole::Slider,
-        Role::TextInput => AccessRole::TextInput,
-        Role::ComboBox => AccessRole::ComboBox,
-        Role::Label => AccessRole::Label,
-        Role::Image => AccessRole::Image,
-        Role::List => AccessRole::List,
-        Role::ListItem => AccessRole::ListItem,
-        Role::Menu => AccessRole::Menu,
-        Role::MenuItem => AccessRole::MenuItem,
-        Role::TabList => AccessRole::TabList,
-        Role::Tab => AccessRole::Tab,
-        Role::TabPanel => AccessRole::TabPanel,
-        Role::Dialog => AccessRole::Dialog,
-        Role::Tooltip => AccessRole::Tooltip,
-        Role::Group => AccessRole::Group,
-        _ => AccessRole::Unknown,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bevy::color::Color;
@@ -99,7 +72,7 @@ mod tests {
     use fynix::{Cx, ScopedExt, View};
 
     use super::*;
-    use crate::interact::{Hovered as AnyHovered, InteractExt};
+    use crate::interact::{Hovered as AnyHovered, InteractExt, Role};
     use crate::mount;
     use crate::tests::{Plain, app, pointer_click, pointer_press};
     use crate::tokens::Tone;
@@ -149,7 +122,7 @@ mod tests {
             .world()
             .get::<AccessibilityNode>(node)
             .expect("described");
-        assert_eq!(accessible.role(), AccessRole::Button);
+        assert_eq!(accessible.role(), accesskit::Role::Button);
         assert_eq!(accessible.label(), Some("Save"));
 
         let rest = color(&app, node);

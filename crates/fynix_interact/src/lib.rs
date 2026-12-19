@@ -73,6 +73,33 @@ pub enum Role {
     Group,
 }
 
+#[cfg(feature = "accesskit")]
+impl From<Role> for accesskit::Role {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Button => Self::Button,
+            Role::CheckBox => Self::CheckBox,
+            Role::RadioButton => Self::RadioButton,
+            Role::Switch => Self::Switch,
+            Role::Slider => Self::Slider,
+            Role::TextInput => Self::TextInput,
+            Role::ComboBox => Self::ComboBox,
+            Role::Label => Self::Label,
+            Role::Image => Self::Image,
+            Role::List => Self::List,
+            Role::ListItem => Self::ListItem,
+            Role::Menu => Self::Menu,
+            Role::MenuItem => Self::MenuItem,
+            Role::TabList => Self::TabList,
+            Role::Tab => Self::Tab,
+            Role::TabPanel => Self::TabPanel,
+            Role::Dialog => Self::Dialog,
+            Role::Tooltip => Self::Tooltip,
+            Role::Group => Self::Group,
+        }
+    }
+}
+
 /// The state of a node the pointer is over, on any [`Interactive`]
 /// backend: `.when_in::<Hovered, _>(..)`.
 pub struct Hovered;
@@ -116,19 +143,20 @@ impl<B: Interactive> Condition<B> for Focused {
 }
 
 /// A view whose root node runs an action when activated.
-pub struct OnActivate<V, F, W> {
+pub struct OnActivate<V, F, T> {
     view: V,
     action: F,
-    world: PhantomData<fn(&mut W)>,
+    theme: PhantomData<fn() -> T>,
 }
 
 /// A view whose root node says what it is to assistive technology.
-pub struct Described<V> {
+pub struct Described<V, T> {
     view: V,
     semantics: Semantics,
+    theme: PhantomData<fn() -> T>,
 }
 
-impl<B, T, V, F> View<B, T> for OnActivate<V, F, B::World>
+impl<B, T, V, F> View<B, T> for OnActivate<V, F, T>
 where
     B: Interactive,
     V: View<B, T>,
@@ -141,7 +169,7 @@ where
     }
 }
 
-impl<B, T, V> View<B, T> for Described<V>
+impl<B, T, V> View<B, T> for Described<V, T>
 where
     B: Interactive,
     V: View<B, T>,
@@ -153,27 +181,29 @@ where
     }
 }
 
-/// What any view can be made to answer and say with.
-pub trait InteractExt: Sized {
+/// What any view of an [`Interactive`] backend can be made to answer
+/// and say with.
+pub trait InteractExt<B: Interactive, T>: View<B, T> + Sized {
     /// This view, running `action` with the world when its root node
     /// is activated.
-    fn on_activate<W, F>(self, action: F) -> OnActivate<Self, F, W>
+    fn on_activate<F>(self, action: F) -> OnActivate<Self, F, T>
     where
-        F: Fn(&mut W) + Send + Sync + 'static,
+        F: Fn(&mut B::World) + Send + Sync + 'static,
     {
         OnActivate {
             view: self,
             action,
-            world: PhantomData,
+            theme: PhantomData,
         }
     }
 
     /// This view, its root node said to assistive technology to be a
     /// `role`.
-    fn accessible(self, role: Role) -> Described<Self> {
+    fn accessible(self, role: Role) -> Described<Self, T> {
         Described {
             view: self,
             semantics: Semantics { role, label: None },
+            theme: PhantomData,
         }
     }
 
@@ -183,15 +213,16 @@ pub trait InteractExt: Sized {
         self,
         role: Role,
         label: impl Into<String>,
-    ) -> Described<Self> {
+    ) -> Described<Self, T> {
         Described {
             view: self,
             semantics: Semantics {
                 role,
                 label: Some(label.into()),
             },
+            theme: PhantomData,
         }
     }
 }
 
-impl<V> InteractExt for V {}
+impl<B: Interactive, T, V: View<B, T>> InteractExt<B, T> for V {}
