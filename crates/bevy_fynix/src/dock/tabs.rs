@@ -138,8 +138,6 @@ pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
                         ..Default::default()
                     }),
                 ))
-                // The tabs are the bar's only children.
-                .edge_fade(false)
                 .direction(FlexDirection::Row)
                 .overflow(Overflow::scroll_x())
                 .gap(gap)

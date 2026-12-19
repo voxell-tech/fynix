@@ -13,7 +13,7 @@ use bevy::ui::{
     UiRect, percent, px,
 };
 
-use crate::scroll::{Fading, ScrollGoal};
+use crate::scroll::ScrollGoal;
 use crate::tokens::SpacingTokens;
 use crate::views::frame::{Frame, FrameProps};
 use crate::{Bevy, Cx, Styled, View, ViewSeq};
@@ -66,8 +66,8 @@ pub fn column<C>(children: C) -> Stack<C> {
 /// scroll. What scrolls is clipped inside its padding, and a wheel
 /// notch eases to its target offset. Its ends fade where there is
 /// more to scroll, unless [`Stack::edge_fade`] is off.
-pub fn scroll<C>(children: C) -> Stack<Fading<C>, ((), ScrollGoal)> {
-    column(Fading::new(children))
+pub fn scroll<C>(children: C) -> Stack<C, ((), ScrollGoal)> {
+    column(children)
         .overflow(Overflow::scroll())
         .clip_margin(OverflowClipMargin::content_box())
         .min_width(px(0.0))

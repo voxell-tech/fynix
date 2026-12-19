@@ -18,9 +18,11 @@ use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::lifecycle::Add;
+use bevy::ecs::observer::On;
 use bevy::ecs::query::{With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs;
-use bevy::ecs::system::Query;
+use bevy::ecs::system::{Commands, Query};
 use bevy::math::{BVec2, Vec2};
 use bevy::picking::Pickable;
 use bevy::ui::{
@@ -31,9 +33,8 @@ use bevy::ui::{
 };
 
 use super::ScrollGoal;
-use crate::tokens::SpacingTokens;
-use crate::views::{BehaviorExt, Stack, frame};
-use crate::{Bevy, Cx, ViewSeq};
+use crate::backend::Retained;
+use crate::views::Stack;
 
 /// How far in from an end of a scroll area's viewport its fade
 /// reaches, in logical pixels, at most half the viewport.
@@ -53,67 +54,59 @@ const ENDS: [(bool, bool, Runs); 4] = [
 ];
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, shade.after(UiSystems::Layout));
+    app.add_observer(add_fade)
+        .add_systems(PostUpdate, shade.after(UiSystems::Layout));
 }
 
-/// The node over the viewport of the scroll area it is in, holding
-/// a gradient for each end with more past it. It stays where it is
-/// as the area scrolls and is sized to the viewport each frame,
-/// after layout.
+/// The node over the viewport of the scroll area it is a child of,
+/// holding a gradient for each end with more past it. It stays where
+/// it is as the area scrolls and is sized to the viewport each
+/// frame, after layout.
 #[derive(Component)]
 #[require(
+    Retained,
     BackgroundGradient,
     Pickable = Pickable::IGNORE,
     IgnoreScroll = IgnoreScroll(BVec2::TRUE),
 )]
 struct Fade;
 
-/// The children of a [`scroll`](crate::views::scroll) area: `C`, and
-/// after them the node its ends fade on, while
-/// [`edge_fade`](Stack::edge_fade) is on, as it is to begin with.
-pub struct Fading<C> {
-    children: C,
-    is_on: bool,
-}
+/// Whether the ends of a [`scroll`](crate::views::scroll) area fade
+/// into what it sits on while there is more to scroll that way. Only
+/// the axes the area scrolls are faded. It is on to begin with.
+///
+/// An end fades into the colour of the nearest of the area and its
+/// ancestors that paints one. See the module docs for what is read;
+/// with any other paint the end shows no fade. The fade takes effect
+/// a frame after the area's layout changes.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EdgeFade(pub bool);
 
-impl<C> Fading<C> {
-    pub(crate) fn new(children: C) -> Self {
-        Self {
-            children,
-            is_on: true,
-        }
+impl Default for EdgeFade {
+    fn default() -> Self {
+        Self(true)
     }
 }
 
-impl<C, X> Stack<Fading<C>, X> {
-    /// Whether the ends of this area fade into what it sits on while
-    /// there is more to scroll that way. Only the axes the area
-    /// scrolls are faded.
-    ///
-    /// An end fades into the colour of the nearest of the area and
-    /// its ancestors that paints one. See the module docs for what is
-    /// read; with any other paint the end shows no fade. The fade
-    /// takes effect a frame after the area's layout changes.
-    pub fn edge_fade(mut self, is_on: bool) -> Self {
-        self.children.is_on = is_on;
-        self
+impl<C, X> Stack<C, X> {
+    /// This, with the ends of its scroll area faded as `is_on`
+    /// says: see [`EdgeFade`].
+    pub fn edge_fade(self, is_on: bool) -> Stack<C, (X, EdgeFade)> {
+        self.with(EdgeFade(is_on))
     }
 }
 
-impl<C, T> ViewSeq<Bevy, T> for Fading<C>
-where
-    C: ViewSeq<Bevy, T>,
-    T: SpacingTokens + Send + Sync + 'static,
-{
-    fn build_each(self, cx: &mut Cx<'_, Bevy, T>) -> Vec<Entity> {
-        let mut nodes = self.children.build_each(cx);
-        if self.is_on {
-            nodes.push(cx.build(
-                frame().position(PositionType::Absolute).tagged(Fade),
-            ));
-        }
-        nodes
-    }
+fn add_fade(added: On<Add<ScrollGoal>>, mut commands: Commands) {
+    commands.spawn((
+        Fade,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0.0),
+            top: px(0.0),
+            ..Node::DEFAULT
+        },
+        ChildOf(added.entity),
+    ));
 }
 
 /// A scroll area, as the fade reads it.
@@ -124,6 +117,7 @@ type Areas<'w, 's> = Query<
         &'static ComputedNode,
         &'static UiGlobalTransform,
         &'static Node,
+        &'static EdgeFade,
     ),
     (With<ScrollGoal>, Without<Fade>),
 >;
@@ -185,10 +179,14 @@ fn shade(
 ) {
     for (parent, mut gradient, mut node) in &mut fades {
         let parent = parent.parent();
-        let Ok((area, at, ui)) = areas.get(parent) else {
+        let Ok((area, at, ui, edge_fade)) = areas.get(parent) else {
             gradient.set_if_neq(BackgroundGradient::default());
             continue;
         };
+        if !edge_fade.0 {
+            gradient.set_if_neq(BackgroundGradient::default());
+            continue;
+        }
         let scale = area.inverse_scale_factor();
         let view = viewport(area, at);
         let size =
@@ -384,14 +382,16 @@ fn blend(
 mod tests {
     use bevy::app::App;
     use bevy::ecs::entity::Entity;
+    use bevy::ecs::resource::Resource;
+    use bevy::ui::widget::Text;
     use bevy::ui::{Overflow, ScrollPosition, UiRect, percent};
 
     use super::*;
     use crate::scroll::{ScrollbarStyle, ScrollbarVisibility};
     use crate::tests::layout::{laid_out_at, run_frames};
     use crate::tests::{Plain, children};
-    use crate::views::{FrameProps, column, scroll};
-    use crate::{View, mount};
+    use crate::views::{FrameProps, column, frame, label, scroll};
+    use crate::{Bevy, View, ViewExt, each, mount, resource};
 
     fn grey() -> BackgroundGradient {
         BackgroundGradient::from(LinearGradient::to_bottom(vec![
@@ -648,10 +648,10 @@ mod tests {
     }
 
     #[test]
-    fn an_area_with_its_edge_fade_off_has_no_fade() {
+    fn the_edge_fade_follows_the_area_s_setting() {
         let mut app = laid_out_at(1.0);
-        mount::<Plain>(
-            app.world_mut(),
+        let (_, area, fade) = page_of(
+            &mut app,
             scroll((frame()
                 .width(px(500.0))
                 .height(px(400.0))
@@ -660,9 +660,60 @@ mod tests {
             .width(px(200.0))
             .height(px(100.0)),
         );
-        run_frames(&mut app, 4);
-        let mut fades = app.world_mut().query::<&Fade>();
-        assert_eq!(fades.iter(app.world()).count(), 0);
+        assert!(layers(&app, fade).is_empty());
+
+        app.world_mut().entity_mut(area).insert(EdgeFade(true));
+        run_frames(&mut app, 2);
+        assert!(!layers(&app, fade).is_empty());
+
+        app.world_mut().entity_mut(area).insert(EdgeFade(false));
+        run_frames(&mut app, 2);
+        assert!(layers(&app, fade).is_empty());
+    }
+
+    #[derive(Resource)]
+    struct Ids(Vec<u32>);
+
+    /// The children of `area` that are rows.
+    fn rows(app: &App, area: Entity) -> Vec<Entity> {
+        children(app, area)
+            .into_iter()
+            .filter(|&node| app.world().get::<Text>(node).is_some())
+            .collect()
+    }
+
+    #[test]
+    fn an_each_in_a_scroll_area_keeps_its_rows_beside_the_fade() {
+        let mut app = laid_out_at(1.0);
+        app.insert_resource(Ids(vec![1, 2, 3]));
+        let area = mount::<Plain>(
+            app.world_mut(),
+            each(
+                resource::<Ids, _>(|ids| ids.0.clone()),
+                |id| *id,
+                |id| label(id.to_string()).boxed(),
+            )
+            .within(scroll(())),
+        );
+        run_frames(&mut app, 2);
+        let [one, two, three] = rows(&app, area)[..] else {
+            panic!("three rows");
+        };
+
+        app.world_mut().resource_mut::<Ids>().0 = vec![3, 4, 1];
+        run_frames(&mut app, 2);
+        let [now_three, four, now_one] = rows(&app, area)[..] else {
+            panic!("three rows");
+        };
+        assert_eq!((now_one, now_three), (one, three));
+        assert_ne!(four, two);
+        let mut fades = app.world_mut().query::<(&Fade, &ChildOf)>();
+        let [(_, parent)] =
+            fades.iter(app.world()).collect::<Vec<_>>()[..]
+        else {
+            panic!("one fade");
+        };
+        assert_eq!(parent.parent(), area);
     }
 
     #[test]

@@ -6,8 +6,7 @@
 //! are followed as they come.
 //!
 //! An area's bars are styled by [`ScrollbarStyle`], and its ends fade
-//! where there is more, unless [`edge_fade`](crate::views::Stack::edge_fade)
-//! is off.
+//! where there is more, unless [`EdgeFade`] is off.
 
 mod bar;
 mod edges;
@@ -33,7 +32,7 @@ use bevy::ui::{
     UiScale,
 };
 use bevy::ui_widgets::Button;
-pub use edges::Fading;
+pub use edges::EdgeFade;
 
 use crate::transition::ReducedMotion;
 
@@ -81,7 +80,7 @@ pub fn wheel_delta(
 
 /// A node the wheel scrolls, and its easing target, if any.
 #[derive(Component, Clone, Copy, Debug, Default)]
-#[require(ScrollPosition)]
+#[require(ScrollPosition, EdgeFade)]
 pub struct ScrollGoal(Option<EaseTarget>);
 
 /// The target a notched wheel is easing to. An axis the wheel
