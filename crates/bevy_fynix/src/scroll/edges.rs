@@ -17,23 +17,23 @@ use bevy::color::{Alpha, Color, LinearRgba, Mix, Oklaba, Srgba};
 use bevy::ecs::change_detection::DetectChangesMut;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
-use bevy::ecs::hierarchy::{ChildOf, Children};
+use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::{With, Without};
 use bevy::ecs::schedule::IntoScheduleConfigs;
 use bevy::ecs::system::Query;
-use bevy::math::Vec2;
+use bevy::math::{BVec2, Vec2};
 use bevy::picking::Pickable;
 use bevy::ui::{
     BackgroundColor, BackgroundGradient, ColorStop, ComputedNode,
-    Gradient, InterpolationColorSpace, LinearGradient, Node,
-    OverflowAxis, PositionType, UiGlobalTransform, UiSystems, Val,
-    px,
+    Gradient, IgnoreScroll, InterpolationColorSpace, LinearGradient,
+    Node, OverflowAxis, PositionType, UiGlobalTransform, UiSystems,
+    Val, px,
 };
 
 use super::ScrollGoal;
 use crate::tokens::SpacingTokens;
-use crate::views::{BehaviorExt, FrameProps, column, frame};
-use crate::{Bevy, View};
+use crate::views::{BehaviorExt, Stack, frame};
+use crate::{Bevy, Cx, ViewSeq};
 
 /// How far in from an end of a scroll area's viewport its fade
 /// reaches, in logical pixels, at most half the viewport.
@@ -56,36 +56,77 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, shade.after(UiSystems::Layout));
 }
 
-/// The node over the viewport of the scroll area beside it, holding
-/// a gradient for each end with more past it. It is placed over the
-/// viewport each frame, after layout, so it follows the area's own
-/// box.
+/// The node over the viewport of the scroll area it is in, holding
+/// a gradient for each end with more past it. It stays where it is
+/// as the area scrolls and is sized to the viewport each frame,
+/// after layout.
 #[derive(Component)]
-#[require(BackgroundGradient, Pickable = Pickable::IGNORE)]
+#[require(
+    BackgroundGradient,
+    Pickable = Pickable::IGNORE,
+    IgnoreScroll = IgnoreScroll(BVec2::TRUE),
+)]
 struct Fade;
 
-/// `area`, a [`scroll`](crate::views::scroll) area, with the ends of
-/// its viewport fading where there is more to scroll, up and down
-/// and side to side. It takes the height left, as the area did. A
-/// bar's gutter is left out of the viewport, so a fade never covers
-/// a thumb. Only the axes the area scrolls are faded.
-///
-/// An end fades into the colour of the nearest ancestor that paints
-/// one. See the module docs for what is read; with any other
-/// paint the end shows no fade. The fade takes effect a frame after
-/// the area's layout changes.
-pub fn faded<T>(area: impl View<Bevy, T>) -> impl View<Bevy, T>
+/// The children of a [`scroll`](crate::views::scroll) area: `C`, and
+/// after them the node its ends fade on, while
+/// [`edge_fade`](Stack::edge_fade) is on, as it is to begin with.
+pub struct Fading<C> {
+    children: C,
+    is_on: bool,
+}
+
+impl<C> Fading<C> {
+    pub(crate) fn new(children: C) -> Self {
+        Self {
+            children,
+            is_on: true,
+        }
+    }
+}
+
+impl<C, X> Stack<Fading<C>, X> {
+    /// Whether the ends of this area fade into what it sits on while
+    /// there is more to scroll that way. Only the axes the area
+    /// scrolls are faded.
+    ///
+    /// An end fades into the colour of the nearest of the area and
+    /// its ancestors that paints one. See the module docs for what is
+    /// read; with any other paint the end shows no fade. The fade
+    /// takes effect a frame after the area's layout changes.
+    pub fn edge_fade(mut self, is_on: bool) -> Self {
+        self.children.is_on = is_on;
+        self
+    }
+}
+
+impl<C, T> ViewSeq<Bevy, T> for Fading<C>
 where
+    C: ViewSeq<Bevy, T>,
     T: SpacingTokens + Send + Sync + 'static,
 {
-    column((
-        area,
-        frame().position(PositionType::Absolute).tagged(Fade),
-    ))
-    .gap(0.0)
-    .grow(1.0)
-    .min_height(px(0.0))
+    fn build_each(self, cx: &mut Cx<'_, Bevy, T>) -> Vec<Entity> {
+        let mut nodes = self.children.build_each(cx);
+        if self.is_on {
+            nodes.push(cx.build(
+                frame().position(PositionType::Absolute).tagged(Fade),
+            ));
+        }
+        nodes
+    }
 }
+
+/// A scroll area, as the fade reads it.
+type Areas<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ComputedNode,
+        &'static UiGlobalTransform,
+        &'static Node,
+    ),
+    (With<ScrollGoal>, Without<Fade>),
+>;
 
 /// What an ancestor paints behind a scroll area, and where.
 type Paints<'w, 's> = Query<
@@ -130,52 +171,30 @@ fn viewport(node: &ComputedNode, at: &UiGlobalTransform) -> Placed {
     view
 }
 
-/// Places each fade over its area's viewport, and gives it a
-/// gradient into the colour behind each end, as strongly as there is
-/// more to scroll past the end, up to a whole reach.
+/// Sizes each fade to its area's viewport, and gives it a gradient
+/// into the colour behind each end, as strongly as there is more to
+/// scroll past the end, up to a whole reach.
 fn shade(
     mut fades: Query<
         (&ChildOf, &mut BackgroundGradient, &mut Node),
         With<Fade>,
     >,
-    areas: Query<
-        (&ComputedNode, &UiGlobalTransform),
-        With<ScrollGoal>,
-    >,
-    styles: Query<&Node, (With<ScrollGoal>, Without<Fade>)>,
-    boxes: Query<(&ComputedNode, &UiGlobalTransform)>,
-    children: Query<&Children>,
+    areas: Areas,
     parents: Query<&ChildOf>,
     paints: Paints,
 ) {
     for (parent, mut gradient, mut node) in &mut fades {
         let parent = parent.parent();
-        let area =
-            children.get(parent).into_iter().flatten().find_map(
-                |&child| {
-                    Some((
-                        areas.get(child).ok()?,
-                        styles.get(child).ok()?,
-                    ))
-                },
-            );
-        let (Some(((area, at), ui)), Ok((wrapper, wrapper_at))) =
-            (area, boxes.get(parent))
-        else {
+        let Ok((area, at, ui)) = areas.get(parent) else {
             gradient.set_if_neq(BackgroundGradient::default());
             continue;
         };
         let scale = area.inverse_scale_factor();
         let view = viewport(area, at);
-        let offset = view.origin - placed(wrapper, wrapper_at).origin;
-        let place = (
-            px(offset.x * scale),
-            px(offset.y * scale),
-            px(view.inner.x * scale),
-            px(view.inner.y * scale),
-        );
-        if (node.left, node.top, node.width, node.height) != place {
-            (node.left, node.top, node.width, node.height) = place;
+        let size =
+            (px(view.inner.x * scale), px(view.inner.y * scale));
+        if (node.width, node.height) != size {
+            (node.width, node.height) = size;
         }
 
         let whole = REACH / scale;
@@ -368,11 +387,11 @@ mod tests {
     use bevy::ui::{Overflow, ScrollPosition, UiRect, percent};
 
     use super::*;
-    use crate::mount;
     use crate::scroll::{ScrollbarStyle, ScrollbarVisibility};
     use crate::tests::layout::{laid_out_at, run_frames};
     use crate::tests::{Plain, children};
-    use crate::views::scroll;
+    use crate::views::{FrameProps, column, scroll};
+    use crate::{View, mount};
 
     fn grey() -> BackgroundGradient {
         BackgroundGradient::from(LinearGradient::to_bottom(vec![
@@ -432,17 +451,21 @@ mod tests {
     ) -> (Entity, Entity, Entity) {
         let root = mount::<Plain>(
             app.world_mut(),
-            column((faded(area),))
+            column((area,))
                 .fill(BACK)
                 .width(px(600.0))
                 .height(px(300.0)),
         );
         app.world_mut().resource_mut::<ScrollbarStyle>().visibility =
             ScrollbarVisibility::WhenNeeded;
-        let wrapper = children(app, root)[0];
-        let kids = children(app, wrapper);
+        let area = children(app, root)[0];
         run_frames(app, 4);
-        (root, kids[0], kids[1])
+        let fade = app
+            .world_mut()
+            .query_filtered::<Entity, With<Fade>>()
+            .single(app.world())
+            .unwrap();
+        (root, area, fade)
     }
 
     /// A 600 by 300 page filled with `BACK`, holding a 200 by 100
@@ -462,20 +485,14 @@ mod tests {
         )
     }
 
-    /// Where the fade sits in logical pixels as left, top, width and
-    /// height.
-    fn place(app: &App, fade: Entity) -> [f32; 4] {
+    /// The width and height of the fade in logical pixels.
+    fn size(app: &App, fade: Entity) -> [f32; 2] {
         let node = app.world().get::<Node>(fade).unwrap();
         let logical = |val: Val| match val {
             Val::Px(length) => length,
-            other => panic!("not placed: {other:?}"),
+            other => panic!("not sized: {other:?}"),
         };
-        [
-            logical(node.left),
-            logical(node.top),
-            logical(node.width),
-            logical(node.height),
-        ]
+        [logical(node.width), logical(node.height)]
     }
 
     /// The angle and first colour of each gradient the fade holds.
@@ -509,7 +526,7 @@ mod tests {
         run_frames(app, 4);
     }
 
-    fn assert_near(got: [f32; 4], want: [f32; 4]) {
+    fn assert_near<const N: usize>(got: [f32; N], want: [f32; N]) {
         assert!(
             got.iter()
                 .zip(want)
@@ -519,14 +536,21 @@ mod tests {
     }
 
     #[test]
-    fn the_fade_follows_a_margined_area_that_does_not_fill_its_page()
-    {
+    fn the_fade_covers_the_viewport_of_a_margined_area() {
         for scale in [1.0, 1.5, 2.0] {
             let mut app = laid_out_at(scale);
-            let (_, _, fade) = page(&mut app);
-            assert_near(
-                place(&app, fade),
-                [10.0, 10.0, 200.0, 100.0],
+            let (_, area, fade) = page(&mut app);
+            assert_near(size(&app, fade), [200.0, 100.0]);
+            scroll_to(&mut app, area, 100.0, 100.0);
+            let corner = |entity| {
+                let node = app.world().get::<ComputedNode>(entity);
+                let at = app.world().get::<UiGlobalTransform>(entity);
+                at.unwrap().translation - node.unwrap().size() / 2.0
+            };
+            assert_eq!(
+                corner(fade),
+                corner(area),
+                "stays as it scrolls"
             );
         }
     }
@@ -545,8 +569,8 @@ mod tests {
             .scrollbar_size;
         assert!(gutter.x > 0.0 && gutter.y > 0.0);
         assert_near(
-            place(&app, fade),
-            [10.0, 10.0, 200.0 - gutter.x, 100.0 - gutter.y],
+            size(&app, fade),
+            [200.0 - gutter.x, 100.0 - gutter.y],
         );
     }
 
@@ -621,6 +645,24 @@ mod tests {
             .gap(0.0),
         );
         assert_eq!(angles(&app, fade), [LinearGradient::TO_TOP]);
+    }
+
+    #[test]
+    fn an_area_with_its_edge_fade_off_has_no_fade() {
+        let mut app = laid_out_at(1.0);
+        mount::<Plain>(
+            app.world_mut(),
+            scroll((frame()
+                .width(px(500.0))
+                .height(px(400.0))
+                .shrink(0.0),))
+            .edge_fade(false)
+            .width(px(200.0))
+            .height(px(100.0)),
+        );
+        run_frames(&mut app, 4);
+        let mut fades = app.world_mut().query::<&Fade>();
+        assert_eq!(fades.iter(app.world()).count(), 0);
     }
 
     #[test]

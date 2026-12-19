@@ -13,7 +13,7 @@ use bevy::ui::{
     UiRect, percent, px,
 };
 
-use crate::scroll::ScrollGoal;
+use crate::scroll::{Fading, ScrollGoal};
 use crate::tokens::SpacingTokens;
 use crate::views::frame::{Frame, FrameProps};
 use crate::{Bevy, Cx, Styled, View, ViewSeq};
@@ -64,9 +64,10 @@ pub fn column<C>(children: C) -> Stack<C> {
 /// A column that scrolls what does not fit, by wheel or trackpad. It
 /// can shrink below its content, which is what leaves something to
 /// scroll. What scrolls is clipped inside its padding, and a wheel
-/// notch eases to its target offset.
-pub fn scroll<C>(children: C) -> Stack<C, ((), ScrollGoal)> {
-    column(children)
+/// notch eases to its target offset. Its ends fade where there is
+/// more to scroll, unless [`Stack::edge_fade`] is off.
+pub fn scroll<C>(children: C) -> Stack<Fading<C>, ((), ScrollGoal)> {
+    column(Fading::new(children))
         .overflow(Overflow::scroll())
         .clip_margin(OverflowClipMargin::content_box())
         .min_width(px(0.0))

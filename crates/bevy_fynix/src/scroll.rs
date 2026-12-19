@@ -6,7 +6,8 @@
 //! are followed as they come.
 //!
 //! An area's bars are styled by [`ScrollbarStyle`], and its ends fade
-//! where there is more, through [`faded`].
+//! where there is more, unless [`edge_fade`](crate::views::Stack::edge_fade)
+//! is off.
 
 mod bar;
 mod edges;
@@ -32,7 +33,7 @@ use bevy::ui::{
     UiScale,
 };
 use bevy::ui_widgets::Button;
-pub use edges::faded;
+pub use edges::Fading;
 
 use crate::transition::ReducedMotion;
 
