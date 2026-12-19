@@ -29,7 +29,7 @@ use bevy::ui::{
     BackgroundColor, BackgroundGradient, ColorStop, ComputedNode,
     Gradient, IgnoreScroll, InterpolationColorSpace, LinearGradient,
     Node, OverflowAxis, PositionType, UiGlobalTransform, UiSystems,
-    Val, px,
+    Val, ZIndex, px,
 };
 
 use super::ScrollGoal;
@@ -65,6 +65,8 @@ pub(super) fn plugin(app: &mut App) {
 #[derive(Component)]
 #[require(
     Retained,
+    // Over the rows, and under a bar.
+    ZIndex(1),
     BackgroundGradient,
     Pickable = Pickable::IGNORE,
     IgnoreScroll = IgnoreScroll(BVec2::TRUE),
@@ -384,7 +386,9 @@ mod tests {
     use bevy::ecs::entity::Entity;
     use bevy::ecs::resource::Resource;
     use bevy::ui::widget::Text;
-    use bevy::ui::{Overflow, ScrollPosition, UiRect, percent};
+    use bevy::ui::{
+        ComputedStackIndex, Overflow, ScrollPosition, UiRect, percent,
+    };
 
     use super::*;
     use crate::scroll::{ScrollbarStyle, ScrollbarVisibility};
@@ -714,6 +718,32 @@ mod tests {
             panic!("one fade");
         };
         assert_eq!(parent.parent(), area);
+
+        let shown = rows(&app, area);
+        let index = |node: Entity| {
+            app.world().get::<ComputedStackIndex>(node).unwrap().0
+        };
+        let fade = children(&app, area)
+            .into_iter()
+            .find(|&node| app.world().get::<Fade>(node).is_some())
+            .unwrap();
+        let rest = children(&app, area)
+            .into_iter()
+            .filter(|&node| node != fade && !shown.contains(&node))
+            .collect::<Vec<_>>();
+        assert!(!rest.is_empty(), "the bars are children");
+        for row in &shown {
+            assert!(
+                index(*row) < index(fade),
+                "the fade is over a row"
+            );
+        }
+        for bar in rest {
+            assert!(
+                index(fade) < index(bar),
+                "a bar is over the fade"
+            );
+        }
     }
 
     #[test]
