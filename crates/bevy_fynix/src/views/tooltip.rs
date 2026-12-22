@@ -8,10 +8,14 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::query::Has;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, Res};
+use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::math::Vec2;
 use bevy::picking::pointer::PointerLocation;
 use bevy::time::Time;
-use bevy::ui::{OverrideClip, UiRect, UiScale, px};
+use bevy::ui::{
+    ComputedNode, OverrideClip, UiGlobalTransform, UiRect, UiScale,
+    px,
+};
 use bevy::ui_widgets::popover::{
     Popover, PopoverAlign, PopoverPlacement, PopoverSide,
 };
@@ -56,8 +60,9 @@ pub struct Tooltip<V, F, W> {
 pub trait TooltipExt: Sized {
     /// This view, showing the view `build` returns near the pointer
     /// on a menu surface, once the pointer has rested on it for
-    /// [`TooltipTiming::show_delay`]. It stays while the pointer is
-    /// on this view or on the tooltip, and fades out
+    /// [`TooltipTiming::show_delay`], or at once, below this view,
+    /// while it has visible keyboard focus. It stays while the
+    /// pointer is on this view or on the tooltip, and fades out
     /// [`TooltipTiming::hide_delay`] after the pointer is on neither.
     /// `build` runs each time the tooltip shows.
     ///
@@ -94,11 +99,15 @@ pub(crate) struct ShownAt(Vec2);
 
 /// Shows and hides each source's tooltip as the pointer rests on it
 /// and leaves it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn tick(
     time: Res<Time>,
     timing: Res<TooltipTiming>,
     scale: Option<Res<UiScale>>,
+    focus: Res<InputFocus>,
+    focus_visible: Option<Res<InputFocusVisible>>,
     pointers: Query<&PointerLocation>,
+    nodes: Query<(&ComputedNode, &UiGlobalTransform)>,
     hovers: Query<Has<Hovered>>,
     mut sources: Query<(Entity, &mut Source, Has<ShownAt>)>,
     mut commands: Commands,
@@ -111,18 +120,34 @@ pub(crate) fn tick(
         .map(|location| location.position / scale);
     let hovered =
         |node| hovers.get(node).is_ok_and(|hovered| hovered);
+    let is_focus_visible =
+        focus_visible.is_some_and(|visible| visible.0);
+    let focused =
+        |node| is_focus_visible && focus.get() == Some(node);
+    let bottom_centre = |node| {
+        let (computed, transform) = nodes.get(node).ok()?;
+        let physical =
+            transform.translation + Vec2::Y * computed.size.y / 2.0;
+        Some(physical * computed.inverse_scale_factor)
+    };
 
     for (node, mut source, shown) in &mut sources {
-        let over = hovered(node);
+        let over = hovered(node) || focused(node);
         if !shown {
             if !over {
                 source.hovered_for = Duration::ZERO;
                 continue;
             }
             source.hovered_for += delta;
-            if source.hovered_for >= timing.show_delay
-                && let Some(at) = pointer
-            {
+            let at = focused(node)
+                .then(|| bottom_centre(node))
+                .flatten()
+                .or_else(|| {
+                    (source.hovered_for >= timing.show_delay)
+                        .then_some(pointer)
+                        .flatten()
+                });
+            if let Some(at) = at {
                 commands.entity(node).insert(ShownAt(at));
                 source.unhovered_for = Duration::ZERO;
             }
@@ -237,6 +262,7 @@ where
 mod tests {
     use bevy::app::App;
     use bevy::camera::NormalizedRenderTarget;
+    use bevy::input_focus::FocusCause;
     use bevy::picking::pointer::Location;
     use bevy::ui::widget::Text;
 
@@ -296,6 +322,20 @@ mod tests {
         );
         let ui = app.world().get::<bevy::ui::Node>(anchor).unwrap();
         assert_eq!((ui.left, ui.top), (px(30.0), px(40.0)));
+    }
+
+    #[test]
+    fn it_shows_at_once_on_keyboard_focus() {
+        let mut app = app();
+        let source = source(&mut app);
+
+        app.insert_resource(InputFocusVisible(true));
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(source, FocusCause::Navigated);
+        app.update();
+
+        assert!(app.world().get::<ShownAt>(source).is_some());
     }
 
     #[test]
