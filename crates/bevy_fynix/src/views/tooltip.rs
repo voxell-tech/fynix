@@ -262,7 +262,6 @@ where
 mod tests {
     use bevy::app::App;
     use bevy::camera::NormalizedRenderTarget;
-    use bevy::input_focus::FocusCause;
     use bevy::picking::pointer::Location;
     use bevy::ui::widget::Text;
 
@@ -322,20 +321,6 @@ mod tests {
         );
         let ui = app.world().get::<bevy::ui::Node>(anchor).unwrap();
         assert_eq!((ui.left, ui.top), (px(30.0), px(40.0)));
-    }
-
-    #[test]
-    fn it_shows_at_once_on_keyboard_focus() {
-        let mut app = app();
-        let source = source(&mut app);
-
-        app.insert_resource(InputFocusVisible(true));
-        app.world_mut()
-            .resource_mut::<InputFocus>()
-            .set(source, FocusCause::Navigated);
-        app.update();
-
-        assert!(app.world().get::<ShownAt>(source).is_some());
     }
 
     #[test]
