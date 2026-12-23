@@ -4,7 +4,7 @@ use core::any::TypeId;
 
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
-use bevy::ecs::hierarchy::Children;
+use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::lifecycle::Despawn;
 use bevy::ecs::observer::On;
 use bevy::ecs::resource::Resource;
@@ -70,15 +70,16 @@ impl fynix::Backend for Bevy {
             .get_resource_mut::<SpawnHooks>()
             .map(|mut queued| core::mem::take(&mut queued.0))
             .unwrap_or_default();
-        let mut entity = world.spawn(Node::default());
+        let mut entity = match parent {
+            Some(parent) => {
+                world.spawn((Node::default(), ChildOf(parent)))
+            }
+            None => world.spawn(Node::default()),
+        };
         for hook in hooks {
             hook(&mut entity);
         }
-        let node = entity.id();
-        if let Some(parent) = parent {
-            world.entity_mut(parent).add_child(node);
-        }
-        node
+        entity.id()
     }
 
     fn despawn(world: &mut World, node: Entity) {
