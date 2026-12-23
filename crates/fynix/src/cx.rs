@@ -473,7 +473,7 @@ impl<'a, B: Backend, T: 'static> Cx<'a, B, T> {
     /// written later in a chain (`.when(a).when(b)`), or by the call
     /// site around a composite's own. Within one scope the later wins
     /// in both cases, as with set rules.
-    pub(crate) fn layers<E: Styled>(&self) -> Vec<Layer<B, E>> {
+    pub(crate) fn layers<E: Styled>(&self) -> Box<[Layer<B, E>]> {
         let mut layers = self
             .entries
             .iter()
