@@ -15,7 +15,12 @@ pub enum Prop<W, T> {
 
 /// A value read from the world `W`, and a check for whether it may
 /// have changed since the check last ran.
-pub struct Signal<W, T> {
+///
+/// Boxed, as few of an element's props are bound and each has room
+/// for one.
+pub struct Signal<W, T>(Box<Source<W, T>>);
+
+struct Source<W, T> {
     read: Box<dyn Fn(&W) -> T + Send + Sync>,
     changed: Box<dyn FnMut(&W) -> bool + Send + Sync>,
 }
@@ -27,20 +32,20 @@ impl<W, T> Signal<W, T> {
         read: impl Fn(&W) -> T + Send + Sync + 'static,
         changed: impl FnMut(&W) -> bool + Send + Sync + 'static,
     ) -> Self {
-        Self {
+        Self(Box::new(Source {
             read: Box::new(read),
             changed: Box::new(changed),
-        }
+        }))
     }
 
     /// What the world holds now.
     pub fn get(&self, world: &W) -> T {
-        (self.read)(world)
+        (self.0.read)(world)
     }
 
     /// Whether what this reads may have changed since the last call.
     pub fn changed(&mut self, world: &W) -> bool {
-        (self.changed)(world)
+        (self.0.changed)(world)
     }
 
     /// This, with every value it reads passed through `map`. It is
@@ -53,11 +58,11 @@ impl<W, T> Signal<W, T> {
         W: 'static,
         T: 'static,
     {
-        let Self { read, changed } = self;
-        Signal {
+        let Source { read, changed } = *self.0;
+        Signal(Box::new(Source {
             read: Box::new(move |world| map(read(world))),
             changed,
-        }
+        }))
     }
 }
 
@@ -73,10 +78,10 @@ impl<W, T> Derived<W, T> {
         self,
         changed: impl FnMut(&W) -> bool + Send + Sync + 'static,
     ) -> Signal<W, T> {
-        Signal {
+        Signal(Box::new(Source {
             read: self.read,
             changed: Box::new(changed),
-        }
+        }))
     }
 }
 
