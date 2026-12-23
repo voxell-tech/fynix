@@ -1,6 +1,9 @@
 //! One prop of a mounted element: what is written on the node, its
 //! target value, and how the backend writes it.
 
+use alloc::boxed::Box;
+use core::mem;
+
 use crate::backend::Backend;
 use crate::mounted::Tick;
 use crate::transition::{ActiveTween, Tween};
@@ -23,20 +26,34 @@ pub fn with_theme<P, T, Q>(
     make(value, theme)
 }
 
-/// One prop's value as written, as last requested, and its animation
-/// between the two.
+/// One prop's target value, and the value written before while the
+/// target is pending.
 pub struct Slot<P> {
-    current: Option<P>,
-    target: Option<P>,
-    active_tween: Option<ActiveTween<P>>,
+    target: Target<P>,
+    /// Boxed, as few props change at once.
+    replaced: Option<Box<Replaced<P>>>,
+}
+
+#[derive(Default)]
+enum Target<P> {
+    #[default]
+    Unset,
+    Pending(P),
+    Written(P),
+}
+
+struct Replaced<P> {
+    /// What is written on the node.
+    current: P,
+    /// `None` when the target is written immediately.
+    tween: Option<ActiveTween<P>>,
 }
 
 impl<P> Default for Slot<P> {
     fn default() -> Self {
         Self {
-            current: None,
-            target: None,
-            active_tween: None,
+            target: Target::Unset,
+            replaced: None,
         }
     }
 }
@@ -44,31 +61,45 @@ impl<P> Default for Slot<P> {
 impl<P: Clone + PartialEq> Slot<P> {
     /// What is written on the node. `None` before the first write.
     pub fn current(&self) -> Option<&P> {
-        self.current.as_ref()
+        match (&self.replaced, &self.target) {
+            (Some(replaced), _) => Some(&replaced.current),
+            (None, Target::Written(value)) => Some(value),
+            (None, Target::Unset | Target::Pending(_)) => None,
+        }
     }
 
     /// Sets the target to `target`: animated over `tween` from what
     /// is written now, or immediately when there is no tween, nothing
-    /// written yet, or motion is reduced.
+    /// written yet, or motion is reduced. [`step`](Self::step) writes
+    /// it.
     pub fn set_target(
         &mut self,
         target: P,
         tween: Option<Tween<P>>,
         tick: Tick,
     ) {
-        if self.target.as_ref() == Some(&target) {
+        if let Target::Pending(last) | Target::Written(last) =
+            &self.target
+            && *last == target
+        {
             return;
         }
-        self.active_tween = match (&self.current, tween) {
-            (Some(shown), Some(tween))
-                if !tick.reduced_motion
-                    && !tween.curve.duration.is_zero() =>
-            {
-                Some(ActiveTween::new(shown.clone(), tween))
-            }
-            _ => None,
-        };
-        self.target = Some(target);
+        let tween = tween.filter(|tween| {
+            !tick.reduced_motion && !tween.curve.duration.is_zero()
+        });
+        let last =
+            mem::replace(&mut self.target, Target::Pending(target));
+        if let Target::Written(current) = last {
+            self.replaced = Some(Box::new(Replaced {
+                current,
+                tween: None,
+            }));
+        }
+        if let Some(replaced) = &mut self.replaced {
+            replaced.tween = tween.map(|tween| {
+                ActiveTween::new(replaced.current.clone(), tween)
+            });
+        }
     }
 
     /// Advances by `tick`, and calls `write` with the value to show
@@ -79,26 +110,61 @@ impl<P: Clone + PartialEq> Slot<P> {
         tick: Tick,
         write: impl FnOnce(&P),
     ) -> bool {
-        let Some(target) = &self.target else {
+        let Target::Pending(target) = &self.target else {
             return false;
         };
-        if tick.reduced_motion {
-            self.active_tween = None;
+        if !tick.reduced_motion
+            && let Some(replaced) = &mut self.replaced
+            && let Some(tween) = &mut replaced.tween
+            && let Some(next) = tween.advance(tick.delta, target)
+        {
+            if next != replaced.current {
+                write(&next);
+                replaced.current = next;
+            }
+            return true;
         }
-        let next = match &mut self.active_tween {
-            Some(run) => match run.advance(tick.delta, target) {
-                Some(next) => next,
-                None => {
-                    self.active_tween = None;
-                    target.clone()
-                }
-            },
-            None => target.clone(),
+        if self.current() != Some(target) {
+            write(target);
+        }
+        self.replaced = None;
+        if let Target::Pending(target) = mem::take(&mut self.target) {
+            self.target = Target::Written(target);
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::time::Duration;
+
+    use super::*;
+    use crate::transition::Curve;
+
+    #[test]
+    fn a_target_animates_from_what_is_written() {
+        let tick = Tick {
+            delta: Duration::from_secs(1),
+            reduced_motion: false,
         };
-        if self.current.as_ref() != Some(&next) {
-            write(&next);
-            self.current = Some(next);
-        }
-        self.active_tween.is_some()
+        let tween = Tween {
+            curve: Curve {
+                duration: Duration::from_secs(2),
+                ease: |at| at,
+            },
+            interp: |from: &f32, to, at| from + (to - from) * at,
+        };
+        let mut slot = Slot::default();
+        slot.set_target(0.0, None, tick);
+        slot.step(tick, |_| {});
+        // Never written, as no step comes between.
+        slot.set_target(10.0, None, tick);
+        assert_eq!(slot.current(), Some(&0.0));
+        slot.set_target(4.0, Some(tween), tick);
+        assert!(slot.step(tick, |_| {}));
+        assert_eq!(slot.current(), Some(&2.0));
+        assert!(!slot.step(tick, |_| {}));
+        assert_eq!(slot.current(), Some(&4.0));
     }
 }
