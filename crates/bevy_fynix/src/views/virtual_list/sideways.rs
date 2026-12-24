@@ -243,7 +243,7 @@ pub(super) fn overflows(
 pub(super) fn place_x(
     list: Entity,
     state: &mut VirtualList,
-    position: &mut ScrollPosition,
+    position: &mut Mut<ScrollPosition>,
     view_width: f32,
     row_overflows: Vec<(usize, f32)>,
     cells: &mut Cells,

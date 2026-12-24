@@ -1,6 +1,7 @@
 //! State rules as they apply to one element: props swapped in over
 //! its own while a state holds, and swapped out when it stops.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::backend::Backend;
@@ -51,11 +52,11 @@ impl<B: Backend, E: Layered> Layer<B, E> {
 /// What a mounted element stores alongside its props.
 pub(crate) struct Live<B: Backend, E> {
     /// Weakest first.
-    pub layers: Vec<Layer<B, E>>,
+    pub layers: Box<[Layer<B, E>]>,
     /// The props the call site set.
     pub call_mask: u64,
     /// Layers from rules for every kind of element, weakest first.
-    pub visual_layers: Vec<Layer<B, Visual<B::World>>>,
+    pub visual_layers: Box<[Layer<B, Visual<B::World>>]>,
     /// The [`Visual`] props the call site set.
     pub visual_call_mask: u64,
     /// The curve its props animate over, if a transition rule

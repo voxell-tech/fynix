@@ -2,7 +2,7 @@
 //! with the world.
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::any::TypeId;
@@ -154,6 +154,8 @@ pub struct Mounted<B: Backend, T> {
     effects: HashMap<B::Node, Vec<EffectFn<B>>>,
     /// Structural views by id, parents before the views they build.
     slots: BTreeMap<Group, Slot<B, T>>,
+    /// Each slot that has a parent, as `(parent, slot)`.
+    children: BTreeSet<(Group, Group)>,
     /// The slot of each container node.
     containers: HashMap<B::Node, Group>,
     next_group: Group,
@@ -173,6 +175,7 @@ impl<B: Backend, T> Default for Mounted<B, T> {
             entering: HashMap::new(),
             effects: HashMap::new(),
             slots: BTreeMap::new(),
+            children: BTreeSet::new(),
             containers: HashMap::new(),
             next_group: 0,
             rules: RuleArena::default(),
@@ -282,7 +285,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         if let Some(id) = self.containers.remove(&node) {
             let mut groups = vec![id];
             if let Some(slot) = self.slots.remove(&id) {
-                self.release_slot(slot, &mut groups);
+                self.release_slot(id, slot, &mut groups);
             }
             for group in groups {
                 self.drop_group(group);
@@ -453,6 +456,9 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         structure: Box<dyn Structure<B, T>>,
     ) {
         self.containers.insert(container, id);
+        if let Some(parent) = parent {
+            self.children.insert((parent, id));
+        }
         self.slots.insert(
             id,
             Slot {
@@ -470,15 +476,15 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         let mut next = 0;
         while let Some(&group) = to_drop.get(next) {
             next += 1;
-            let built = self
-                .slots
-                .iter()
-                .filter(|(_, slot)| slot.parent == Some(group))
-                .map(|(&id, _)| id)
-                .collect::<Vec<_>>();
-            for id in built {
+            while let Some(&child) = self
+                .children
+                .range((group, Group::MIN)..=(group, Group::MAX))
+                .next()
+            {
+                self.children.remove(&child);
+                let (_, id) = child;
                 if let Some(slot) = self.slots.remove(&id) {
-                    self.release_slot(slot, &mut to_drop);
+                    self.release_slot(id, slot, &mut to_drop);
                 }
                 to_drop.push(id);
             }
@@ -489,10 +495,14 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
     /// views in to `dead`, for those to be dropped too.
     fn release_slot(
         &mut self,
+        id: Group,
         mut slot: Slot<B, T>,
         dead: &mut Vec<Group>,
     ) {
         self.containers.remove(&slot.container);
+        if let Some(parent) = slot.parent {
+            self.children.remove(&(parent, id));
+        }
         slot.structure.release(&mut self.rules);
         slot.structure.groups(dead);
     }

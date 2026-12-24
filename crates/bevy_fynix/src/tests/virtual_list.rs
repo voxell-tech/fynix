@@ -10,7 +10,7 @@ use bevy::ecs::change_detection::Mut;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::ecs::query::{Changed, With};
+use bevy::ecs::query::{Changed, Or, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Query, ResMut};
 use bevy::ecs::world::World;
@@ -1002,15 +1002,17 @@ fn a_wheel_fling_to_the_end_follows_appended_rows() {
 #[derive(Resource, Default)]
 struct NodeWrites(usize);
 
+type Written = Or<(Changed<Node>, Changed<ScrollPosition>)>;
+
 fn count_node_writes(
-    nodes: Query<(), Changed<Node>>,
+    nodes: Query<(), Written>,
     mut writes: ResMut<NodeWrites>,
 ) {
     writes.0 += nodes.iter().count();
 }
 
 #[test]
-fn an_idle_list_writes_no_node() {
+fn an_idle_list_writes_no_node_or_scroll_position() {
     let mut app = laid_out();
     list(&mut app, 100, uniform);
     app.init_resource::<NodeWrites>()

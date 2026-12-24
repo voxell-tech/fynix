@@ -289,7 +289,7 @@ impl<E> Matched<E> {
         let layers = cx.layers::<E>();
         let visual_layers = match element.visual() {
             Some(_) => cx.layers::<Visual<B::World>>(),
-            None => Vec::new(),
+            None => Box::default(),
         };
         let transition = cx.transition_curve();
         let node = cx.spawn_for(Some(TypeId::of::<E>()));

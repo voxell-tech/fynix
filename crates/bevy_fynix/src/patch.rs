@@ -4,7 +4,7 @@
 //! [`Patch`]: fynix::Patch
 
 use bevy::color::Color;
-use bevy::ecs::component::Component;
+use bevy::ecs::component::{Component, Mutable};
 use bevy::ecs::world::EntityWorldMut;
 use bevy::math::{Rot2, Vec2};
 use bevy::text::TextColor;
@@ -172,15 +172,31 @@ pub struct Rounding {
     pub corners: Option<BorderRadius>,
 }
 
+/// Edits the entity's `C` and returns it, adding one first if it has
+/// none.
+fn update<C>(
+    entity: &mut EntityWorldMut,
+    edit: impl FnOnce(&mut C),
+) -> C
+where
+    C: Component<Mutability = Mutable> + Copy + Default,
+{
+    if let Some(mut component) = entity.get_mut::<C>() {
+        edit(&mut component);
+        return *component;
+    }
+    let mut component = C::default();
+    edit(&mut component);
+    entity.insert(component);
+    component
+}
+
 /// Edits the entity's [`Rounding`], then writes it to the node.
 fn update_rounding(
     entity: &mut EntityWorldMut,
     edit: impl FnOnce(&mut Rounding),
 ) {
-    let mut rounding =
-        entity.get::<Rounding>().copied().unwrap_or_default();
-    edit(&mut rounding);
-    entity.insert(rounding);
+    let rounding = update(entity, edit);
     if let Some(mut ui) = entity.get_mut::<bevy::ui::Node>() {
         ui.border_radius = rounding
             .corners
@@ -235,17 +251,13 @@ fn repaint(
     entity: &mut EntityWorldMut,
     edit: impl FnOnce(&mut Paint),
 ) {
-    let mut paint =
-        entity.get::<Paint>().copied().unwrap_or_default();
-    edit(&mut paint);
-    entity.insert(paint);
     let Paint {
         opacity,
         fill,
         border,
         foreground,
         tint,
-    } = paint;
+    } = update(entity, edit);
     if let Some(mut background) = entity.get_mut::<BackgroundColor>()
     {
         background.0 = with_opacity(fill, opacity);
@@ -289,20 +301,10 @@ patch!(PatchOpacity, f32, |entity, v| {
     repaint(&mut entity, |paint| paint.opacity = *v);
 });
 
-/// Edits the entity's [`UiTransform`], adding one first if it has
-/// none.
-fn transform(
-    entity: &mut EntityWorldMut,
-    edit: impl FnOnce(&mut UiTransform),
-) {
-    let mut transform =
-        entity.get::<UiTransform>().copied().unwrap_or_default();
-    edit(&mut transform);
-    entity.insert(transform);
-}
-
 patch!(PatchScale, f32, |entity, v| {
-    transform(&mut entity, |t| t.scale = Vec2::splat(*v));
+    update::<UiTransform>(&mut entity, |t| {
+        t.scale = Vec2::splat(*v);
+    });
 });
 patch!(
     /// Clockwise, in degrees.
@@ -326,6 +328,8 @@ patch!(
         } else {
             Rot2::degrees(*v)
         };
-        transform(&mut entity, |t| t.rotation = rotation);
+        update::<UiTransform>(&mut entity, |t| {
+            t.rotation = rotation;
+        });
     }
 );
