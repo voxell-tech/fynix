@@ -32,7 +32,9 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::schedule::IntoScheduleConfigs;
 use bevy::ecs::world::World;
 use bevy::ui_widgets::Button;
-pub use locate::{Locator, NotFound, find, find_group_in, find_in};
+pub use locate::{
+    Locator, NotFound, find, find_for, find_group_in, find_in,
+};
 pub use outline::{changes, outline};
 pub use perform::{Refused, perform};
 pub use tree::{Accessible, read, read_under};

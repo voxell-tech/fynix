@@ -1,6 +1,6 @@
 //! The tree of the controls and texts shown.
 
-use accesskit::{Action, NodeId, Role, Toggled};
+use accesskit::{Action, Live, NodeId, Role, Toggled};
 use bevy::a11y::AccessibilityNode;
 use bevy::camera::visibility::Visibility;
 use bevy::ecs::entity::Entity;
@@ -45,6 +45,10 @@ pub struct Accessible {
     pub expanded: Option<bool>,
     pub is_disabled: bool,
     pub is_focused: bool,
+    /// Whether it changes all the time by itself, as a clock does:
+    /// what it says is no news. It is what [`accesskit::Live::Off`]
+    /// is for, and what is in such a control is like it.
+    pub is_ticking: bool,
     /// The keys that do the same.
     pub shortcut: Option<String>,
     /// Where it is in its window, in logical pixels.
@@ -147,6 +151,7 @@ fn visit(
         found.append(&mut children);
         return;
     }
+    let start = found.len();
     // A description made from a text says no more than the text.
     let described = node
         .get::<AccessibilityNode>()
@@ -166,6 +171,17 @@ fn visit(
             found.append(&mut children);
         }
     }
+    let is_ticking = node
+        .get::<AccessibilityNode>()
+        .is_some_and(|described| described.live() == Some(Live::Off));
+    if is_ticking {
+        found[start..].iter_mut().for_each(tick);
+    }
+}
+
+fn tick(part: &mut Accessible) {
+    part.is_ticking = true;
+    part.children.iter_mut().for_each(tick);
 }
 
 /// Whether `node` takes no part in the interface, with what is under
@@ -280,10 +296,12 @@ fn build(
     if is_field {
         children.clear();
     }
+    let shortcut = described.keyboard_shortcut();
     children.retain(|child| {
         !child.is_text()
             || !(label_nodes.contains(&child.node)
-                || child.name == name)
+                || child.name == name
+                || Some(child.name.as_str()) == shortcut)
     });
     // The texts directly in a control are its name, or what it is set
     // to.
@@ -332,7 +350,7 @@ fn build(
             .iter_mut()
             .filter(|child| !child.is_text() && !is_popup(child));
         if let (Some(only), None) = (controls.next(), controls.next())
-            && only.name.is_empty()
+            && (only.name.is_empty() || only.name == name)
         {
             only.name = name;
             only.description =
@@ -358,7 +376,8 @@ fn build(
         expanded: described.is_expanded(),
         is_disabled: is_disabled(node),
         is_focused: is_focused(world, entity),
-        shortcut: described.keyboard_shortcut().map(str::to_string),
+        is_ticking: false,
+        shortcut: shortcut.map(str::to_string),
         rect,
         is_in_view,
         actions,
@@ -390,6 +409,7 @@ fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
         expanded: None,
         is_disabled: false,
         is_focused: is_focused(world, node.id()),
+        is_ticking: false,
         shortcut: None,
         rect,
         is_in_view,

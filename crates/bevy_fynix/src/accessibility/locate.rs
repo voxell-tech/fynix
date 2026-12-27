@@ -3,6 +3,7 @@
 use core::fmt;
 use core::str::FromStr;
 
+use accesskit::Action;
 use bevy::ecs::entity::{Entity, EntityGeneration, EntityIndex};
 use bevy::ecs::world::World;
 
@@ -162,7 +163,18 @@ pub fn find_in<'a>(
     tree: &'a [Accessible],
     locator: &Locator,
 ) -> Result<&'a Accessible, NotFound> {
-    locate(tree, locator, false)
+    locate(tree, locator, Wanted::Any)
+}
+
+/// The control `locator` names in `tree` to request `action` of: of
+/// several called the same, the one that answers it. A click is for
+/// a button rather than for a field.
+pub fn find_for<'a>(
+    tree: &'a [Accessible],
+    locator: &Locator,
+    action: Action,
+) -> Result<&'a Accessible, NotFound> {
+    locate(tree, locator, Wanted::For(action))
 }
 
 /// What contains other parts and is called what `locator` names, in
@@ -172,13 +184,20 @@ pub fn find_group_in<'a>(
     tree: &'a [Accessible],
     locator: &Locator,
 ) -> Result<&'a Accessible, NotFound> {
-    locate(tree, locator, true)
+    locate(tree, locator, Wanted::Group)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Wanted {
+    Any,
+    For(Action),
+    Group,
 }
 
 fn locate<'a>(
     tree: &'a [Accessible],
     locator: &Locator,
-    is_group: bool,
+    wanted: Wanted,
 ) -> Result<&'a Accessible, NotFound> {
     let path = match locator {
         Locator::Ref(node) => {
@@ -199,7 +218,11 @@ fn locate<'a>(
         for (scope, within) in &scopes {
             collect(scope, within, &mut there);
         }
-        let mut found = matching(&there, step, is_last && !is_group);
+        let mut found = matching(
+            &there,
+            step,
+            is_last && wanted != Wanted::Group,
+        );
         if found.is_empty() {
             return Err(NotFound::Nothing {
                 step: step.to_string(),
@@ -207,6 +230,26 @@ fn locate<'a>(
             });
         }
         if is_last {
+            let answers = |part: &Accessible, action| {
+                part.actions.contains(&action)
+            };
+            let mut prefer = |fits: &dyn Fn(&Accessible) -> bool| {
+                if found.iter().any(|found| fits(found.part)) {
+                    found.retain(|found| fits(found.part));
+                }
+            };
+            match wanted {
+                Wanted::Any => {}
+                Wanted::Group => prefer(&|part| !part.is_control()),
+                Wanted::For(action) => {
+                    prefer(&|part| answers(part, action));
+                    if action == Action::Click {
+                        prefer(&|part| {
+                            !answers(part, Action::SetValue)
+                        });
+                    }
+                }
+            }
             if let [only] = found[..] {
                 return Ok(only.part);
             }
@@ -333,9 +376,17 @@ fn alternatives(there: &[Found], step: &Step) -> Vec<String> {
     if !close.is_empty() {
         return close;
     }
-    named
+    let others = named
         .iter()
         .filter(|found| !found.part.is_text())
         .map(|found| described(found))
+        .collect::<Vec<_>>();
+    if !others.is_empty() {
+        return others;
+    }
+    there
+        .iter()
+        .filter(|found| found.part.is_control())
+        .map(described)
         .collect()
 }

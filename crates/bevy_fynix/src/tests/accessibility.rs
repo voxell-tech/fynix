@@ -13,8 +13,9 @@ use lenz::Lenz;
 use super::Plain;
 use super::layout::laid_out;
 use crate::accessibility::{
-    AccessibleExt, Action, ActionData, Refused, Role, changes, find,
-    outline, perform, read,
+    AccessibleExt, Action, ActionData, Refused, Role, accesskit,
+    changes, find, find_for, find_group_in, find_in, outline,
+    perform, read,
 };
 use crate::interact::InteractExt;
 use crate::views::{
@@ -352,6 +353,59 @@ fn of_controls_called_the_same_it_says_where_each_is() {
     let by_ref =
         find(app.world_mut(), of_crate.node.to_string().as_str());
     assert_eq!(by_ref.unwrap().node, of_crate.node);
+}
+
+#[test]
+fn of_controls_called_the_same_the_action_says_which() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            button(label("Pause")),
+            number_field(bind_resource(Torch::cursor().height()))
+                .named("Pause".to_string()),
+            button(label("Rules"))
+                .describing(|tab| tab.set_role(Role::Tab)),
+            column((label("In them"), button(label("Add"))))
+                .named("Rules".to_string()),
+        )),
+    );
+    app.update();
+    let tree = read(app.world_mut());
+    let role = |action| {
+        find_for(&tree, &"Pause".into(), action)
+            .map(|found| found.role)
+    };
+    assert_eq!(role(Action::SetValue), Ok(Role::SpinButton));
+    assert_eq!(role(Action::Click), Ok(Role::Button));
+    assert!(find_in(&tree, &"Pause".into()).is_err());
+    let rules = find_group_in(&tree, &"Rules".into()).unwrap();
+    assert_eq!(rules.role, Role::Group);
+    assert_eq!(rules.children.len(), 2);
+}
+
+#[test]
+fn what_is_in_a_clock_ticks() {
+    let mut app = app();
+    let clock = row((label("Tick 12"),));
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            clock.describing(|clock| {
+                clock.set_live(accesskit::Live::Off);
+            }),
+            label("Paused"),
+        )),
+    );
+    app.update();
+    let ticking = read(app.world_mut())
+        .iter()
+        .map(|part| (part.name.clone(), part.is_ticking))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ticking,
+        [("Tick 12".into(), true), ("Paused".into(), false)]
+    );
 }
 
 #[test]
