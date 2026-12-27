@@ -1,14 +1,14 @@
 //! [`Interactive`] for [`Bevy`]: the states are this crate's state
 //! components, activation is
 //! [`Activate`](bevy::ui_widgets::Activate), and semantics go to
-//! AccessKit through [`AccessibilityNode`].
+//! AccessKit through [`AccessibilityNode`](bevy::a11y::AccessibilityNode).
 
-use bevy::a11y::AccessibilityNode;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui_widgets::{Button, MenuItem};
 
 use crate::Bevy;
+use crate::accessibility::{describe, describe_activation};
 use crate::interact::{Action, Interactive, Semantics};
 use crate::state::{Focused, Hovered, Pressed, State};
 use crate::views::behavior::add_activate;
@@ -31,6 +31,7 @@ impl Interactive for Bevy {
         {
             entity.insert(Button);
         }
+        describe_activation(world, node);
         add_activate(
             world,
             node,
@@ -43,26 +44,20 @@ impl Interactive for Bevy {
         node: Entity,
         semantics: Semantics,
     ) {
-        let Ok(mut entity) = world.get_entity_mut(node) else {
-            return;
-        };
-        let role = accesskit::Role::from(semantics.role);
-        // A widget of Bevy's own already has one.
-        let mut accessible =
-            entity.take::<AccessibilityNode>().unwrap_or_else(|| {
-                AccessibilityNode(accesskit::Node::new(role))
-            });
-        accessible.set_role(role);
-        match semantics.label {
-            Some(label) => accessible.set_label(label),
-            None => accessible.clear_label(),
-        }
-        entity.insert(accessible);
+        describe(world, node, |described| {
+            if let Some(role) = semantics.role {
+                described.set_role(role.into());
+            }
+            if let Some(label) = semantics.label {
+                described.set_label(label);
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::a11y::AccessibilityNode;
     use bevy::color::Color;
     use bevy::ecs::resource::Resource;
     use bevy::math::Vec2;

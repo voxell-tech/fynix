@@ -8,13 +8,17 @@ use bevy::ecs::event::EntityEvent;
 use bevy::ecs::hierarchy::Children;
 use bevy::ecs::observer::On;
 use bevy::ecs::system::{Commands, Query, Res};
+use bevy::ecs::world::World;
 use bevy::input_focus::tab_navigation::NavAction;
 use bevy::math::Vec2;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
-use bevy::ui::{Pressed, UiScale, px};
+use bevy::ui::{
+    ComputedNode, Pressed, UiGlobalTransform, UiScale, px,
+};
 use bevy::ui_widgets::{MenuAction, MenuEvent, MenuFocusState};
 
+use crate::accessibility::{Action, on_action};
 use crate::prop::component;
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
 use crate::views::menu::{
@@ -81,7 +85,6 @@ impl<V> ContextMenuExt for V {}
 fn open(
     mut press: On<PointerPress>,
     scale: Option<Res<UiScale>>,
-    openings: Query<&Openings>,
     mut commands: Commands,
 ) {
     if press.button != PointerButton::Secondary {
@@ -90,21 +93,36 @@ fn open(
     press.propagate(false);
     let scale = scale.map_or(1.0, |scale| scale.0);
     let source = press.event_target();
-    let serial = openings
-        .get(source)
+    let position = press.pointer.position / scale;
+    commands.queue(move |world: &mut World| {
+        open_at(world, source, position);
+    });
+}
+
+/// Opens the menu of `source` at `position`, in logical pixels.
+fn open_at(world: &mut World, source: Entity, position: Vec2) {
+    let Ok(mut entity) = world.get_entity_mut(source) else {
+        return;
+    };
+    let serial = entity
+        .get::<Openings>()
         .map_or(0, |count| count.0.wrapping_add(1));
-    commands
-        .entity(source)
-        .insert((
-            OpenAt {
-                position: press.pointer.position / scale,
-                serial,
-            },
-            Openings(serial),
-        ))
+    entity
+        .insert((OpenAt { position, serial }, Openings(serial)))
         // A button is pressed by any pointer button, and releasing it
         // would activate it under its own menu.
         .remove::<Pressed>();
+}
+
+/// The middle of `node`, in logical pixels.
+fn centre(world: &World, node: Entity) -> Vec2 {
+    let (Some(computed), Some(transform)) = (
+        world.get::<ComputedNode>(node),
+        world.get::<UiGlobalTransform>(node),
+    ) else {
+        return Vec2::ZERO;
+    };
+    transform.affine().translation * computed.inverse_scale_factor()
 }
 
 /// Closes the context menu a close request bubbles up to, unless the
@@ -155,6 +173,16 @@ where
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let source = self.inner.build(cx);
         cx.world.entity_mut(source).observe(open);
+        on_action(
+            cx.world,
+            source,
+            Action::ShowContextMenu,
+            Box::new(|world, source, _| {
+                let at = centre(world, source);
+                open_at(world, source, at);
+                Ok(())
+            }),
+        );
         let items = self.items;
         float::<T, OpenAt, OpenAt, u32>(
             cx,

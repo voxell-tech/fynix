@@ -22,6 +22,9 @@ use super::text_input::{
     Entry, NumberChange, NumberSpec, TextInput, call, focus,
     is_editing, refresh_display,
 };
+use crate::accessibility::{
+    Action, Role, describe, on_action, requested_number,
+};
 use crate::cursor::{EntityCursor, OverrideCursor};
 use crate::prop::Binding;
 use crate::tokens::{
@@ -233,6 +236,68 @@ fn scrub(world: &mut World, root: Entity, input: Entity, dx: f32) {
     });
 }
 
+/// Describes `input` and has it answer a new value and a step either
+/// way.
+fn make_accessible(
+    world: &mut World,
+    input: Entity,
+    spec: NumberSpec,
+) {
+    describe(world, input, |described| {
+        described.set_role(Role::SpinButton);
+        described.set_numeric_value_step(spec.step);
+        if spec.min.is_finite() {
+            described.set_min_numeric_value(spec.min);
+        }
+        if spec.max.is_finite() {
+            described.set_max_numeric_value(spec.max);
+        }
+    });
+    on_action(
+        world,
+        input,
+        Action::SetValue,
+        Box::new(move |world, input, data| {
+            let value = requested_number(data)?;
+            if value < spec.min || value > spec.max {
+                return Err(format!(
+                    "{value} is not from {} to {}",
+                    spec.min, spec.max
+                ));
+            }
+            let value = spec.clamp(value);
+            call::<NumberChange>(world, input, |change, world| {
+                (change.0)(world, value);
+            });
+            Ok(())
+        }),
+    );
+    for (action, steps) in
+        [(Action::Increment, 1.0), (Action::Decrement, -1.0)]
+    {
+        on_action(
+            world,
+            input,
+            action,
+            Box::new(move |world, input, _| {
+                let value = world
+                    .get::<Entry>(input)
+                    .and_then(|entry| entry.number)
+                    .unwrap_or(0.0);
+                let value = spec.clamp(value + steps * spec.step);
+                call::<NumberChange>(
+                    world,
+                    input,
+                    |change, world| {
+                        (change.0)(world, value);
+                    },
+                );
+                Ok(())
+            }),
+        );
+    }
+}
+
 /// Switches to input mode, with the whole value selected to type
 /// over, unless the click ended a drag.
 fn start_typing(world: &mut World, root: Entity, input: Entity) {
@@ -280,6 +345,7 @@ where
         let (root, input) =
             build_field(cx, self.frame, self.input, VISIBLE_WIDTH);
         let world = &mut *cx.world;
+        make_accessible(world, input, self.spec);
         world.entity_mut(input).insert((
             self.change,
             self.spec,

@@ -18,6 +18,7 @@ use bevy::ui_widgets::popover::{
     Popover, PopoverAlign, PopoverPlacement, PopoverSide,
 };
 
+use crate::accessibility::{Action, Role, describe, on_action};
 use crate::shortcut::{
     Chord, CommandId, CommandSpec, Layer, Scope, ScopeId, ScopeSpec,
     ShortcutAppExt,
@@ -205,6 +206,19 @@ where
                     on_dismiss(world, root);
                 });
             },
+        );
+        describe(cx.world, root, |described| {
+            described.set_role(Role::Dialog);
+            described.set_modal();
+        });
+        on_action(
+            cx.world,
+            root,
+            Action::Collapse,
+            Box::new(move |world, root, _| {
+                on_dismiss(world, root);
+                Ok(())
+            }),
         );
         cx.under(root, |cx| {
             let anchor = cx.build(

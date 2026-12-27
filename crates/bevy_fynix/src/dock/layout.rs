@@ -21,6 +21,7 @@ use super::tree::{
     TabId, clamp_fraction,
 };
 use super::{DockTokens, logical, logical_rect, tabs};
+use crate::accessibility::{Role, describe};
 use crate::cursor::{EntityCursor, OverrideCursor};
 use crate::prop::resource;
 use crate::views::{
@@ -212,11 +213,12 @@ fn tab_pane<T: DockTokens>(
     window: String,
 ) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
-        let window = cx
+        let kind = cx
             .world
             .get_resource::<super::DockRegistry<T>>()
-            .and_then(|registry| registry.get(&window))
-            .map(|kind| kind.build());
+            .and_then(|registry| registry.get(&window));
+        let name = kind.map(|kind| kind.name.clone());
+        let window = kind.map(|kind| kind.build());
         let pane = cx.build(
             frame()
                 .direction(FlexDirection::Column)
@@ -234,6 +236,12 @@ fn tab_pane<T: DockTokens>(
                 }))
                 .tagged(DockPane { leaf, tab }),
         );
+        describe(cx.world, pane, |described| {
+            described.set_role(Role::TabPanel);
+            if let Some(name) = name {
+                described.set_label(name);
+            }
+        });
         // Tab stays among the fields of the window it is pressed in.
         cx.world.entity_mut(pane).insert(TabGroup::default());
         if let Some(window) = window {

@@ -177,6 +177,42 @@ join with `then`, and `with(ghost)` starts from a bundle. Chained
 over `b` for resting looks, while for state looks the outer `b` wins.
 Use `then` when the order matters.
 
+## Read and used by name
+
+Every control says what it is, what it is called, what it is set to
+and what it does, through Bevy's `AccessibilityNode`. A screen reader
+reads that, and so can a test or an AI agent, as text:
+
+```rust,ignore
+use bevy_fynix::accessibility::{
+    Action, ActionData, find, outline, perform, read,
+};
+
+println!("{}", outline(&read(world)));
+// - tablist:
+//   - tab "Scene" [selected] [ref=31v0]
+// - textbox "Search" [ref=40v0]: rock
+// - group "Position":
+//   - spinbutton "x" [ref=52v0]: 1.5
+// - button "Burn" [ref=60v0]
+
+let x = find(world, "Position > x")?;
+let four = ActionData::NumericValue(4.0);
+perform(world, x.node, Action::SetValue, Some(four))?;
+let burn = find(world, "Burn")?;
+perform(world, burn.node, Action::Click, None)?;
+```
+
+Neither the pointer nor the focus is involved, so several can use one
+interface at once. What cannot be done says what can: a misspelled
+name lists the ones there are, and a value out of range its range.
+
+The controls of this crate describe themselves. A control without
+words needs a name, `icon_view.named("Close")`, and a name on a frame
+around one control names the control. A control of your own describes
+itself with `.describing(..)` and answers actions with
+`.answering(Action::SetValue, ..)`.
+
 ## Version Matrix
 
 | Bevy    | Fynix          | Bevy Fynix     |

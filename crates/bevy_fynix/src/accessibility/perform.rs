@@ -1,0 +1,340 @@
+//! Running an action of a control.
+
+use core::fmt;
+
+use accesskit::{Action, ActionData};
+use bevy::a11y::AccessibilityNode;
+use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::world::{EntityRef, World};
+use bevy::input_focus::{FocusCause, InputFocus};
+use bevy::math::Vec2;
+use bevy::text::EditableText;
+use bevy::ui::{
+    ComputedNode, Node, OverflowAxis, ScrollPosition,
+    UiGlobalTransform,
+};
+use bevy::ui_widgets::{Activate, Button, MenuItem};
+
+use super::tree::{
+    is_disabled, is_focusable, is_out_of_layout, is_shown,
+};
+use super::{Accessible, ActionHandlers, read, read_under};
+use crate::scroll::{ScrollGoal, overflow};
+
+/// How much of what an area shows it scrolls by.
+const PAGE: f32 = 0.9;
+
+/// Why an action was not performed. Its text says what to do instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The control is not there, or not shown.
+    Gone(Entity),
+    /// It is disabled.
+    Disabled { control: String },
+    /// A dialog has to be answered before it.
+    Behind { control: String, dialog: String },
+    /// It does not do that, but these.
+    Unsupported {
+        control: String,
+        action: Action,
+        actions: Vec<Action>,
+    },
+    /// It could not do it, for the reason it says.
+    Failed { control: String, why: String },
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Gone(node) => write!(
+                f,
+                "the control {node} is not there now: read the \
+                 interface again"
+            ),
+            Self::Disabled { control } => {
+                write!(f, "{control} is disabled")
+            }
+            Self::Behind { control, dialog } => {
+                write!(f, "{control} is behind {dialog}")
+            }
+            Self::Unsupported {
+                control,
+                action,
+                actions,
+            } => {
+                let actions = actions
+                    .iter()
+                    .map(|action| format!("{action:?}"))
+                    .collect::<Vec<_>>();
+                write!(f, "{control} does not answer {action:?}, ")?;
+                if actions.is_empty() {
+                    f.write_str("or anything else")
+                } else {
+                    write!(f, "but {}", actions.join(", "))
+                }
+            }
+            Self::Failed { control, why } => {
+                write!(f, "{control}: {why}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for Refused {}
+
+/// Runs `action` of `node`, as assistive technology requests it. The
+/// pointer stays where it is, and so does the focus unless the action
+/// moves it.
+///
+/// Every control answers [`Action::ScrollIntoView`]. What activates
+/// on a press answers [`Action::Click`], what takes the focus
+/// [`Action::Focus`], and what scrolls the four that scroll it by a
+/// page. The rest is up to the handlers of the control.
+pub fn perform(
+    world: &mut World,
+    node: Entity,
+    action: Action,
+    data: Option<ActionData>,
+) -> Result<(), Refused> {
+    let control = check(world, node, action)?;
+    let handlers = world
+        .get_entity_mut(node)
+        .ok()
+        .and_then(|mut entity| entity.take::<ActionHandlers>());
+    let mut done = None;
+    if let Some(mut handlers) = handlers {
+        done = handlers
+            .0
+            .iter()
+            .find(|(answered, _)| *answered == action)
+            .map(|(_, handler)| handler(world, node, data.as_ref()));
+        if let Ok(mut entity) = world.get_entity_mut(node) {
+            // What it was given while the handler ran is newer.
+            if let Some(added) = entity.take::<ActionHandlers>() {
+                handlers.0.retain(|(kept, _)| {
+                    added.0.iter().all(|(new, _)| new != kept)
+                });
+                handlers.0.extend(added.0);
+            }
+            entity.insert(handlers);
+        }
+    }
+    match done {
+        Some(done) => {
+            done.map_err(|why| Refused::Failed { control, why })
+        }
+        None => inherent(world, node, action).ok_or_else(|| {
+            let actions = read_under(world, node)
+                .first()
+                .map(|control| control.actions.clone())
+                .unwrap_or_default();
+            Refused::Unsupported {
+                control,
+                action,
+                actions,
+            }
+        }),
+    }
+}
+
+/// `node` as an outline writes it, unless nothing can be requested of
+/// it now.
+fn check(
+    world: &mut World,
+    node: Entity,
+    action: Action,
+) -> Result<String, Refused> {
+    let ancestors = ancestors(world, node);
+    let mut shown = None;
+    for &ancestor in &ancestors {
+        let Ok(entity) = world.get_entity(ancestor) else {
+            return Err(Refused::Gone(node));
+        };
+        if is_out_of_layout(&entity) {
+            return Err(Refused::Gone(node));
+        }
+        shown = shown.or_else(|| is_shown(&entity));
+    }
+    if ancestors.is_empty() || shown == Some(false) {
+        return Err(Refused::Gone(node));
+    }
+    let tree = read(world);
+    let control = first_of(&tree, &[node])
+        .unwrap_or_else(|| format!("the control {node}"));
+    if action != Action::ScrollIntoView
+        && world
+            .get_entity(node)
+            .is_ok_and(|entity| is_disabled(&entity))
+    {
+        return Err(Refused::Disabled { control });
+    }
+    let dialogs = world
+        .query::<(Entity, &AccessibilityNode)>()
+        .iter(world)
+        .filter(|(_, described)| described.is_modal())
+        .map(|(dialog, _)| dialog)
+        .collect::<Vec<_>>();
+    if !dialogs.is_empty()
+        && !dialogs.iter().any(|dialog| ancestors.contains(dialog))
+        && let Some(dialog) = first_of(&tree, &dialogs)
+    {
+        return Err(Refused::Behind { control, dialog });
+    }
+    Ok(control)
+}
+
+/// The first of `nodes` in `tree`, as an outline writes it.
+fn first_of(tree: &[Accessible], nodes: &[Entity]) -> Option<String> {
+    tree.iter().find_map(|part| {
+        if nodes.contains(&part.node) {
+            Some(part.to_string())
+        } else {
+            first_of(&part.children, nodes)
+        }
+    })
+}
+
+/// `node` and what it is in, from the inside out. Empty when it does
+/// not exist.
+fn ancestors(world: &World, node: Entity) -> Vec<Entity> {
+    let mut found = Vec::new();
+    let mut next = world.get_entity(node).is_ok().then_some(node);
+    while let Some(node) = next {
+        found.push(node);
+        next = world.get::<ChildOf>(node).map(ChildOf::parent);
+    }
+    found
+}
+
+/// Whether `node` answers `action` with no handler for it.
+pub(super) fn is_inherent(
+    _: &World,
+    node: &EntityRef,
+    action: Action,
+) -> bool {
+    let scrolls = |x: bool| {
+        node.contains::<ScrollPosition>()
+            && node.get::<Node>().is_some_and(|node| {
+                let axis =
+                    if x { node.overflow.x } else { node.overflow.y };
+                axis == OverflowAxis::Scroll
+            })
+    };
+    match action {
+        Action::Click => {
+            node.contains::<Button>()
+                || node.contains::<MenuItem>()
+                || node.contains::<EditableText>()
+        }
+        Action::Focus => is_focusable(node),
+        Action::ScrollIntoView => true,
+        Action::ScrollUp | Action::ScrollDown => scrolls(false),
+        Action::ScrollLeft | Action::ScrollRight => scrolls(true),
+        _ => false,
+    }
+}
+
+/// Runs `action` of a `node` with no handler for it, if it answers
+/// it.
+fn inherent(
+    world: &mut World,
+    node: Entity,
+    action: Action,
+) -> Option<()> {
+    let entity = world.get_entity(node).ok()?;
+    if !is_inherent(world, &entity, action) {
+        return None;
+    }
+    let activates =
+        entity.contains::<Button>() || entity.contains::<MenuItem>();
+    match action {
+        Action::Click if activates => {
+            world.trigger(Activate { entity: node });
+        }
+        Action::Click | Action::Focus => {
+            world
+                .get_resource_mut::<InputFocus>()?
+                .set(node, FocusCause::Navigated);
+        }
+        Action::ScrollIntoView => scroll_into_view(world, node),
+        Action::ScrollUp => scroll_page(world, node, Vec2::NEG_Y),
+        Action::ScrollDown => scroll_page(world, node, Vec2::Y),
+        Action::ScrollLeft => scroll_page(world, node, Vec2::NEG_X),
+        Action::ScrollRight => scroll_page(world, node, Vec2::X),
+        _ => return None,
+    }
+    Some(())
+}
+
+fn scroll_page(world: &mut World, node: Entity, way: Vec2) {
+    let Some(computed) = world.get::<ComputedNode>(node) else {
+        return;
+    };
+    let page =
+        computed.size() * computed.inverse_scale_factor() * PAGE;
+    scroll_by(world, node, way * page);
+}
+
+/// Scrolls `area` by `delta` at once, no further than its ends.
+/// Returns how far it went.
+fn scroll_by(world: &mut World, area: Entity, delta: Vec2) -> Vec2 {
+    let Some(max) = world.get::<ComputedNode>(area).map(overflow)
+    else {
+        return Vec2::ZERO;
+    };
+    let Ok(mut entity) = world.get_entity_mut(area) else {
+        return Vec2::ZERO;
+    };
+    let Some(before) = entity.get::<ScrollPosition>().map(|at| **at)
+    else {
+        return Vec2::ZERO;
+    };
+    let to = (before + delta).clamp(Vec2::ZERO, max);
+    if let Some(mut position) = entity.get_mut::<ScrollPosition>() {
+        **position = to;
+    }
+    if let Some(mut goal) = entity.get_mut::<ScrollGoal>() {
+        *goal = ScrollGoal::default();
+    }
+    to - before
+}
+
+/// Scrolls each area `node` is in, as little as shows all of it.
+fn scroll_into_view(world: &mut World, node: Entity) {
+    let rect = |world: &World, node: Entity| {
+        let computed = world.get::<ComputedNode>(node)?;
+        let transform = world.get::<UiGlobalTransform>(node)?;
+        let scale = computed.inverse_scale_factor();
+        Some(bevy::math::Rect::from_center_size(
+            transform.affine().translation * scale,
+            computed.size() * scale,
+        ))
+    };
+    let Some(mut target) = rect(world, node) else {
+        return;
+    };
+    for area in ancestors(world, node).into_iter().skip(1) {
+        let Some(scrolls) = world.get::<Node>(area).map(|node| {
+            let does = |axis| axis == OverflowAxis::Scroll;
+            Vec2::new(
+                f32::from(u8::from(does(node.overflow.x))),
+                f32::from(u8::from(does(node.overflow.y))),
+            )
+        }) else {
+            continue;
+        };
+        if scrolls == Vec2::ZERO {
+            continue;
+        }
+        let Some(view) = rect(world, area) else {
+            continue;
+        };
+        // Its start stays in view when it does not fit.
+        let past_end = (target.max - view.max).max(Vec2::ZERO);
+        let delta = past_end.min(target.min - view.min) * scrolls;
+        let moved = scroll_by(world, area, delta);
+        target.min -= moved;
+        target.max -= moved;
+    }
+}

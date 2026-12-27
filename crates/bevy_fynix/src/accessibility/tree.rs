@@ -1,0 +1,541 @@
+//! The tree of the controls and texts shown.
+
+use accesskit::{Action, NodeId, Role, Toggled};
+use bevy::a11y::AccessibilityNode;
+use bevy::camera::visibility::Visibility;
+use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::{ChildOf, Children};
+use bevy::ecs::query::{With, Without};
+use bevy::ecs::world::{EntityRef, World};
+use bevy::input_focus::InputFocus;
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::math::{Rect, Vec2};
+use bevy::text::{EditableText, TextSpan};
+use bevy::ui::widget::Text;
+use bevy::ui::{
+    CalculatedClip, ComputedNode, Display, InteractionDisabled, Node,
+    UiGlobalTransform,
+};
+
+use super::ShownOnHover;
+use super::publish::Published;
+use crate::leave::Leaving;
+use crate::views::{RichField, VirtualList};
+
+/// A control, a group of them, or a text, as [`read`] returns it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accessible {
+    pub node: Entity,
+    /// [`Role::Label`] for a text that belongs to no control.
+    pub role: Role,
+    /// What it is called: the name it was given, or its text. Empty
+    /// when it has neither.
+    pub name: String,
+    /// What it contains or is set to.
+    pub value: Option<String>,
+    /// Whether it is on, for what can be.
+    pub toggled: Option<Toggled>,
+    /// Whether it is the selected one, for what can be.
+    pub selected: Option<bool>,
+    /// Whether what it opens is open, for what opens something.
+    pub expanded: Option<bool>,
+    pub is_disabled: bool,
+    pub is_focused: bool,
+    /// The keys that do the same.
+    pub shortcut: Option<String>,
+    /// Where it is in its window, in logical pixels.
+    pub rect: Rect,
+    /// Whether any of it shows, as what is scrolled out of its list
+    /// does not.
+    pub is_in_view: bool,
+    /// What [`perform`](super::perform()) can do with it.
+    pub actions: Vec<Action>,
+    pub children: Vec<Self>,
+}
+
+impl Accessible {
+    pub(super) fn is_text(&self) -> bool {
+        self.role == Role::Label && self.actions.is_empty()
+    }
+
+    /// Whether it does anything besides scroll into view.
+    pub fn is_control(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|&action| action != Action::ScrollIntoView)
+    }
+}
+
+/// The controls and texts shown, in the order they are laid out.
+pub fn read(world: &mut World) -> Vec<Accessible> {
+    let mut roots = world
+        .query_filtered::<Entity, (With<Node>, Without<ChildOf>)>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    roots.sort_unstable();
+    let mut found = Vec::new();
+    for root in roots {
+        visit(world, root, true, &mut found);
+    }
+    drop_labels(world, &mut found);
+    found
+}
+
+/// The controls and texts shown at `node` and under it.
+pub fn read_under(world: &World, node: Entity) -> Vec<Accessible> {
+    let mut found = Vec::new();
+    visit(world, node, true, &mut found);
+    drop_labels(world, &mut found);
+    found
+}
+
+/// Drops each text that is the name of a control beside it, which
+/// says it already.
+fn drop_labels(world: &World, tree: &mut Vec<Accessible>) {
+    let labels = tree
+        .iter()
+        .flat_map(|part| label_nodes(world, part.node))
+        .collect::<Vec<_>>();
+    tree.retain(|part| {
+        !part.is_text() || !labels.contains(&part.node)
+    });
+    for part in tree {
+        drop_labels(world, &mut part.children);
+    }
+}
+
+/// The nodes that say what `node` is called.
+fn label_nodes(world: &World, node: Entity) -> Vec<Entity> {
+    world
+        .get::<AccessibilityNode>(node)
+        .into_iter()
+        .flat_map(|described| described.labelled_by())
+        .filter_map(|&id| entity_of(id))
+        .collect()
+}
+
+fn visit(
+    world: &World,
+    entity: Entity,
+    is_visible: bool,
+    found: &mut Vec<Accessible>,
+) {
+    let Ok(node) = world.get_entity(entity) else {
+        return;
+    };
+    if is_out_of_layout(&node) {
+        return;
+    }
+    let is_visible = is_shown(&node).unwrap_or(is_visible);
+    let mut children = Vec::new();
+    for &child in node.get::<Children>().into_iter().flatten() {
+        visit(world, child, is_visible, &mut children);
+    }
+    if !is_visible {
+        found.append(&mut children);
+        return;
+    }
+    // A description made from a text says no more than the text.
+    let described = node
+        .get::<AccessibilityNode>()
+        .map(|described| &described.0)
+        .filter(|described| {
+            described.role() != Role::Label
+                && says_anything(described)
+        });
+    match described {
+        Some(described) => {
+            build(world, &node, described, children, found);
+        }
+        None => {
+            if let Some(text) = own_text(world, &node) {
+                found.push(leaf(world, &node, text));
+            }
+            found.append(&mut children);
+        }
+    }
+}
+
+/// Whether `node` takes no part in the interface, with what is under
+/// it.
+pub(super) fn is_out_of_layout(node: &EntityRef) -> bool {
+    node.contains::<Leaving>()
+        || node
+            .get::<Node>()
+            .is_some_and(|node| node.display == Display::None)
+}
+
+/// Whether `node` is shown, unless that depends on what it is in.
+pub(super) fn is_shown(node: &EntityRef) -> Option<bool> {
+    match node.get::<Visibility>() {
+        Some(Visibility::Visible) => Some(true),
+        Some(Visibility::Hidden)
+            if !node.contains::<ShownOnHover>() =>
+        {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+fn says_anything(described: &accesskit::Node) -> bool {
+    !matches!(
+        described.role(),
+        Role::GenericContainer | Role::Unknown | Role::Image
+    ) || described.label().is_some()
+        || !described.labelled_by().is_empty()
+        || described.supports_action(Action::Click)
+        || described.supports_action(Action::SetValue)
+}
+
+/// Whether `part` floats over what opened it.
+fn is_popup(part: &Accessible) -> bool {
+    matches!(
+        part.role,
+        Role::Menu
+            | Role::MenuListPopup
+            | Role::Dialog
+            | Role::Tooltip
+    )
+}
+
+/// Whether what a control of this role contains is what it is
+/// called.
+fn is_named_by_content(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::DefaultButton
+            | Role::CheckBox
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Link
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::ListBoxOption
+            | Role::ListItem
+            | Role::Tab
+            | Role::TreeItem
+            | Role::Heading
+            | Role::Tooltip
+            | Role::Cell
+            | Role::DisclosureTriangle
+            | Role::Status
+    )
+}
+
+fn build(
+    world: &World,
+    node: &EntityRef,
+    described: &accesskit::Node,
+    mut children: Vec<Accessible>,
+    found: &mut Vec<Accessible>,
+) {
+    let entity = node.id();
+    let label_nodes = label_nodes(world, entity);
+    let mut name = given_name(node, described)
+        .or_else(|| {
+            let texts = label_nodes
+                .iter()
+                .map(|&label| text_under(world, label))
+                .collect::<Vec<_>>();
+            non_empty(texts.join(" "))
+        })
+        .unwrap_or_default();
+    let role = match described.role() {
+        // A frame with a name.
+        Role::GenericContainer | Role::Unknown => {
+            if described.supports_action(Action::Click) {
+                Role::Button
+            } else {
+                Role::Group
+            }
+        }
+        role => role,
+    };
+    let mut value = value(node, described);
+    let is_field = matches!(
+        role,
+        Role::TextInput
+            | Role::MultilineTextInput
+            | Role::SearchInput
+            | Role::SpinButton
+    );
+    if is_field {
+        children.clear();
+        if name.is_empty() {
+            name = described
+                .placeholder()
+                .map(str::to_string)
+                .unwrap_or_default();
+        }
+    }
+    children.retain(|child| {
+        !child.is_text()
+            || !(label_nodes.contains(&child.node)
+                || child.name == name)
+    });
+    // The texts directly in a control are its name, or what it is set
+    // to.
+    let takes_name = name.is_empty() && is_named_by_content(role);
+    let takes_value = value.is_none() && role == Role::ComboBox;
+    if takes_name || takes_value {
+        let mut texts = Vec::new();
+        children.retain(|child| {
+            if child.is_text() {
+                texts.push(child.name.clone());
+            }
+            !child.is_text()
+        });
+        let texts = texts.join(" ");
+        if takes_name {
+            name = texts;
+        } else {
+            value = non_empty(texts);
+        }
+    }
+
+    let actions = actions(world, node, described);
+    let is_group = role == Role::Group && actions.is_empty();
+    if is_group {
+        // A frame around one control, and what it opens, says what
+        // the control is.
+        let mut controls = children
+            .iter_mut()
+            .filter(|child| !child.is_text() && !is_popup(child));
+        if let (Some(only), None) = (controls.next(), controls.next())
+            && only.name.is_empty()
+        {
+            only.name = name;
+            found.append(&mut children);
+            return;
+        }
+        if name.is_empty() {
+            found.append(&mut children);
+            return;
+        }
+    }
+    let (rect, is_in_view) = place(node);
+    found.push(Accessible {
+        node: entity,
+        role,
+        name,
+        value,
+        toggled: described.toggled(),
+        selected: described.is_selected(),
+        expanded: described.is_expanded(),
+        is_disabled: is_disabled(node),
+        is_focused: is_focused(world, entity),
+        shortcut: described.keyboard_shortcut().map(str::to_string),
+        rect,
+        is_in_view,
+        actions,
+        children,
+    });
+}
+
+/// A text that belongs to no control.
+fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
+    let (rect, is_in_view) = place(node);
+    let is_field = node.contains::<EditableText>();
+    Accessible {
+        node: node.id(),
+        role: if is_field {
+            Role::TextInput
+        } else {
+            Role::Label
+        },
+        name: if is_field {
+            String::new()
+        } else {
+            text.clone()
+        },
+        value: is_field.then_some(text),
+        toggled: None,
+        selected: None,
+        expanded: None,
+        is_disabled: false,
+        is_focused: is_focused(world, node.id()),
+        shortcut: None,
+        rect,
+        is_in_view,
+        actions: if is_field {
+            vec![Action::Focus]
+        } else {
+            Vec::new()
+        },
+        children: Vec::new(),
+    }
+}
+
+fn is_focused(world: &World, node: Entity) -> bool {
+    world
+        .get_resource::<InputFocus>()
+        .is_some_and(|focus| focus.get() == Some(node))
+}
+
+pub(super) fn is_disabled(node: &EntityRef) -> bool {
+    node.contains::<InteractionDisabled>()
+        || node
+            .get::<AccessibilityNode>()
+            .is_some_and(|described| described.is_disabled())
+}
+
+/// The name a control was given, and not one published from what it
+/// contains.
+pub(super) fn given_name(
+    node: &EntityRef,
+    described: &accesskit::Node,
+) -> Option<String> {
+    let label = described.label()?;
+    let is_published =
+        node.get::<Published>().is_some_and(|published| {
+            published.name.as_deref() == Some(label)
+        });
+    (!is_published)
+        .then(|| non_empty(label.to_string()))
+        .flatten()
+}
+
+fn non_empty(text: String) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.trim().to_string())
+}
+
+fn value(
+    node: &EntityRef,
+    described: &accesskit::Node,
+) -> Option<String> {
+    if let Some(field) = node.get::<EditableText>() {
+        return Some(field.value().to_string());
+    }
+    if let Some(field) = node.get::<RichField>() {
+        return Some(field.copy_text());
+    }
+    if let Some(list) = node.get::<VirtualList>()
+        && let Some(rows) = list.spawned()
+        && rows.clone().count() < list.count()
+    {
+        let (first, last) = (rows.start() + 1, rows.end() + 1);
+        return Some(format!(
+            "rows {first} to {last} of {}, scroll for the others",
+            list.count()
+        ));
+    }
+    if let Some(published) = node.get::<Published>()
+        && published.value.as_deref() == described.value()
+    {
+        return described.numeric_value().map(number);
+    }
+    described
+        .value()
+        .map(str::to_string)
+        .or_else(|| described.numeric_value().map(number))
+}
+
+/// `value` with as many decimals as say anything.
+fn number(value: f64) -> String {
+    // What was an `f32` is not written with an `f64`'s decimals.
+    let short = value as f32;
+    if (f64::from(short) - value).abs() < 1e-6 {
+        short.to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+/// The text `node` itself draws.
+fn own_text(world: &World, node: &EntityRef) -> Option<String> {
+    if let Some(field) = node.get::<EditableText>() {
+        return Some(field.value().to_string());
+    }
+    let mut text = node.get::<Text>()?.0.clone();
+    for &child in node.get::<Children>().into_iter().flatten() {
+        if let Some(span) = world.get::<TextSpan>(child) {
+            text.push_str(&span.0);
+        }
+    }
+    non_empty(text)
+}
+
+/// The texts drawn at `node` and under it.
+fn text_under(world: &World, node: Entity) -> String {
+    fn collect(tree: Vec<Accessible>, texts: &mut Vec<String>) {
+        for part in tree {
+            if part.is_text() {
+                texts.push(part.name);
+            } else {
+                collect(part.children, texts);
+            }
+        }
+    }
+    let mut texts = Vec::new();
+    collect(read_under(world, node), &mut texts);
+    texts.join(" ")
+}
+
+/// Every action [`perform`](super::perform()) answers for `node`.
+fn actions(
+    world: &World,
+    node: &EntityRef,
+    described: &accesskit::Node,
+) -> Vec<Action> {
+    [
+        Action::Click,
+        Action::Focus,
+        Action::Expand,
+        Action::Collapse,
+        Action::SetValue,
+        Action::Increment,
+        Action::Decrement,
+        Action::ScrollUp,
+        Action::ScrollDown,
+        Action::ScrollLeft,
+        Action::ScrollRight,
+        Action::ShowContextMenu,
+    ]
+    .into_iter()
+    .filter(|&action| {
+        described.supports_action(action)
+            || super::perform::is_inherent(world, node, action)
+    })
+    .collect()
+}
+
+/// Whether `node` takes the focus.
+pub(super) fn is_focusable(node: &EntityRef) -> bool {
+    node.contains::<TabIndex>() || node.contains::<EditableText>()
+}
+
+/// Where `node` is in its window, in logical pixels, and whether any
+/// of it is in view. What has not been laid out is taken to be.
+fn place(node: &EntityRef) -> (Rect, bool) {
+    let (Some(computed), Some(transform)) =
+        (node.get::<ComputedNode>(), node.get::<UiGlobalTransform>())
+    else {
+        return (Rect::default(), true);
+    };
+    let scale = computed.inverse_scale_factor();
+    let centre = transform.affine().translation;
+    let size = computed.size();
+    let rect = Rect::from_center_size(centre * scale, size * scale);
+    let is_in_view = match node.get::<CalculatedClip>() {
+        None => true,
+        Some(clip) => match clip.rects() {
+            None => false,
+            Some(clips) => clips.iter().all(|clip| {
+                let centre =
+                    clip.world_to_clip_local.transform_point2(centre);
+                let own = Rect::from_center_size(centre, size);
+                let shown = own.intersect(clip.rect).size();
+                size == Vec2::ZERO || shown.min_element() > 0.0
+            }),
+        },
+    };
+    (rect, is_in_view)
+}
+
+/// The node AccessKit knows as `id`.
+pub(super) fn entity_of(id: NodeId) -> Option<Entity> {
+    Entity::try_from_bits(id.0)
+}

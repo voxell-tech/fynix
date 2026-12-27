@@ -5,6 +5,7 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui::{AlignItems, Display, FlexDirection, percent};
 
+use crate::accessibility::{Action, Role, describe, on_action};
 use crate::interact::InteractExt;
 use crate::prop::component;
 use crate::tokens::{
@@ -58,6 +59,45 @@ fn toggle(world: &mut World, root: Entity) {
     }
 }
 
+/// Describes the `chevron` of the foldable at `root`, called what its
+/// `header` says, and has it show and fold the body.
+fn describe_chevron<T: 'static>(
+    cx: &mut Cx<'_, Bevy, T>,
+    root: Entity,
+    chevron: Entity,
+    header: Entity,
+) {
+    describe(cx.world, chevron, |described| {
+        described.set_role(Role::DisclosureTriangle);
+        described
+            .push_labelled_by(accesskit::NodeId(header.to_bits()));
+    });
+    cx.effect(
+        chevron,
+        component::<Open, _>(root, |open| open.is_some()).into(),
+        |world, chevron, &is_open| {
+            describe(world, chevron, |described| {
+                described.set_expanded(is_open);
+            });
+        },
+    );
+    for (action, opens) in
+        [(Action::Expand, true), (Action::Collapse, false)]
+    {
+        on_action(
+            cx.world,
+            chevron,
+            action,
+            Box::new(move |world, _, _| {
+                if world.get::<Open>(root).is_some() != opens {
+                    toggle(world, root);
+                }
+                Ok(())
+            }),
+        );
+    }
+}
+
 impl<T, H, B> View<Bevy, T> for Foldable<H, B>
 where
     T: TextTokens
@@ -91,9 +131,11 @@ where
             )
             .rules(tint)
             .on_activate(move |world| toggle(world, root));
-            cx.build(
-                row((chevron, self.header)).align(AlignItems::Center),
-            );
+            let head = cx.build(row(()).align(AlignItems::Center));
+            let (chevron, header) = cx.under(head, |cx| {
+                (cx.build(chevron), self.header.build(cx))
+            });
+            describe_chevron(cx, root, chevron, header);
             // Hidden, and out of the layout, while the root is shut.
             let body = cx.build(
                 frame()

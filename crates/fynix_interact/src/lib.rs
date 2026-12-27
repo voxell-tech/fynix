@@ -28,7 +28,8 @@ pub trait Interactive: Backend + Sized {
         action: Action<Self>,
     );
 
-    /// Tells assistive technology what `node` is.
+    /// Tells assistive technology what `node` is. A part of
+    /// `semantics` left out stays as it was.
     fn describe(
         world: &mut Self::World,
         node: Self::Node,
@@ -41,9 +42,9 @@ pub type Action<B> =
     Box<dyn Fn(&mut <B as Backend>::World) + Send + Sync>;
 
 /// What a node is to assistive technology.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Semantics {
-    pub role: Role,
+    pub role: Option<Role>,
     /// What it is called, when its role and content do not say.
     pub label: Option<String>,
 }
@@ -55,21 +56,37 @@ pub enum Role {
     Button,
     CheckBox,
     RadioButton,
+    /// A set of [`RadioButton`](Self::RadioButton)s, one of them on.
+    RadioGroup,
     Switch,
     Slider,
+    /// A field for a number.
+    SpinButton,
     TextInput,
     ComboBox,
     Label,
+    Heading,
     Image,
     List,
     ListItem,
+    Tree,
+    TreeItem,
+    Table,
+    Row,
+    Cell,
     Menu,
     MenuItem,
     TabList,
     Tab,
     TabPanel,
+    Toolbar,
+    /// What shows and hides what is under it.
+    DisclosureTriangle,
     Dialog,
     Tooltip,
+    /// A text that says how things are.
+    Status,
+    ProgressIndicator,
     Group,
 }
 
@@ -80,21 +97,33 @@ impl From<Role> for accesskit::Role {
             Role::Button => Self::Button,
             Role::CheckBox => Self::CheckBox,
             Role::RadioButton => Self::RadioButton,
+            Role::RadioGroup => Self::RadioGroup,
             Role::Switch => Self::Switch,
             Role::Slider => Self::Slider,
+            Role::SpinButton => Self::SpinButton,
             Role::TextInput => Self::TextInput,
             Role::ComboBox => Self::ComboBox,
             Role::Label => Self::Label,
+            Role::Heading => Self::Heading,
             Role::Image => Self::Image,
             Role::List => Self::List,
             Role::ListItem => Self::ListItem,
+            Role::Tree => Self::Tree,
+            Role::TreeItem => Self::TreeItem,
+            Role::Table => Self::Table,
+            Role::Row => Self::Row,
+            Role::Cell => Self::Cell,
             Role::Menu => Self::Menu,
             Role::MenuItem => Self::MenuItem,
             Role::TabList => Self::TabList,
             Role::Tab => Self::Tab,
             Role::TabPanel => Self::TabPanel,
+            Role::Toolbar => Self::Toolbar,
+            Role::DisclosureTriangle => Self::DisclosureTriangle,
             Role::Dialog => Self::Dialog,
             Role::Tooltip => Self::Tooltip,
+            Role::Status => Self::Status,
+            Role::ProgressIndicator => Self::ProgressIndicator,
             Role::Group => Self::Group,
         }
     }
@@ -202,7 +231,10 @@ pub trait InteractExt<B: Interactive, T>: View<B, T> + Sized {
     fn accessible(self, role: Role) -> Described<Self, T> {
         Described {
             view: self,
-            semantics: Semantics { role, label: None },
+            semantics: Semantics {
+                role: Some(role),
+                label: None,
+            },
             theme: PhantomData,
         }
     }
@@ -217,7 +249,7 @@ pub trait InteractExt<B: Interactive, T>: View<B, T> + Sized {
         Described {
             view: self,
             semantics: Semantics {
-                role,
+                role: Some(role),
                 label: Some(label.into()),
             },
             theme: PhantomData,

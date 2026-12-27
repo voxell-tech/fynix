@@ -24,6 +24,9 @@ use bevy::ui_widgets::{
     MenuAction, MenuButton, MenuEvent, MenuFocusState,
 };
 
+use crate::accessibility::{
+    AccessibleExt, Action, Role, describe, on_action, requested_text,
+};
 use crate::interact::InteractExt;
 use crate::modifier::ModifierExt;
 use crate::prop::{Binding, Prop, component, each};
@@ -141,6 +144,81 @@ pub(crate) enum ListWidth {
     /// As wide as the button that opens it.
     Button,
     Fixed(f32),
+}
+
+/// Describes the `button` that opens the list at `root` as a `role`,
+/// with whether the list is open, and has it open and close it.
+pub(crate) fn describe_opener<T: 'static>(
+    cx: &mut Cx<'_, Bevy, T>,
+    root: Entity,
+    button: Entity,
+    role: Role,
+) {
+    describe(cx.world, button, |described| {
+        described.set_role(role);
+        described.set_has_popup(accesskit::HasPopup::Menu);
+    });
+    cx.effect(
+        button,
+        component::<Open, _>(root, |open| open.is_some()).into(),
+        |world, button, &is_open| {
+            describe(world, button, |described| {
+                described.set_expanded(is_open);
+            });
+        },
+    );
+    for (action, event) in [
+        (Action::Expand, MenuAction::Open(NavAction::First)),
+        (Action::Collapse, MenuAction::CloseAll),
+    ] {
+        on_action(
+            cx.world,
+            button,
+            action,
+            Box::new(move |world, button, _| {
+                world.trigger(MenuEvent {
+                    source: button,
+                    action: event,
+                });
+                Ok(())
+            }),
+        );
+    }
+}
+
+/// Has the `button` of the dropdown at `root` choose the option a
+/// request for a new value names.
+fn answer_choice(
+    world: &mut World,
+    root: Entity,
+    button: Entity,
+    options: Vec<String>,
+) {
+    on_action(
+        world,
+        button,
+        Action::SetValue,
+        Box::new(move |world, _, data| {
+            let text = requested_text(data)?;
+            let wanted = text.trim().to_lowercase();
+            let at = options
+                .iter()
+                .position(|option| *option == text)
+                .or_else(|| {
+                    options.iter().position(|option| {
+                        option.trim().to_lowercase() == wanted
+                    })
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "{text:?} is not one of its options, which \
+                         are {options:?}"
+                    )
+                })?;
+            choose(world, root, at);
+            Ok(())
+        }),
+    );
 }
 
 /// Closes the list of the button at `root`.
@@ -270,6 +348,7 @@ where
                     .unwrap_or_else(|| placeholder.clone())
             })
         };
+        let choices = options.clone();
         let rows = move |_: &World| {
             options
                 .iter()
@@ -331,6 +410,8 @@ where
                 corners(LIST_GAP),
                 rows,
             ));
+            describe_opener(cx, root, button, Role::ComboBox);
+            answer_choice(cx.world, root, button, choices);
             button
         });
         cx.world
@@ -523,6 +604,8 @@ where
                     MenuEntry::Noted(text, note) => {
                         let at = next_index;
                         next_index += 1;
+                        let (name, keys) =
+                            (text.clone(), note.clone());
                         menu_item(
                             row((
                                 label(text).wrap(false).grown(1.0),
@@ -535,6 +618,10 @@ where
                         )
                         .on_activate(move |world| {
                             choose(world, root, at);
+                        })
+                        .describing(move |described| {
+                            described.set_label(name);
+                            described.set_keyboard_shortcut(keys);
                         })
                         .boxed()
                     }
@@ -568,6 +655,7 @@ where
                 corners(LIST_GAP),
                 rows,
             ));
+            describe_opener(cx, root, button, Role::Button);
             button
         });
         cx.world

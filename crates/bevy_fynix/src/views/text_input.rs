@@ -30,6 +30,7 @@ use fynix::element;
 use super::history::{self, Change, Direction, History};
 use super::label::PatchTextSize;
 use crate::Bevy;
+use crate::accessibility::{Role, describe};
 use crate::cursor::EntityCursor;
 use crate::patch::{
     Paint, PatchForeground, PatchOpacity, PatchScale, patch,
@@ -243,6 +244,9 @@ fn prepare(world: &mut World, node: Entity) {
         .observe(focus_gained)
         .observe(focus_lost)
         .observe(key);
+    describe(world, node, |described| {
+        described.set_role(Role::TextInput);
+    });
 }
 
 patch!(PatchEntryText, String, |entity, v| {

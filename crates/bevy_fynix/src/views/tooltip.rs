@@ -17,6 +17,7 @@ use bevy::ui_widgets::popover::{
 };
 use fynix::Condition;
 
+use crate::accessibility::{AccessibleExt, Role};
 use crate::prop::component;
 use crate::state::{Hovered, State};
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
@@ -185,7 +186,10 @@ where
                     cx.defaults(menu_surface);
                 })
                 .appear::<T>(hidden)
-                .transition(T::interact),
+                .transition(T::interact)
+                .describing(|described| {
+                    described.set_role(Role::Tooltip);
+                }),
         )
     })
 }

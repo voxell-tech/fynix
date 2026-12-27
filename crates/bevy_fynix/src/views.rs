@@ -43,7 +43,8 @@ pub use dropdown::{
     Dropdown, MenuEntry, MenuTitle, dropdown, menu_button,
 };
 pub(crate) use dropdown::{
-    ListWidth, Parts, close, list, on_menu_event as toggle_dropdown,
+    ListWidth, Parts, close, describe_opener, list,
+    on_menu_event as toggle_dropdown,
 };
 pub use field::{TextField, text_field};
 pub use field_row::{AnimatedField, FieldRow, HasAction, field_row};

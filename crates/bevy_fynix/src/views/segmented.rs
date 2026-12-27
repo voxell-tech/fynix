@@ -7,7 +7,8 @@ use bevy::ecs::hierarchy::Children;
 use bevy::ecs::world::World;
 use bevy::ui::{Overflow, UiRect, percent, px};
 
-use crate::interact::InteractExt;
+use crate::accessibility::{Role, Toggled, describe};
+use crate::interact::{InteractExt, Role as AnyRole};
 use crate::prop::{Binding, Prop, Write};
 use crate::style::style;
 use crate::tokens::{
@@ -145,6 +146,9 @@ where
             });
             let chosen = self.active.get(cx.world);
             let root = cx.build(self.frame);
+            describe(cx.world, root, |described| {
+                described.set_role(Role::RadioGroup);
+            });
             cx.world.entity_mut(root).insert(SelectHandler {
                 on_select: self.on_select,
             });
@@ -154,6 +158,7 @@ where
                 {
                     let segment = button(label(text))
                         .rules(segment_look)
+                        .accessible(AnyRole::RadioButton)
                         .on_activate(move |world| {
                             select(world, root, index);
                         });
@@ -182,6 +187,9 @@ fn set_active(world: &mut World, root: Entity, &active: &usize) {
         return;
     };
     for (index, segment) in segments.into_iter().enumerate() {
+        describe(world, segment, |described| {
+            described.set_toggled(Toggled::from(index == active));
+        });
         let Ok(mut entity) = world.get_entity_mut(segment) else {
             continue;
         };

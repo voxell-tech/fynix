@@ -34,6 +34,7 @@ use bevy::ui_widgets::{
 use bevy::window::SystemCursorIcon;
 use motiongfx_interp::ease;
 
+use crate::accessibility::{Action, Role, describe, on_action};
 use crate::cursor::EntityCursor;
 use crate::prop::{Signal, component, each};
 use crate::shortcut::{MENU, Scope};
@@ -227,6 +228,7 @@ where
             cx.world
                 .entity_mut(node)
                 .insert(EntityCursor(SystemCursorIcon::Pointer));
+            describe_submenu(cx, node);
             cx.under(node, |cx| {
                 cx.build(self.content);
                 cx.build(row(()).grow(1.0));
@@ -295,6 +297,45 @@ where
             });
             node
         })
+    }
+}
+
+/// Describes the row `node` of a submenu, which is open while the
+/// pointer is on it, and has it open and close without a pointer.
+fn describe_submenu<T: 'static>(
+    cx: &mut Cx<'_, Bevy, T>,
+    node: Entity,
+) {
+    describe(cx.world, node, |described| {
+        described.set_role(Role::MenuItem);
+        described.set_has_popup(accesskit::HasPopup::Menu);
+    });
+    cx.effect(
+        node,
+        component::<Hovered, _>(node, |on| on.is_some()).into(),
+        |world, node, &is_open| {
+            describe(world, node, |described| {
+                described.set_expanded(is_open);
+            });
+        },
+    );
+    for (action, opens) in
+        [(Action::Expand, true), (Action::Collapse, false)]
+    {
+        on_action(
+            cx.world,
+            node,
+            action,
+            Box::new(move |world, node, _| {
+                let mut row = world.entity_mut(node);
+                if opens {
+                    row.insert(Hovered);
+                } else {
+                    row.remove::<Hovered>();
+                }
+                Ok(())
+            }),
+        );
     }
 }
 

@@ -1,0 +1,376 @@
+//! The interface as whoever does not look at it reads and uses it.
+
+use bevy::a11y::{AccessibilityNode, AccessibilityRequested};
+use bevy::app::App;
+use bevy::asset::Handle;
+use bevy::ecs::entity::Entity;
+use bevy::ecs::resource::Resource;
+use bevy::math::Rect;
+use bevy::ui::px;
+use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
+use lenz::Lenz;
+
+use super::Plain;
+use super::layout::laid_out;
+use crate::accessibility::{
+    AccessibleExt, Action, ActionData, Refused, Role, changes, find,
+    outline, perform, read,
+};
+use crate::interact::InteractExt;
+use crate::views::{
+    FrameProps, button, checkbox, column, dropdown, field_row,
+    foldable, frame, label, menu_button, number_field, popup, row,
+    scroll, segmented, slider, text_field,
+};
+use crate::{View, ViewExt, bind_resource, mount, resource};
+
+#[derive(Resource, Lenz, Default)]
+struct Torch {
+    name: String,
+    is_lit: bool,
+    range: f32,
+    height: f64,
+    wood: usize,
+    mode: usize,
+    burnt: u32,
+}
+
+fn app() -> App {
+    let mut app = laid_out();
+    app.add_plugins((ButtonPlugin, CheckboxPlugin, MenuPlugin))
+        .insert_resource(Torch {
+            name: "Wall torch".into(),
+            range: 0.5,
+            height: 1.5,
+            wood: 1,
+            ..Torch::default()
+        });
+    app
+}
+
+fn form() -> impl View<crate::Bevy, Plain> {
+    column((
+        label(resource::<Torch, _>(|torch| {
+            format!("Burnt {}", torch.burnt)
+        })),
+        row((
+            field_row(
+                label("Name"),
+                text_field(bind_resource(Torch::cursor().name())),
+            ),
+            field_row(
+                label("Lit"),
+                checkbox(bind_resource(Torch::cursor().is_lit())),
+            ),
+            slider(bind_resource(Torch::cursor().range()))
+                .named("Range".to_string()),
+        )),
+        foldable(
+            label("Place"),
+            field_row(
+                label("Position"),
+                row((
+                    number_field(bind_resource(
+                        Torch::cursor().height(),
+                    ))
+                    .range(0.0, 10.0)
+                    .named("x".to_string()),
+                    number_field(bind_resource(
+                        Torch::cursor().height(),
+                    ))
+                    .named("y".to_string()),
+                )),
+            ),
+        ),
+        dropdown(
+            ["Oak", "Pine", "Birch"],
+            bind_resource(Torch::cursor().wood()),
+            Handle::default(),
+        )
+        .named("Wood".to_string()),
+        segmented(
+            ["Move", "Turn"],
+            bind_resource(Torch::cursor().mode()),
+        ),
+        button(label("Burn")).on_activate(|world| {
+            world.resource_mut::<Torch>().burnt += 1;
+        }),
+    ))
+}
+
+/// The outline of what is shown, without the refs.
+fn shown(app: &mut App) -> String {
+    let text = outline(&read(app.world_mut()));
+    text.lines()
+        .map(|line| match line.split_once(" [ref=") {
+            Some((start, rest)) => {
+                let end = rest.split_once(']').expect("a ref").1;
+                format!("{start}{end}\n")
+            }
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+fn act(
+    app: &mut App,
+    control: &str,
+    action: Action,
+    data: Option<ActionData>,
+) -> Result<(), String> {
+    let found = find(app.world_mut(), control)
+        .map_err(|why| why.to_string())?;
+    perform(app.world_mut(), found.node, action, data)
+        .map_err(|why| why.to_string())?;
+    app.update();
+    app.update();
+    Ok(())
+}
+
+fn text(value: &str) -> Option<ActionData> {
+    Some(ActionData::Value(value.into()))
+}
+
+#[test]
+fn an_interface_is_read_as_what_it_is_called_and_set_to() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    app.update();
+    assert_eq!(
+        shown(&mut app),
+        "\
+- text: Burnt 0
+- textbox \"Name\": Wall torch
+- checkbox \"Lit\"
+- slider \"Range\": 0.5
+- disclosure \"Place\" [expanded]
+- group \"Position\":
+  - spinbutton \"x\": 1.5
+  - spinbutton \"y\": 1.5
+- combobox \"Wood\" [collapsed]: Pine
+- radiogroup:
+  - radio \"Move\" [checked]
+  - radio \"Turn\"
+- button \"Burn\"
+"
+    );
+}
+
+#[test]
+fn a_control_is_used_by_what_it_is_called() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    app.update();
+    let app = &mut app;
+
+    act(app, "Name", Action::SetValue, text("Brazier")).unwrap();
+    act(app, "Lit", Action::Click, None).unwrap();
+    act(app, "Range", Action::SetValue, text("0.25")).unwrap();
+    act(app, "Range", Action::Increment, None).unwrap();
+    act(app, "Position > x", Action::SetValue, text("4")).unwrap();
+    act(app, "Wood", Action::SetValue, text("birch")).unwrap();
+    act(app, "radio \"Turn\"", Action::Click, None).unwrap();
+    act(app, "burn", Action::Click, None).unwrap();
+
+    let torch = app.world().resource::<Torch>();
+    assert_eq!(torch.name, "Brazier");
+    assert!(torch.is_lit);
+    assert!((torch.range - 0.3).abs() < 1e-6);
+    assert_eq!(torch.height, 4.0);
+    assert_eq!((torch.wood, torch.mode, torch.burnt), (2, 1, 1));
+
+    let before = shown(app);
+    act(app, "Place", Action::Collapse, None).unwrap();
+    assert_eq!(
+        changes(&before, &shown(app)),
+        "\
+- disclosure \"Place\" [expanded]
+- group \"Position\":
+- spinbutton \"x\": 4
+- spinbutton \"y\": 4
++ disclosure \"Place\" [collapsed]
+"
+    );
+}
+
+#[test]
+fn what_cannot_be_done_says_what_can() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    app.update();
+    let app = &mut app;
+
+    let refused = |app: &mut App, control: &str, action, data| {
+        let why = act(app, control, action, data).unwrap_err();
+        why.split_once(" [ref=").map_or(
+            why.clone(),
+            |(start, rest)| {
+                let end = rest.split_once(']').unwrap().1;
+                format!("{start}{end}")
+            },
+        )
+    };
+    assert_eq!(
+        refused(app, "Wood", Action::SetValue, text("Elm")),
+        "combobox \"Wood\" [collapsed]: \"Elm\" is not one of its \
+         options, which are [\"Oak\", \"Pine\", \"Birch\"]"
+    );
+    assert_eq!(
+        refused(app, "Position > x", Action::SetValue, text("11")),
+        "spinbutton \"x\": 11 is not from 0 to 10"
+    );
+    assert_eq!(
+        refused(app, "Burn", Action::SetValue, text("1")),
+        "button \"Burn\" does not answer SetValue, but Click"
+    );
+    assert!(
+        refused(app, "Bur", Action::Click, None)
+            .starts_with("nothing is called \"Bur\". There is ")
+    );
+}
+
+#[test]
+fn of_controls_called_the_same_it_says_where_each_is() {
+    let mut app = app();
+    let card = |name: &str| {
+        row((label("a"), button(label("Remove"))))
+            .accessible(crate::interact::Role::Group)
+            .named(name.to_string())
+    };
+    mount::<Plain>(
+        app.world_mut(),
+        column((card("Torch"), card("Crate"))),
+    );
+    app.update();
+
+    let why = find(app.world_mut(), "Remove").unwrap_err();
+    let why = why.to_string();
+    assert!(why.starts_with("2 are called \"Remove\""), "{why}");
+    assert!(why.contains("in \"Torch\", button"), "{why}");
+    let of_crate = find(app.world_mut(), "Crate > Remove").unwrap();
+    let by_ref =
+        find(app.world_mut(), of_crate.node.to_string().as_str());
+    assert_eq!(by_ref.unwrap().node, of_crate.node);
+}
+
+#[test]
+fn what_is_behind_a_dialog_waits_for_it() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    let open = mount::<Plain>(
+        app.world_mut(),
+        popup(
+            Rect::default(),
+            (button(label("Close")).on_activate(|_| {}),),
+        ),
+    );
+    app.update();
+
+    let burn = find(app.world_mut(), "Burn").unwrap().node;
+    let refused = perform(app.world_mut(), burn, Action::Click, None);
+    assert!(matches!(refused, Err(Refused::Behind { .. })));
+    act(&mut app, "Close", Action::Click, None).unwrap();
+    perform(app.world_mut(), open, Action::Collapse, None).unwrap();
+    perform(app.world_mut(), burn, Action::Click, None).unwrap();
+}
+
+#[test]
+fn a_menu_is_opened_and_its_rows_are_there() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        menu_button("File", ["New", "Open"], |world, chosen| {
+            world.resource_mut::<Torch>().wood = chosen + 10;
+        }),
+    );
+    app.update();
+    act(&mut app, "File", Action::Expand, None).unwrap();
+    assert_eq!(
+        shown(&mut app),
+        "\
+- button \"File\" [expanded]
+- menu:
+  - menuitem \"New\" [focused]
+  - menuitem \"Open\"
+"
+    );
+    act(&mut app, "Open", Action::Click, None).unwrap();
+    assert_eq!(app.world().resource::<Torch>().wood, 11);
+    assert_eq!(shown(&mut app), "- button \"File\" [collapsed]\n");
+}
+
+#[test]
+fn what_is_scrolled_out_says_so_until_it_is_scrolled_to() {
+    let mut app = app();
+    let rows = (0..10)
+        .map(|at| {
+            button(frame().height(px(50.0)).width(px(50.0)))
+                .shrink(0.0)
+                .on_activate(|_| {})
+                .named(format!("Row {at}"))
+                .boxed()
+        })
+        .collect::<Vec<_>>();
+    mount::<Plain>(
+        app.world_mut(),
+        scroll(rows).height(px(100.0)).gap(0.0),
+    );
+    app.update();
+    let is_in_view = |app: &mut App, name: &str| {
+        find(app.world_mut(), name).unwrap().is_in_view
+    };
+    assert!(is_in_view(&mut app, "Row 0"));
+    assert!(!is_in_view(&mut app, "Row 7"));
+
+    act(&mut app, "Row 7", Action::ScrollIntoView, None).unwrap();
+    assert!(is_in_view(&mut app, "Row 7"));
+    assert!(is_in_view(&mut app, "Row 6"));
+    assert!(!is_in_view(&mut app, "Row 0"));
+    act(&mut app, "Row 1", Action::ScrollIntoView, None).unwrap();
+    assert!(is_in_view(&mut app, "Row 1"));
+    assert!(!is_in_view(&mut app, "Row 7"));
+}
+
+/// The label and the value assistive technology reads on `node`.
+fn published(
+    app: &App,
+    node: Entity,
+) -> (Option<String>, Option<String>) {
+    app.world().get::<AccessibilityNode>(node).map_or(
+        (None, None),
+        |described| {
+            (
+                described.label().map(str::to_string),
+                described.value().map(str::to_string),
+            )
+        },
+    )
+}
+
+#[test]
+fn a_screen_reader_is_told_the_names_and_the_texts() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    app.update();
+    let burn = find(app.world_mut(), "Burn").unwrap().node;
+    let wood = find(app.world_mut(), "Wood").unwrap().node;
+    let burnt = find(app.world_mut(), "Burnt 0").unwrap().node;
+    assert_eq!(published(&app, burn), (None, None));
+
+    app.world().resource::<AccessibilityRequested>().set(true);
+    app.update();
+    let some = |text: &str| Some(text.to_string());
+    assert_eq!(published(&app, burn), (some("Burn"), None));
+    assert_eq!(published(&app, wood), (some("Wood"), some("Pine")));
+    assert_eq!(published(&app, burnt), (None, some("Burnt 0")));
+
+    // What it was told is not taken for what a control was given.
+    app.world_mut().resource_mut::<Torch>().wood = 0;
+    for _ in 0..30 {
+        app.update();
+    }
+    assert_eq!(published(&app, wood), (some("Wood"), some("Oak")));
+    let found = find(app.world_mut(), "Wood").unwrap();
+    assert_eq!(found.role, Role::ComboBox);
+    assert_eq!(found.value, some("Oak"));
+}

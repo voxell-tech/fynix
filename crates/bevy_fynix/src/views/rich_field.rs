@@ -56,6 +56,9 @@ use super::label::label;
 use super::overlay::{DrawnLayout, sync_drawn_layout};
 use super::rich::{Span, rich};
 use super::text_input::call;
+use crate::accessibility::{
+    Action, Role, describe, on_action, requested_text,
+};
 use crate::cursor::EntityCursor;
 use crate::prop::{Prop, component};
 use crate::scroll::ScrollGoal;
@@ -561,7 +564,7 @@ where
                     field.is_some_and(RichField::shows_placeholder)
                 })
                 .map(|blank| if blank { 1.0 } else { 0.0 });
-            cx.under(body, |cx| {
+            let placeholder = cx.under(body, |cx| {
                 let holder = cx.build(
                     frame().position(PositionType::Absolute).inset(
                         UiRect {
@@ -577,7 +580,7 @@ where
                             .tone(Tone::Faint)
                             .opacity(placeholder_opacity),
                     )
-                });
+                })
             });
             let caret = paint::spawn_caret(cx.world, body);
             let shapes = paint::spawn_shapes(cx.world, body);
@@ -608,9 +611,38 @@ where
             if let Some(lines) = self.max_lines {
                 entity.insert(MaxLines(lines));
             }
+            make_accessible(cx.world, root, placeholder);
             root
         })
     }
+}
+
+/// Describes the field at `root`, called what its `placeholder` says,
+/// and has it answer a new text.
+fn make_accessible(
+    world: &mut World,
+    root: Entity,
+    placeholder: Entity,
+) {
+    describe(world, root, |described| {
+        described.set_role(Role::MultilineTextInput);
+        described.push_labelled_by(accesskit::NodeId(
+            placeholder.to_bits(),
+        ));
+    });
+    on_action(
+        world,
+        root,
+        Action::SetValue,
+        Box::new(|world, root, data| {
+            let text = requested_text(data)?;
+            if let Some(mut field) = world.get_mut::<RichField>(root)
+            {
+                field.set_content([Piece::Text(text)]);
+            }
+            Ok(())
+        }),
+    );
 }
 
 /// Runs the handler of each field whose content changed.

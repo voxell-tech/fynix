@@ -13,8 +13,9 @@ use bevy::window::SystemCursorIcon;
 
 use super::frame::{Frame, FrameProps};
 use super::text_input::{
-    TextCommit, TextInput, focus, refresh_display,
+    TextCommit, TextInput, call, focus, refresh_display,
 };
+use crate::accessibility::{Action, on_action, requested_text};
 use crate::cursor::EntityCursor;
 use crate::prop::Binding;
 use crate::state::{Focused, Hovered, State};
@@ -135,6 +136,18 @@ where
         let (root, input) =
             build_field(cx, self.frame, self.input, VISIBLE_WIDTH);
         cx.world.entity_mut(input).insert(self.commit);
+        on_action(
+            cx.world,
+            input,
+            Action::SetValue,
+            Box::new(|world, input, data| {
+                let text = requested_text(data)?;
+                call::<TextCommit>(world, input, |commit, world| {
+                    (commit.0)(world, text);
+                });
+                Ok(())
+            }),
+        );
         // A press on the frame outside the text focuses it too.
         cx.world
             .entity_mut(root)

@@ -190,6 +190,54 @@ mod tests {
         app_with(None)
     }
 
+    #[test]
+    fn its_tabs_are_read_and_closed_by_name() {
+        use crate::accessibility::{
+            Action, changes, find, outline, perform, read,
+        };
+        let (mut app, ..) = app();
+        let without_refs = |app: &mut App| {
+            outline(&read(app.world_mut()))
+                .lines()
+                .map(|line| {
+                    let end = line.ends_with(':');
+                    match line.split_once(" [ref=") {
+                        Some((start, _)) if end => {
+                            format!("{start}:\n")
+                        }
+                        Some((start, _)) => format!("{start}\n"),
+                        None => format!("{line}\n"),
+                    }
+                })
+                .collect::<String>()
+        };
+        let before = without_refs(&mut app);
+        assert!(
+            before.starts_with(
+                "\
+- tablist:
+  - tab \"One\" [selected]:
+    - button \"Close\"
+  - tab \"Two\":
+    - button \"Close\"
+- button \"Add a tab\" [collapsed]
+- tabpanel \"One\": one body
+"
+            ),
+            "{before}"
+        );
+        let close = find(app.world_mut(), "tab \"One\" > Close");
+        let close = close.unwrap().node;
+        perform(app.world_mut(), close, Action::Click, None).unwrap();
+        app.update();
+        let after = without_refs(&mut app);
+        assert!(
+            changes(&before, &after)
+                .contains("+ tab \"Two\" [selected]"),
+            "{after}"
+        );
+    }
+
     /// [`app`], with the app's `icons` inserted before the dock is
     /// built.
     fn app_with(icons: Option<DockIcons>) -> (App, NodeId, NodeId) {

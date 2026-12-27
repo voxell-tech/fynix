@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod accessibility;
 pub mod backend;
 pub mod cursor;
 pub mod dock;
@@ -25,6 +26,7 @@ mod tests;
 
 use core::marker::PhantomData;
 
+pub use accessibility::{Accessible, AccessibleExt, Locator};
 pub use backend::{Bevy, Unmounted};
 use bevy::app::{App, Plugin, PostUpdate, Update};
 use bevy::camera::visibility::VisibilitySystems;
@@ -118,6 +120,7 @@ impl Plugin for CorePlugin {
             app.add_plugins(CursorPlugin);
         }
         app.add_plugins((
+            accessibility::plugin,
             icons::plugin,
             shortcut::plugin,
             scroll::plugin,
