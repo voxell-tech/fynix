@@ -24,7 +24,9 @@ mod perform;
 mod publish;
 mod tree;
 
-pub use accesskit::{Action, ActionData, Role, Toggled};
+pub use accesskit::{
+    self, Action, ActionData, Role, Toggled,
+};
 use bevy::a11y::AccessibilityNode;
 use bevy::app::{App, PostUpdate};
 use bevy::ecs::component::Component;
@@ -90,6 +92,18 @@ pub fn describe(
     let mut described = accesskit::Node::new(Role::GenericContainer);
     edit(&mut described);
     entity.insert(AccessibilityNode(described));
+}
+
+/// Calls `node` what the texts at `label` say. One that is nothing
+/// else becomes the group of what is in it.
+pub fn label_with(world: &mut World, node: Entity, label: Entity) {
+    describe(world, node, |described| {
+        if described.role() == Role::GenericContainer {
+            described.set_role(Role::Group);
+        }
+        described
+            .push_labelled_by(accesskit::NodeId(label.to_bits()));
+    });
 }
 
 /// Runs `handler` when `action` is requested of `node`, instead of
@@ -160,6 +174,44 @@ pub fn requested_number(
     }
 }
 
+/// Whether `data` asks for on or off, for a handler of
+/// [`Action::SetValue`].
+pub fn requested_state(
+    data: Option<&ActionData>,
+) -> Result<bool, String> {
+    let text = requested_text(data)?;
+    match text.trim().to_lowercase().as_str() {
+        "true" | "on" | "1" => Ok(true),
+        "false" | "off" | "0" => Ok(false),
+        _ => Err(format!("{text:?} is neither true nor false")),
+    }
+}
+
+/// The index in `options` of the one `data` asks for, for a handler
+/// of [`Action::SetValue`]. It matches as it is written, or else in
+/// any case.
+pub fn requested_option(
+    data: Option<&ActionData>,
+    options: &[String],
+) -> Result<usize, String> {
+    let text = requested_text(data)?;
+    let wanted = text.trim().to_lowercase();
+    options
+        .iter()
+        .position(|option| *option == text)
+        .or_else(|| {
+            options.iter().position(|option| {
+                option.trim().to_lowercase() == wanted
+            })
+        })
+        .ok_or_else(|| {
+            format!(
+                "{text:?} is not one of its options, which are \
+                 {options:?}"
+            )
+        })
+}
+
 /// A view whose root node has a name.
 pub struct Named<V> {
     view: V,
@@ -171,6 +223,13 @@ pub struct Answering<V> {
     view: V,
     action: Action,
     handler: ActionHandler,
+}
+
+/// A view whose root node's description follows a value.
+pub struct Following<V, P, F> {
+    view: V,
+    value: Prop<P>,
+    edit: F,
 }
 
 /// A view whose root node's description is edited.
@@ -215,6 +274,25 @@ where
     }
 }
 
+impl<T, V, P, F> View<Bevy, T> for Following<V, P, F>
+where
+    T: 'static,
+    V: View<Bevy, T>,
+    P: Clone + PartialEq + Send + Sync + 'static,
+    F: Fn(&mut accesskit::Node, &P) + Send + Sync + 'static,
+{
+    fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
+        let node = self.view.build(cx);
+        let edit = self.edit;
+        cx.effect(node, self.value, move |world, node, value: &P| {
+            describe(world, node, |described| {
+                edit(described, value);
+            });
+        });
+        node
+    }
+}
+
 /// What any view can say of itself, and answer.
 pub trait AccessibleExt: Sized {
     /// This view, called `name`: for a control whose content does not
@@ -255,6 +333,24 @@ pub trait AccessibleExt: Sized {
         edit: F,
     ) -> Edited<Self, F> {
         Edited { view: self, edit }
+    }
+
+    /// This view, the description of its root node edited with
+    /// `edit` and each value `value` has: whether what is shown is
+    /// selected, or open.
+    fn describing_as<P, F>(
+        self,
+        value: impl Into<Prop<P>>,
+        edit: F,
+    ) -> Following<Self, P, F>
+    where
+        F: Fn(&mut accesskit::Node, &P) + Send + Sync + 'static,
+    {
+        Following {
+            view: self,
+            value: value.into(),
+            edit,
+        }
     }
 }
 

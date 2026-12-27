@@ -60,6 +60,7 @@ pub(crate) use menu::{
     close_on_escape, close_on_outside_press, despawn_orphans,
     focus_initial_row,
 };
+pub(crate) use number_field::Unit;
 pub use number_field::{Number, NumberField, number_field};
 pub(crate) use popup::plugin as popup_plugin;
 pub use popup::{

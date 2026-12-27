@@ -25,7 +25,8 @@ use bevy::ui_widgets::{
 };
 
 use crate::accessibility::{
-    AccessibleExt, Action, Role, describe, on_action, requested_text,
+    AccessibleExt, Action, Role, describe, on_action,
+    requested_option,
 };
 use crate::interact::InteractExt;
 use crate::modifier::ModifierExt;
@@ -199,22 +200,7 @@ fn answer_choice(
         button,
         Action::SetValue,
         Box::new(move |world, _, data| {
-            let text = requested_text(data)?;
-            let wanted = text.trim().to_lowercase();
-            let at = options
-                .iter()
-                .position(|option| *option == text)
-                .or_else(|| {
-                    options.iter().position(|option| {
-                        option.trim().to_lowercase() == wanted
-                    })
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "{text:?} is not one of its options, which \
-                         are {options:?}"
-                    )
-                })?;
+            let at = requested_option(data, &options)?;
             choose(world, root, at);
             Ok(())
         }),
@@ -442,6 +428,8 @@ fn choose(world: &mut World, root: Entity, at: usize) {
     close(world, root);
 }
 
+const CHECK_MARK: &str = "\u{2713}";
+
 /// One row of a [`menu_button`]'s list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuEntry {
@@ -450,6 +438,9 @@ pub enum MenuEntry {
     /// An [`Item`](Self::Item) with a dim note at its end, as the key
     /// it is bound to.
     Noted(String, String),
+    /// An [`Item`](Self::Item) that is on or off, with a check mark
+    /// at its end while it is on.
+    Checked(String, bool),
     /// A heading over the rows after it. It is not chosen, and does
     /// not count in the index the handler receives.
     Section(String),
@@ -622,6 +613,31 @@ where
                         .describing(move |described| {
                             described.set_label(name);
                             described.set_keyboard_shortcut(keys);
+                        })
+                        .boxed()
+                    }
+                    MenuEntry::Checked(text, is_on) => {
+                        let at = next_index;
+                        next_index += 1;
+                        let name = text.clone();
+                        let mark =
+                            if is_on { CHECK_MARK } else { "" };
+                        menu_item(
+                            row((
+                                label(text).wrap(false).grown(1.0),
+                                label(mark).wrap(false),
+                            ))
+                            .grow(1.0)
+                            .align(AlignItems::Center),
+                        )
+                        .on_activate(move |world| {
+                            choose(world, root, at);
+                        })
+                        .describing(move |described| {
+                            described
+                                .set_role(Role::MenuItemCheckBox);
+                            described.set_label(name);
+                            described.set_toggled(is_on.into());
                         })
                         .boxed()
                     }

@@ -20,7 +20,7 @@ use bevy::ui::{
 use super::ShownOnHover;
 use super::publish::Published;
 use crate::leave::Leaving;
-use crate::views::{RichField, VirtualList};
+use crate::views::{RichField, Unit, VirtualList};
 
 /// A control, a group of them, or a text, as [`read`] returns it.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +31,8 @@ pub struct Accessible {
     /// What it is called: the name it was given, or its text. Empty
     /// when it has neither.
     pub name: String,
+    /// More on what it does, as its tooltip says it.
+    pub description: Option<String>,
     /// What it contains or is set to.
     pub value: Option<String>,
     /// Whether it is on, for what can be.
@@ -77,7 +79,7 @@ pub fn read(world: &mut World) -> Vec<Accessible> {
     for root in roots {
         visit(world, root, true, &mut found);
     }
-    drop_labels(world, &mut found);
+    finish(world, &mut found);
     found
 }
 
@@ -85,13 +87,14 @@ pub fn read(world: &mut World) -> Vec<Accessible> {
 pub fn read_under(world: &World, node: Entity) -> Vec<Accessible> {
     let mut found = Vec::new();
     visit(world, node, true, &mut found);
-    drop_labels(world, &mut found);
+    finish(world, &mut found);
     found
 }
 
 /// Drops each text that is the name of a control beside it, which
-/// says it already.
-fn drop_labels(world: &World, tree: &mut Vec<Accessible>) {
+/// says it already, and has a field that is called nothing called
+/// what its placeholder says.
+fn finish(world: &World, tree: &mut Vec<Accessible>) {
     let labels = tree
         .iter()
         .flat_map(|part| label_nodes(world, part.node))
@@ -100,7 +103,14 @@ fn drop_labels(world: &World, tree: &mut Vec<Accessible>) {
         !part.is_text() || !labels.contains(&part.node)
     });
     for part in tree {
-        drop_labels(world, &mut part.children);
+        if part.name.is_empty()
+            && let Some(described) =
+                world.get::<AccessibilityNode>(part.node)
+            && let Some(placeholder) = described.placeholder()
+        {
+            part.name = placeholder.into();
+        }
+        finish(world, &mut part.children);
     }
 }
 
@@ -163,6 +173,9 @@ pub(super) fn is_out_of_layout(node: &EntityRef) -> bool {
         || node
             .get::<Node>()
             .is_some_and(|node| node.display == Display::None)
+        || node
+            .get::<AccessibilityNode>()
+            .is_some_and(|described| described.is_hidden())
 }
 
 /// Whether `node` is shown, unless that depends on what it is in.
@@ -264,12 +277,6 @@ fn build(
     );
     if is_field {
         children.clear();
-        if name.is_empty() {
-            name = described
-                .placeholder()
-                .map(str::to_string)
-                .unwrap_or_default();
-        }
     }
     children.retain(|child| {
         !child.is_text()
@@ -294,6 +301,18 @@ fn build(
         } else {
             value = non_empty(texts);
         }
+    }
+
+    // A control without words is called what its tooltip says.
+    let mut description = described
+        .description()
+        .and_then(|text| non_empty(text.to_string()))
+        .filter(|text| *text != name);
+    if name.is_empty()
+        && role != Role::Group
+        && let Some(text) = description.take()
+    {
+        name = text;
     }
 
     let actions = actions(world, node, described);
@@ -321,6 +340,7 @@ fn build(
         node: entity,
         role,
         name,
+        description,
         value,
         toggled: described.toggled(),
         selected: described.is_selected(),
@@ -351,6 +371,7 @@ fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
         } else {
             text.clone()
         },
+        description: None,
         value: is_field.then_some(text),
         toggled: None,
         selected: None,
@@ -407,7 +428,12 @@ fn value(
     described: &accesskit::Node,
 ) -> Option<String> {
     if let Some(field) = node.get::<EditableText>() {
-        return Some(field.value().to_string());
+        let mut text = field.value().to_string();
+        if let Some(Unit(unit)) = node.get::<Unit>() {
+            text.push(' ');
+            text.push_str(unit);
+        }
+        return Some(text);
     }
     if let Some(field) = node.get::<RichField>() {
         return Some(field.copy_text());
@@ -458,7 +484,8 @@ fn own_text(world: &World, node: &EntityRef) -> Option<String> {
     non_empty(text)
 }
 
-/// The texts drawn at `node` and under it.
+/// The texts drawn at `node` and under it, or what the control there
+/// is called.
 fn text_under(world: &World, node: Entity) -> String {
     fn collect(tree: Vec<Accessible>, texts: &mut Vec<String>) {
         for part in tree {
@@ -469,8 +496,14 @@ fn text_under(world: &World, node: Entity) -> String {
             }
         }
     }
+    let mut tree = read_under(world, node);
+    if let [only] = &mut tree[..]
+        && !only.name.is_empty()
+    {
+        return core::mem::take(&mut only.name);
+    }
     let mut texts = Vec::new();
-    collect(read_under(world, node), &mut texts);
+    collect(tree, &mut texts);
     texts.join(" ")
 }
 

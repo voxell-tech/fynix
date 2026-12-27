@@ -18,17 +18,18 @@ use bevy::window::SystemCursorIcon;
 
 use super::field::build_field;
 use super::frame::{Frame, FrameProps};
+use super::label::label;
 use super::text_input::{
     Entry, NumberChange, NumberSpec, TextInput, call, focus,
     is_editing, refresh_display,
 };
 use crate::accessibility::{
-    Action, Role, describe, on_action, requested_number,
+    Action, ActionData, Role, describe, on_action, requested_number,
 };
 use crate::cursor::{EntityCursor, OverrideCursor};
 use crate::prop::Binding;
 use crate::tokens::{
-    MotionTokens, SpacingTokens, SurfaceTokens, TextTokens,
+    MotionTokens, SpacingTokens, SurfaceTokens, TextTokens, Tone,
 };
 use crate::{Bevy, Cx, Styled, View};
 
@@ -136,8 +137,13 @@ pub struct NumberField<N: Number = f64> {
     input: TextInput,
     change: NumberChange,
     spec: NumberSpec,
+    unit: String,
     number: PhantomData<fn() -> N>,
 }
+
+/// What the value of the input on its node is measured in.
+#[derive(Component)]
+pub(crate) struct Unit(pub String);
 
 /// A [`NumberField`] showing `value`, and writing the value dragged
 /// or typed.
@@ -154,6 +160,7 @@ pub fn number_field<N: Number>(value: Binding<N>) -> NumberField<N> {
             max: N::MAX,
             integer: N::INTEGER,
         },
+        unit: String::new(),
         number: PhantomData,
     }
 }
@@ -178,6 +185,14 @@ impl<N: Number> NumberField<N> {
     pub fn range(mut self, min: N, max: N) -> Self {
         self.spec.min = min.to_f64();
         self.spec.max = max.to_f64();
+        self
+    }
+}
+
+impl<N: Number> NumberField<N> {
+    /// What the value is measured in, shown dim after it.
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = unit.into();
         self
     }
 }
@@ -258,7 +273,8 @@ fn make_accessible(
         input,
         Action::SetValue,
         Box::new(move |world, input, data| {
-            let value = requested_number(data)?;
+            let bare = without_unit(world, input, data);
+            let value = requested_number(bare.as_ref().or(data))?;
             if value < spec.min || value > spec.max {
                 return Err(format!(
                     "{value} is not from {} to {}",
@@ -296,6 +312,20 @@ fn make_accessible(
             }),
         );
     }
+}
+
+/// `data` without the unit of the number in `input` at its end.
+fn without_unit(
+    world: &World,
+    input: Entity,
+    data: Option<&ActionData>,
+) -> Option<ActionData> {
+    let Some(ActionData::Value(text)) = data else {
+        return None;
+    };
+    let unit = &world.get::<Unit>(input)?.0;
+    let bare = text.trim().strip_suffix(unit.as_str())?;
+    Some(ActionData::Value(bare.trim().into()))
 }
 
 /// Switches to input mode, with the whole value selected to type
@@ -344,6 +374,23 @@ where
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let (root, input) =
             build_field(cx, self.frame, self.input, VISIBLE_WIDTH);
+        if !self.unit.is_empty() {
+            cx.world
+                .entity_mut(input)
+                .insert(Unit(self.unit.clone()));
+            let shown = cx.under(root, |cx| {
+                let size = cx.theme().small_size();
+                cx.build(
+                    label(self.unit)
+                        .tone(Tone::Faint)
+                        .size(size)
+                        .wrap(false),
+                )
+            });
+            cx.world.entity_mut(shown).insert(Pickable::IGNORE);
+            // Said with the value.
+            describe(cx.world, shown, accesskit::Node::set_hidden);
+        }
         let world = &mut *cx.world;
         make_accessible(world, input, self.spec);
         world.entity_mut(input).insert((

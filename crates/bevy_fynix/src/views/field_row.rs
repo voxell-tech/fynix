@@ -4,7 +4,7 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ui::{AlignItems, UiRect, percent, px};
 
-use crate::accessibility::{Role, describe};
+use crate::accessibility::label_with;
 use crate::modifier::ModifierExt;
 use crate::tokens::{SpacingTokens, TextTokens, Tone};
 use crate::views::{BehaviorExt, FrameProps, Label, row};
@@ -70,11 +70,7 @@ where
             cx.build(self.value.grown(1.0));
             label
         });
-        describe(cx.world, row, |described| {
-            described.set_role(Role::Group);
-            described
-                .push_labelled_by(accesskit::NodeId(label.to_bits()));
-        });
+        label_with(cx.world, row, label);
         row
     }
 }

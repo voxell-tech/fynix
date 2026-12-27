@@ -79,6 +79,9 @@ impl fmt::Display for Accessible {
             write!(f, " \"{}\"", self.name.replace('"', "\\\""))?;
         }
         match self.toggled {
+            Some(Toggled::True) if self.role == Role::Button => {
+                f.write_str(" [pressed]")?;
+            }
             Some(Toggled::True) => f.write_str(" [checked]")?,
             Some(Toggled::Mixed) => f.write_str(" [mixed]")?,
             _ => {}
@@ -102,6 +105,9 @@ impl fmt::Display for Accessible {
         }
         if let Some(shortcut) = &self.shortcut {
             write!(f, " [shortcut={shortcut}]")?;
+        }
+        if let Some(description) = &self.description {
+            write!(f, " [description={description:?}]")?;
         }
         if self.is_control() {
             write!(f, " [ref={}]", self.node)?;

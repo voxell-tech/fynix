@@ -5,7 +5,9 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui::{AlignItems, Display, FlexDirection, percent};
 
-use crate::accessibility::{Action, Role, describe, on_action};
+use crate::accessibility::{
+    Action, Role, describe, label_with, on_action,
+};
 use crate::interact::InteractExt;
 use crate::prop::component;
 use crate::tokens::{
@@ -69,9 +71,8 @@ fn describe_chevron<T: 'static>(
 ) {
     describe(cx.world, chevron, |described| {
         described.set_role(Role::DisclosureTriangle);
-        described
-            .push_labelled_by(accesskit::NodeId(header.to_bits()));
     });
+    label_with(cx.world, chevron, header);
     cx.effect(
         chevron,
         component::<Open, _>(root, |open| open.is_some()).into(),

@@ -210,8 +210,10 @@ name lists the ones there are, and a value out of range its range.
 The controls of this crate describe themselves. A control without
 words needs a name, `icon_view.named("Close")`, and a name on a frame
 around one control names the control. A control of your own describes
-itself with `.describing(..)` and answers actions with
-`.answering(Action::SetValue, ..)`.
+itself with `.describing(..)`, or `.describing_as(..)` with a value it
+follows, and answers actions with `.answering(Action::SetValue, ..)`.
+What a press switches, opens or closes needs no answer of its own once
+it says whether it is on or open.
 
 ## Version Matrix
 

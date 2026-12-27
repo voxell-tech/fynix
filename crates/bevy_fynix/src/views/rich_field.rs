@@ -49,7 +49,7 @@ use parley::{Brush, Layout};
 use scroll::{CaretReveal, MaxLines};
 
 use super::atom::{Atom, AtomBox};
-use super::field::defaults;
+use super::field::{defaults, describe_placeholder};
 use super::frame::{Frame, FrameProps, frame};
 use super::history::History;
 use super::label::label;
@@ -564,7 +564,7 @@ where
                     field.is_some_and(RichField::shows_placeholder)
                 })
                 .map(|blank| if blank { 1.0 } else { 0.0 });
-            let placeholder = cx.under(body, |cx| {
+            let (holder, placeholder) = cx.under(body, |cx| {
                 let holder = cx.build(
                     frame().position(PositionType::Absolute).inset(
                         UiRect {
@@ -574,13 +574,14 @@ where
                         },
                     ),
                 );
-                cx.under(holder, |cx| {
+                let shown = cx.under(holder, |cx| {
                     cx.build(
                         label(self.placeholder)
                             .tone(Tone::Faint)
                             .opacity(placeholder_opacity),
                     )
-                })
+                });
+                (holder, shown)
             });
             let caret = paint::spawn_caret(cx.world, body);
             let shapes = paint::spawn_shapes(cx.world, body);
@@ -611,24 +612,17 @@ where
             if let Some(lines) = self.max_lines {
                 entity.insert(MaxLines(lines));
             }
-            make_accessible(cx.world, root, placeholder);
+            describe_placeholder(cx, root, holder, placeholder);
+            make_accessible(cx.world, root);
             root
         })
     }
 }
 
-/// Describes the field at `root`, called what its `placeholder` says,
-/// and has it answer a new text.
-fn make_accessible(
-    world: &mut World,
-    root: Entity,
-    placeholder: Entity,
-) {
+/// Describes the field at `root`, and has it answer a new text.
+fn make_accessible(world: &mut World, root: Entity) {
     describe(world, root, |described| {
         described.set_role(Role::MultilineTextInput);
-        described.push_labelled_by(accesskit::NodeId(
-            placeholder.to_bits(),
-        ));
     });
     on_action(
         world,

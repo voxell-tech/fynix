@@ -194,6 +194,103 @@ fn a_control_is_used_by_what_it_is_called() {
 }
 
 #[test]
+fn what_a_press_switches_is_set_to_what_it_is_to_be() {
+    let mut app = app();
+    let shutter = button(label("Shutter"))
+        .on_activate(|world| {
+            let mut torch = world.resource_mut::<Torch>();
+            torch.is_lit = !torch.is_lit;
+            torch.burnt += 1;
+        })
+        .describing_as(
+            resource::<Torch, _>(|torch| torch.is_lit),
+            |described, &is_open| described.set_expanded(is_open),
+        );
+    let options = segmented(
+        ["Move", "Turn"],
+        bind_resource(Torch::cursor().mode()),
+    );
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            shutter,
+            checkbox(bind_resource(Torch::cursor().is_lit()))
+                .named("Lit".to_string()),
+            row((options,)).named("Mode".to_string()),
+        )),
+    );
+    app.update();
+    let app = &mut app;
+
+    act(app, "Lit", Action::SetValue, text("true")).unwrap();
+    act(app, "Lit", Action::SetValue, text("on")).unwrap();
+    assert!(app.world().resource::<Torch>().is_lit);
+    act(app, "Shutter", Action::Expand, None).unwrap();
+    assert_eq!(app.world().resource::<Torch>().burnt, 0, "it is");
+    act(app, "Shutter", Action::Collapse, None).unwrap();
+    assert!(!app.world().resource::<Torch>().is_lit);
+
+    act(app, "Mode", Action::SetValue, text("turn")).unwrap();
+    assert_eq!(app.world().resource::<Torch>().mode, 1);
+    let why = act(app, "Turn", Action::SetValue, text("false"));
+    let why = why.unwrap_err();
+    assert!(why.ends_with("choose another of its group instead"));
+}
+
+#[test]
+fn a_number_is_read_and_set_with_its_unit() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        number_field(bind_resource(Torch::cursor().height()))
+            .unit("m")
+            .named("Height".to_string()),
+    );
+    app.update();
+    let app = &mut app;
+    assert_eq!(shown(app), "- spinbutton \"Height\": 1.5 m\n");
+    act(app, "Height", Action::SetValue, text("4 m")).unwrap();
+    act(app, "Height", Action::Increment, None).unwrap();
+    assert_eq!(shown(app), "- spinbutton \"Height\": 4.01 m\n");
+}
+
+#[test]
+fn a_control_without_words_is_called_what_its_tooltip_says() {
+    let mut app = app();
+    let tip = |described: &mut accesskit::Node| {
+        described.set_description("Restore the example values");
+    };
+    let hidden = |described: &mut accesskit::Node| {
+        described.set_hidden();
+    };
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            button(frame()).on_activate(|_| {}).describing(tip),
+            button(label("Reset"))
+                .on_activate(|_| {})
+                .describing(tip),
+            row((label("Not said"),)).describing(hidden),
+            text_field(bind_resource(Torch::cursor().name()))
+                .placeholder("A name"),
+            row((text_field(bind_resource(Torch::cursor().name()))
+                .placeholder("Type here"),))
+            .named("Title".to_string()),
+        )),
+    );
+    app.update();
+    assert_eq!(
+        shown(&mut app),
+        "\
+- button \"Restore the example values\"
+- button \"Reset\" [description=\"Restore the example values\"]
+- textbox \"A name\": Wall torch
+- textbox \"Title\": Wall torch
+"
+    );
+}
+
+#[test]
 fn what_cannot_be_done_says_what_can() {
     let mut app = app();
     mount::<Plain>(app.world_mut(), form());

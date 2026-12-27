@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use accesskit::{Action, ActionData};
+use accesskit::{Action, ActionData, Role, Toggled};
 use bevy::a11y::AccessibilityNode;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
@@ -19,7 +19,10 @@ use bevy::ui_widgets::{Activate, Button, MenuItem};
 use super::tree::{
     is_disabled, is_focusable, is_out_of_layout, is_shown,
 };
-use super::{Accessible, ActionHandlers, read, read_under};
+use super::{
+    Accessible, ActionHandlers, read, read_under, requested_option,
+    requested_state,
+};
 use crate::scroll::{ScrollGoal, overflow};
 
 /// How much of what an area shows it scrolls by.
@@ -90,7 +93,11 @@ impl core::error::Error for Refused {}
 /// Every control answers [`Action::ScrollIntoView`]. What activates
 /// on a press answers [`Action::Click`], what takes the focus
 /// [`Action::Focus`], and what scrolls the four that scroll it by a
-/// page. The rest is up to the handlers of the control.
+/// page. What a press opens and closes answers [`Action::Expand`]
+/// and [`Action::Collapse`], what it switches
+/// [`Action::SetValue`] with `true` or `false`, and a group of radio
+/// buttons that with the name of one. The rest is up to the handlers
+/// of the control.
 pub fn perform(
     world: &mut World,
     node: Entity,
@@ -120,21 +127,23 @@ pub fn perform(
             entity.insert(handlers);
         }
     }
+    let done =
+        done.or_else(|| inherent(world, node, action, data.as_ref()));
     match done {
         Some(done) => {
             done.map_err(|why| Refused::Failed { control, why })
         }
-        None => inherent(world, node, action).ok_or_else(|| {
+        None => {
             let actions = read_under(world, node)
                 .first()
                 .map(|control| control.actions.clone())
                 .unwrap_or_default();
-            Refused::Unsupported {
+            Err(Refused::Unsupported {
                 control,
                 action,
                 actions,
-            }
-        }),
+            })
+        }
     }
 }
 
@@ -231,7 +240,80 @@ pub(super) fn is_inherent(
         Action::ScrollIntoView => true,
         Action::ScrollUp | Action::ScrollDown => scrolls(false),
         Action::ScrollLeft | Action::ScrollRight => scrolls(true),
+        Action::Expand | Action::Collapse => {
+            is_clicked(node)
+                && described(node)
+                    .is_some_and(|node| node.is_expanded().is_some())
+        }
+        Action::SetValue => {
+            described(node).is_some_and(|described| {
+                described.role() == Role::RadioGroup
+                    || is_clicked(node)
+                        && described.toggled().is_some()
+            })
+        }
         _ => false,
+    }
+}
+
+fn described<'a>(
+    node: &EntityRef<'a>,
+) -> Option<&'a accesskit::Node> {
+    node.get::<AccessibilityNode>().map(|node| &node.0)
+}
+
+fn is_clicked(node: &EntityRef) -> bool {
+    node.contains::<Button>()
+        || node.contains::<MenuItem>()
+        || described(node)
+            .is_some_and(|node| node.supports_action(Action::Click))
+}
+
+/// Has `node` switched on or off, or the option of a group chosen, by
+/// as many presses as that takes.
+fn switch(
+    world: &mut World,
+    node: Entity,
+    data: Option<&ActionData>,
+) -> Result<(), String> {
+    let click = |world: &mut World, node| {
+        perform(world, node, Action::Click, None)
+            .map_err(|why| why.to_string())
+    };
+    let (role, now) = world
+        .get::<AccessibilityNode>(node)
+        .map(|node| (node.role(), node.toggled()))
+        .unwrap_or_default();
+    if role == Role::RadioGroup {
+        let mut options = Vec::new();
+        radios(read_under(world, node), &mut options);
+        let names = options
+            .iter()
+            .map(|option| option.name.clone())
+            .collect::<Vec<_>>();
+        let chosen = requested_option(data, &names)?;
+        return click(world, options[chosen].node);
+    }
+    let presses = match (requested_state(data)?, now) {
+        (true, Some(Toggled::True))
+        | (false, Some(Toggled::False)) => 0,
+        (false, _) if role == Role::RadioButton => {
+            return Err("choose another of its group instead".into());
+        }
+        // A press turns what is mixed on.
+        (false, Some(Toggled::Mixed)) => 2,
+        _ => 1,
+    };
+    (0..presses).try_for_each(|_| click(world, node))
+}
+
+/// Every radio button in `tree`.
+fn radios(tree: Vec<Accessible>, found: &mut Vec<Accessible>) {
+    for mut part in tree {
+        radios(core::mem::take(&mut part.children), found);
+        if part.role == Role::RadioButton {
+            found.push(part);
+        }
     }
 }
 
@@ -241,7 +323,8 @@ fn inherent(
     world: &mut World,
     node: Entity,
     action: Action,
-) -> Option<()> {
+    data: Option<&ActionData>,
+) -> Option<Result<(), String>> {
     let entity = world.get_entity(node).ok()?;
     if !is_inherent(world, &entity, action) {
         return None;
@@ -262,9 +345,18 @@ fn inherent(
         Action::ScrollDown => scroll_page(world, node, Vec2::Y),
         Action::ScrollLeft => scroll_page(world, node, Vec2::NEG_X),
         Action::ScrollRight => scroll_page(world, node, Vec2::X),
+        Action::Expand | Action::Collapse => {
+            let is_open = described(&entity)?.is_expanded()?;
+            if is_open != (action == Action::Expand) {
+                let clicked =
+                    perform(world, node, Action::Click, None);
+                return Some(clicked.map_err(|why| why.to_string()));
+            }
+        }
+        Action::SetValue => return Some(switch(world, node, data)),
         _ => return None,
     }
-    Some(())
+    Some(Ok(()))
 }
 
 fn scroll_page(world: &mut World, node: Entity, way: Vec2) {
