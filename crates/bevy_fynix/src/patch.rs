@@ -11,9 +11,9 @@ use bevy::text::TextColor;
 use bevy::ui::widget::ImageNode;
 use bevy::ui::{
     AlignItems, AlignSelf, BackgroundColor, BorderColor,
-    BorderRadius, CornerRadius, Display, FlexDirection, GlobalZIndex,
-    JustifyContent, Overflow, OverflowClipMargin, PositionType,
-    UiRect, UiTransform, Val, px,
+    BorderRadius, CornerRadius, Display, FlexDirection, FlexWrap,
+    GlobalZIndex, JustifyContent, Overflow, OverflowClipMargin,
+    PositionType, UiRect, UiTransform, Val, px,
 };
 
 use crate::visual::with_opacity;
@@ -108,6 +108,7 @@ size_patch!(PatchMinWidth, Val, |ui, v| ui.min_width = *v);
 size_patch!(PatchMinHeight, Val, |ui, v| ui.min_height = *v);
 node_patch!(PatchMaxWidth, Val, |ui, v| ui.max_width = *v);
 node_patch!(PatchMaxHeight, Val, |ui, v| ui.max_height = *v);
+node_patch!(PatchFlexWrap, FlexWrap, |ui, v| ui.flex_wrap = *v);
 node_patch!(PatchGrow, f32, |ui, v| ui.flex_grow = *v);
 size_patch!(PatchShrink, f32, |ui, v| ui.flex_shrink = *v);
 node_patch!(PatchJustify, JustifyContent, |ui, v| ui
