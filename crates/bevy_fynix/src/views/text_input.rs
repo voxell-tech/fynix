@@ -92,10 +92,15 @@ pub(crate) struct Entry {
 /// anchored and where the caret was.
 type Snapshot = (String, (usize, usize));
 
-/// The undo history of a field, and what it last saw in it.
+/// The undo history of the [`EditableText`] on its node, which the
+/// undo and redo keys step through. A [`TextInput`] has one, and any
+/// other `EditableText` gets one by inserting it.
+///
+/// A key with no step to take propagates, so an app may observe it at
+/// the window for its own undo.
 #[derive(Component, Default)]
-pub(crate) struct Undoing {
-    history: History<Snapshot>,
+pub struct TextHistory {
+    steps: History<Snapshot>,
     last: String,
     /// The selection when the text was last seen.
     selection: (usize, usize),
@@ -105,6 +110,32 @@ pub(crate) struct Undoing {
     /// Whether the last key pressed pastes or cuts, so the change
     /// it makes is no typing.
     clipped: bool,
+}
+
+impl TextHistory {
+    /// Forgets every step, as after `text` was written into the node
+    /// from outside with the selection `from` one byte to another.
+    pub fn reset(&mut self, text: &str, selection: (usize, usize)) {
+        self.steps.reset();
+        self.last = text.into();
+        self.selection = selection;
+        self.composed = false;
+        self.clipped = false;
+    }
+
+    /// Whether there is a step to go in the direction `way`, given
+    /// the `text` the node holds now.
+    fn can_step(&self, way: Direction, text: &str) -> bool {
+        match way {
+            // An edit that is not tracked yet is a step to undo.
+            Direction::Undo => {
+                self.last != text || self.steps.can_step(way)
+            }
+            Direction::Redo => {
+                self.last == text && self.steps.can_step(way)
+            }
+        }
+    }
 }
 
 /// How a number is read and written. On the node of an input that
@@ -205,7 +236,7 @@ fn prepare(world: &mut World, node: Entity) {
             },
             Paint::default(),
             Entry::default(),
-            Undoing::default(),
+            TextHistory::default(),
             EntityCursor(SystemCursorIcon::Text),
             TabIndex(0),
         ))
@@ -257,10 +288,8 @@ pub(super) fn refresh_display(world: &mut World, node: Entity) {
     {
         text.editor_mut().set_text(&shown);
         // What is put there from outside is not an edit to undo.
-        if let Some(mut undoing) = entity.get_mut::<Undoing>() {
-            undoing.history.reset();
-            undoing.last = shown;
-            undoing.selection = (0, 0);
+        if let Some(mut history) = entity.get_mut::<TextHistory>() {
+            history.reset(&shown, (0, 0));
         }
     }
 }
@@ -312,32 +341,32 @@ fn track(world: &mut World, node: Entity) {
     else {
         return;
     };
-    let Some(mut undoing) = world.get_mut::<Undoing>(node) else {
+    let Some(mut history) = world.get_mut::<TextHistory>(node) else {
         return;
     };
     // What is composed is not in the text yet.
     if composing {
-        undoing.composed = true;
+        history.composed = true;
         return;
     }
-    if undoing.last == text {
+    if history.last == text {
         // The caret moved: the next letter starts a step.
-        if undoing.selection != selection {
-            undoing.selection = selection;
-            undoing.history.break_run();
+        if history.selection != selection {
+            history.selection = selection;
+            history.steps.break_run();
         }
         return;
     }
-    let before = core::mem::replace(&mut undoing.last, text.clone());
+    let before = core::mem::replace(&mut history.last, text.clone());
     let before_selection =
-        core::mem::replace(&mut undoing.selection, selection);
-    let change = match undoing.composed || undoing.clipped {
+        core::mem::replace(&mut history.selection, selection);
+    let change = match history.composed || history.clipped {
         true => Change::Other,
         false => change_of(&before, &text),
     };
-    undoing.composed = false;
-    undoing
-        .history
+    history.composed = false;
+    history
+        .steps
         .record((before, before_selection), change, now);
 }
 
@@ -361,18 +390,18 @@ fn step(world: &mut World, node: Entity, way: Direction) {
     else {
         return;
     };
-    let Some(mut undoing) = world.get_mut::<Undoing>(node) else {
+    let Some(mut history) = world.get_mut::<TextHistory>(node) else {
         return;
     };
     let stepped = match way {
-        Direction::Undo => undoing.history.undo(current),
-        Direction::Redo => undoing.history.redo(current),
+        Direction::Undo => history.steps.undo(current),
+        Direction::Redo => history.steps.redo(current),
     };
     let Some((text, (anchor, caret))) = stepped else {
         return;
     };
-    undoing.last.clone_from(&text);
-    undoing.selection = (anchor, caret);
+    history.last.clone_from(&text);
+    history.selection = (anchor, caret);
     world.resource_scope(|world, mut fonts: Mut<FontCx>| {
         world.resource_scope(|world, mut layouts: Mut<LayoutCx>| {
             let Some(mut field) = world.get_mut::<EditableText>(node)
@@ -421,8 +450,9 @@ fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
     commands.queue(move |world: &mut World| {
         // A new edit starts from what is shown.
         track(world, node);
-        if let Some(mut undoing) = world.get_mut::<Undoing>(node) {
-            undoing.history.reset();
+        if let Some(mut history) = world.get_mut::<TextHistory>(node)
+        {
+            history.steps.reset();
         }
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
             entry.editing = true;
@@ -439,55 +469,73 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
     });
 }
 
-fn key(
+/// Steps through the [`TextHistory`] of the focused node on the undo
+/// and redo keys.
+pub(crate) fn step_history(
     mut key: On<FocusedInput<KeyboardInput>>,
-    texts: Query<&EditableText>,
+    texts: Query<(&EditableText, &TextHistory)>,
     keys: Option<Res<ButtonInput<Key>>>,
     mut commands: Commands,
 ) {
     let node = key.focused_entity;
-    let composing =
-        texts.get(node).is_ok_and(EditableText::is_composing);
-    if !key.input.state.is_pressed() || composing {
+    let Ok((text, history)) = texts.get(node) else {
+        return;
+    };
+    if !key.input.state.is_pressed() || text.is_composing() {
         return;
     }
     let mac = cfg!(target_os = "macos");
+    let is_down = |held: Key| {
+        keys.as_ref().is_some_and(|keys| keys.pressed(held))
+    };
+    let (command, other) = match mac {
+        true => (Key::Super, Key::Control),
+        false => (Key::Control, Key::Super),
+    };
+    let is_command = is_down(command);
     let clips = match &key.input.logical_key {
         Key::Paste | Key::Cut => true,
         Key::Character(typed) => {
-            let held = |held: Key| {
-                keys.as_ref().is_some_and(|keys| keys.pressed(held))
-            };
-            held(if mac { Key::Super } else { Key::Control })
+            is_command
                 && ["v", "x"]
                     .iter()
                     .any(|letter| typed.eq_ignore_ascii_case(letter))
         }
         _ => false,
     };
-    commands.queue(move |world: &mut World| {
-        if let Some(mut undoing) = world.get_mut::<Undoing>(node) {
-            undoing.clipped = clips;
-        }
-    });
-    let (command, other) = match mac {
-        true => (Key::Super, Key::Control),
-        false => (Key::Control, Key::Super),
-    };
-    let down = |held: Key| {
-        keys.as_ref().is_some_and(|keys| keys.pressed(held))
-    };
-    let only_command =
-        down(command) && !down(other) && !down(Key::Alt);
-    if let Some(way) = history::direction(
+    if clips != history.clipped {
+        commands.queue(move |world: &mut World| {
+            if let Some(mut history) =
+                world.get_mut::<TextHistory>(node)
+            {
+                history.clipped = clips;
+            }
+        });
+    }
+    let Some(way) = history::direction(
         &key.input,
-        only_command,
-        down(Key::Shift),
+        is_command && !is_down(other) && !is_down(Key::Alt),
+        is_down(Key::Shift),
         mac,
-    ) {
+    ) else {
+        return;
+    };
+    if history.can_step(way, &text.value().to_string()) {
         key.propagate(false);
         commands
             .queue(move |world: &mut World| step(world, node, way));
+    }
+}
+
+fn key(
+    key: On<FocusedInput<KeyboardInput>>,
+    texts: Query<&EditableText>,
+    mut commands: Commands,
+) {
+    let node = key.focused_entity;
+    let composing =
+        texts.get(node).is_ok_and(EditableText::is_composing);
+    if !key.input.state.is_pressed() || composing {
         return;
     }
     let enter = match key.input.logical_key {
@@ -595,12 +643,11 @@ mod tests {
                 parley::FontFamilyName::Named(family.into()).into(),
             ),
         );
-        let node = world.spawn((field, Undoing::default())).id();
+        let node = world.spawn((field, TextHistory::default())).id();
         retype(&mut world, node, text, (at, at));
         // What is shown at the start is no edit.
-        let mut undoing = world.get_mut::<Undoing>(node).unwrap();
-        undoing.last = text.into();
-        undoing.selection = (at, at);
+        let mut history = world.get_mut::<TextHistory>(node).unwrap();
+        history.reset(text, (at, at));
         (world, node)
     }
 
@@ -639,7 +686,8 @@ mod tests {
         let (mut world, node) = world_with("hello world", 5);
         // Typed over a selection of "world".
         retype(&mut world, node, "hello x", (7, 7));
-        world.get_mut::<Undoing>(node).unwrap().selection = (6, 11);
+        world.get_mut::<TextHistory>(node).unwrap().selection =
+            (6, 11);
         track(&mut world, node);
         step(&mut world, node, Direction::Undo);
         assert_eq!(
@@ -651,15 +699,33 @@ mod tests {
     }
 
     #[test]
+    fn a_key_with_no_step_to_take_is_left_to_the_app() {
+        let (mut world, node) = world_with("a", 1);
+        let can = |world: &World, way| {
+            world
+                .get::<TextHistory>(node)
+                .unwrap()
+                .can_step(way, &shown(world, node).0)
+        };
+        assert!(!can(&world, Direction::Undo));
+        // Typed, and not tracked yet.
+        retype(&mut world, node, "ab", (2, 2));
+        assert!(can(&world, Direction::Undo));
+        step(&mut world, node, Direction::Undo);
+        assert!(!can(&world, Direction::Undo));
+        assert!(can(&world, Direction::Redo));
+    }
+
+    #[test]
     fn a_pasted_character_and_one_after_a_caret_move_are_own_steps() {
         let (mut world, node) = world_with("", 0);
         retype(&mut world, node, "a", (1, 1));
         track(&mut world, node);
         // One character pasted: not a part of the typing run.
-        world.get_mut::<Undoing>(node).unwrap().clipped = true;
+        world.get_mut::<TextHistory>(node).unwrap().clipped = true;
         retype(&mut world, node, "ab", (2, 2));
         track(&mut world, node);
-        world.get_mut::<Undoing>(node).unwrap().clipped = false;
+        world.get_mut::<TextHistory>(node).unwrap().clipped = false;
         step(&mut world, node, Direction::Undo);
         assert_eq!(shown(&world, node).0, "a");
         step(&mut world, node, Direction::Undo);

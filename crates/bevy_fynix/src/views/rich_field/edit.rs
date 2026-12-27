@@ -363,6 +363,18 @@ impl RichField {
         }
     }
 
+    /// Whether `edit` has a step of the history to take. An edit that
+    /// is no undo or redo always has, and so does an undo while edits
+    /// are pending.
+    pub(super) fn can_step(&self, edit: &Edit) -> bool {
+        let way = match edit {
+            Edit::Undo => Direction::Undo,
+            Edit::Redo => Direction::Redo,
+            _ => return true,
+        };
+        !self.pending.is_empty() || self.history.can_step(way)
+    }
+
     /// Replaces `range` with `with`, and moves the caret after it.
     /// The history keeps what was there, with the caret at `caret`.
     fn replace(

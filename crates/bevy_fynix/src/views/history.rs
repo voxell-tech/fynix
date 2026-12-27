@@ -96,6 +96,14 @@ impl<S> History<S> {
         Some(after)
     }
 
+    /// Whether there is a step to go in the direction `way`.
+    pub fn can_step(&self, way: Direction) -> bool {
+        match way {
+            Direction::Undo => !self.undo.is_empty(),
+            Direction::Redo => !self.redo.is_empty(),
+        }
+    }
+
     /// Ends the run of typing, as when the caret moves, so the next
     /// letter is a step of its own.
     pub fn break_run(&mut self) {

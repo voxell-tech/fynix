@@ -78,8 +78,10 @@ pub use slider::{Slider, slider};
 pub use stack::{
     RootComponents, Stack, column, overlay, row, scroll,
 };
-pub use text_input::{TextInput, TextInputProps};
-pub(crate) use text_input::{sync_text_inputs, track_edits};
+pub use text_input::{TextHistory, TextInput, TextInputProps};
+pub(crate) use text_input::{
+    step_history, sync_text_inputs, track_edits,
+};
 pub(crate) use tooltip::tick as tick_tooltips;
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
 pub(crate) use virtual_list::plugin as virtual_list_plugin;
