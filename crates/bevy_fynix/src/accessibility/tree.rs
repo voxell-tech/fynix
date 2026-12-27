@@ -362,6 +362,15 @@ fn build(
             found.append(&mut children);
             return;
         }
+        // Of several, the one without a name is what the frame is
+        // about, such as a field beside the button that fills it.
+        let mut nameless = children.iter_mut().filter(|child| {
+            child.is_control() && child.name.is_empty()
+        });
+        if let (Some(only), None) = (nameless.next(), nameless.next())
+        {
+            only.name.clone_from(&name);
+        }
     }
     let (rect, is_in_view) = place(node);
     found.push(Accessible {

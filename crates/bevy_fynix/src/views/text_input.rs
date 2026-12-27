@@ -9,10 +9,11 @@ use bevy::ecs::change_detection::Mut;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
+use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::Changed;
 use bevy::ecs::system::{Commands, Query, Res};
-use bevy::ecs::world::World;
+use bevy::ecs::world::{DeferredWorld, World};
 use bevy::input::ButtonInput;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -100,6 +101,7 @@ type Snapshot = (String, (usize, usize));
 /// A key with no step to take propagates, so an app may observe it at
 /// the window for its own undo.
 #[derive(Component, Default)]
+#[component(on_add = answer_keys)]
 pub struct TextHistory {
     steps: History<Snapshot>,
     last: String,
@@ -473,9 +475,19 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
     });
 }
 
+/// Bevy's own observer of the keys of a text input says whether they
+/// propagate, and it observes them everywhere. Only an observer on
+/// the node always runs after it.
+fn answer_keys(mut world: DeferredWorld, context: HookContext) {
+    world
+        .commands()
+        .entity(context.entity)
+        .observe(step_history);
+}
+
 /// Steps through the [`TextHistory`] of the focused node on the undo
 /// and redo keys.
-pub(crate) fn step_history(
+fn step_history(
     mut key: On<FocusedInput<KeyboardInput>>,
     texts: Query<(&EditableText, &TextHistory)>,
     keys: Option<Res<ButtonInput<Key>>>,
@@ -607,7 +619,15 @@ fn commit(world: &mut World, node: Entity, always: bool) {
 
 #[cfg(test)]
 mod tests {
+    use bevy::app::App;
+    use bevy::ecs::query::With;
+    use bevy::ecs::resource::Resource;
+    use bevy::ecs::system::ResMut;
+    use bevy::input::keyboard::KeyCode;
+    use bevy::window::Window;
+
     use super::*;
+    use crate::tests::{app, key_down, keyboard};
 
     #[test]
     fn a_text_change_is_typing_only_when_it_adds_one_character() {
@@ -718,6 +738,70 @@ mod tests {
         step(&mut world, node, Direction::Undo);
         assert!(!can(&world, Direction::Undo));
         assert!(can(&world, Direction::Redo));
+    }
+
+    /// As Bevy's own observer does with a key it has no use for.
+    fn leave_to_ancestors(mut key: On<FocusedInput<KeyboardInput>>) {
+        key.propagate(true);
+    }
+
+    #[test]
+    fn an_undo_key_that_takes_a_step_does_not_reach_the_window() {
+        #[derive(Resource, Default)]
+        struct Reached(usize);
+        // Observers run in no particular order: one before the
+        // field is there, and one after.
+        for is_first in [true, false] {
+            let mut app = app();
+            keyboard(&mut app);
+            app.init_resource::<Reached>()
+                .init_resource::<FontCx>()
+                .init_resource::<LayoutCx>();
+            if is_first {
+                app.add_observer(leave_to_ancestors);
+            }
+            let node = app
+                .world_mut()
+                .spawn((
+                    EditableText::default(),
+                    TextHistory::default(),
+                ))
+                .id();
+            if !is_first {
+                app.add_observer(leave_to_ancestors);
+            }
+            app.add_observer(
+                |key: On<FocusedInput<KeyboardInput>>,
+                 windows: Query<(), With<Window>>,
+                 mut reached: ResMut<Reached>| {
+                    let is_z = key.input.key_code == KeyCode::KeyZ;
+                    if is_z && windows.contains(key.focused_entity) {
+                        reached.0 += 1;
+                    }
+                },
+            );
+            app.insert_resource(InputFocus::from_entity(node));
+            app.update();
+            let undo = |app: &mut App| {
+                let command = if cfg!(target_os = "macos") {
+                    (KeyCode::SuperLeft, Key::Super)
+                } else {
+                    (KeyCode::ControlLeft, Key::Control)
+                };
+                key_down(app, command.0, command.1);
+                let z = Key::Character("z".into());
+                key_down(app, KeyCode::KeyZ, z);
+                app.world().resource::<Reached>().0
+            };
+            app.world_mut()
+                .get_mut::<EditableText>(node)
+                .unwrap()
+                .editor_mut()
+                .set_text("a");
+            assert_eq!(undo(&mut app), 0, "the field took it");
+            assert_eq!(shown(app.world(), node).0, "");
+            assert_eq!(undo(&mut app), 1, "nothing is left to undo");
+        }
     }
 
     #[test]

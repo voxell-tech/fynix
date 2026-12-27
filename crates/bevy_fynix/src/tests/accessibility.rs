@@ -366,8 +366,12 @@ fn of_controls_called_the_same_the_action_says_which() {
                 .named("Pause".to_string()),
             button(label("Rules"))
                 .describing(|tab| tab.set_role(Role::Tab)),
-            column((label("In them"), button(label("Add"))))
-                .named("Rules".to_string()),
+            column((
+                label("In them"),
+                column((button(label("Add")), button(label("Cut"))))
+                    .named("Rules".to_string()),
+            ))
+            .named("Rules".to_string()),
         )),
     );
     app.update();

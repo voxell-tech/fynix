@@ -179,7 +179,7 @@ pub fn find_for<'a>(
 
 /// What contains other parts and is called what `locator` names, in
 /// `tree`: the panel, where [`find_in`] prefers the tab that opens
-/// it.
+/// it, and not a section of the panel with the same name.
 pub fn find_group_in<'a>(
     tree: &'a [Accessible],
     locator: &Locator,
@@ -240,7 +240,16 @@ fn locate<'a>(
             };
             match wanted {
                 Wanted::Any => {}
-                Wanted::Group => prefer(&|part| !part.is_control()),
+                Wanted::Group => {
+                    prefer(&|part| !part.is_control());
+                    // A panel, and a section of it called the same.
+                    let outermost = found[0].part;
+                    if found[1..].iter().all(|found| {
+                        contains(outermost, found.part.node)
+                    }) {
+                        return Ok(outermost);
+                    }
+                }
                 Wanted::For(action) => {
                     prefer(&|part| answers(part, action));
                     if action == Action::Click {
@@ -354,6 +363,12 @@ fn matching<'a, 'b>(
         }
     }
     Vec::new()
+}
+
+fn contains(part: &Accessible, node: Entity) -> bool {
+    part.children
+        .iter()
+        .any(|child| child.node == node || contains(child, node))
 }
 
 /// What to say there is instead of `step`: what is called something

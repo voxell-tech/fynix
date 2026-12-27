@@ -142,7 +142,6 @@ impl Plugin for CorePlugin {
         .add_observer(views::close_on_escape)
         .add_observer(views::toggle_dropdown)
         .add_observer(views::dismiss_context_menu)
-        .add_observer(views::step_history)
         .add_observer(tab::tab)
         .configure_sets(
             Update,
