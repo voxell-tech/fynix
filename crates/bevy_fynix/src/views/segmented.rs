@@ -7,6 +7,7 @@ use bevy::ecs::hierarchy::Children;
 use bevy::ecs::world::World;
 use bevy::ui::{Overflow, UiRect, percent, px};
 
+use crate::interact::InteractExt;
 use crate::prop::{Binding, Prop, Write};
 use crate::style::style;
 use crate::tokens::{
