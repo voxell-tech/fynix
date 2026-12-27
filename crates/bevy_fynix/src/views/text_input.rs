@@ -5,23 +5,29 @@
 //! pointer, which `DefaultPlugins` adds.
 
 use bevy::color::Color;
+use bevy::ecs::change_detection::Mut;
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::Changed;
-use bevy::ecs::system::{Commands, Query};
+use bevy::ecs::system::{Commands, Query, Res};
 use bevy::ecs::world::World;
+use bevy::input::ButtonInput;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{
     FocusCause, FocusGained, FocusLost, FocusedInput, InputFocus,
 };
-use bevy::text::{EditableText, LineBreak, TextEdit, TextLayout};
+use bevy::text::{
+    EditableText, FontCx, LayoutCx, LineBreak, TextEdit, TextLayout,
+};
+use bevy::time::{Real, Time};
 use bevy::ui::{Node, px};
 use bevy::window::SystemCursorIcon;
 use fynix::element;
 
+use super::history::{self, Change, Direction, History};
 use super::label::PatchTextSize;
 use crate::Bevy;
 use crate::cursor::EntityCursor;
@@ -80,6 +86,25 @@ pub(crate) struct Entry {
     /// From the focus gained until the edit ends, which may be ahead
     /// of the focus leaving.
     editing: bool,
+}
+
+/// A text with the selection in it, as byte indices: where it was
+/// anchored and where the caret was.
+type Snapshot = (String, (usize, usize));
+
+/// The undo history of a field, and what it last saw in it.
+#[derive(Component, Default)]
+pub(crate) struct Undoing {
+    history: History<Snapshot>,
+    last: String,
+    /// The selection when the text was last seen.
+    selection: (usize, usize),
+    /// Whether an input method composed since the text last changed,
+    /// so what it commits is no typing.
+    composed: bool,
+    /// Whether the last key pressed pastes or cuts, so the change
+    /// it makes is no typing.
+    clipped: bool,
 }
 
 /// How a number is read and written. On the node of an input that
@@ -180,6 +205,7 @@ fn prepare(world: &mut World, node: Entity) {
             },
             Paint::default(),
             Entry::default(),
+            Undoing::default(),
             EntityCursor(SystemCursorIcon::Text),
             TabIndex(0),
         ))
@@ -230,7 +256,136 @@ pub(super) fn refresh_display(world: &mut World, node: Entity) {
         && text.value().to_string() != shown
     {
         text.editor_mut().set_text(&shown);
+        // What is put there from outside is not an edit to undo.
+        if let Some(mut undoing) = entity.get_mut::<Undoing>() {
+            undoing.history.reset();
+            undoing.last = shown;
+            undoing.selection = (0, 0);
+        }
     }
+}
+
+/// What a text change from `before` to `text` was: typing when it
+/// added one character, else a step of its own.
+fn change_of(before: &str, text: &str) -> Change {
+    let at = before
+        .chars()
+        .zip(text.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    if text.chars().count() == before.chars().count() + 1
+        && let Some(added) = text[at..].chars().next()
+        && format!(
+            "{}{}",
+            &text[..at],
+            &text[at + added.len_utf8()..]
+        ) == before
+    {
+        return history::typing(&before[..at], &added.to_string())
+            .unwrap_or(Change::Other);
+    }
+    Change::Other
+}
+
+/// The selection of `field` as the byte of its anchor and of its
+/// caret.
+fn selection_of(field: &EditableText) -> (usize, usize) {
+    let selection = field.editor().raw_selection();
+    (selection.anchor().index(), selection.focus().index())
+}
+
+/// Notes in the history of `node` what was typed since it last
+/// looked, and where the selection is.
+fn track(world: &mut World, node: Entity) {
+    let now = world
+        .get_resource::<Time<Real>>()
+        .map_or(core::time::Duration::ZERO, |time| time.elapsed());
+    let Some((text, selection, composing)) =
+        world.get::<EditableText>(node).map(|field| {
+            (
+                field.value().to_string(),
+                selection_of(field),
+                field.is_composing(),
+            )
+        })
+    else {
+        return;
+    };
+    let Some(mut undoing) = world.get_mut::<Undoing>(node) else {
+        return;
+    };
+    // What is composed is not in the text yet.
+    if composing {
+        undoing.composed = true;
+        return;
+    }
+    if undoing.last == text {
+        // The caret moved: the next letter starts a step.
+        if undoing.selection != selection {
+            undoing.selection = selection;
+            undoing.history.break_run();
+        }
+        return;
+    }
+    let before = core::mem::replace(&mut undoing.last, text.clone());
+    let before_selection =
+        core::mem::replace(&mut undoing.selection, selection);
+    let change = match undoing.composed || undoing.clipped {
+        true => Change::Other,
+        false => change_of(&before, &text),
+    };
+    undoing.composed = false;
+    undoing
+        .history
+        .record((before, before_selection), change, now);
+}
+
+/// Has each input whose text changed note it in its history.
+pub(crate) fn track_edits(
+    changed: Query<Entity, Changed<EditableText>>,
+    mut commands: Commands,
+) {
+    for node in &changed {
+        commands.queue(move |world: &mut World| track(world, node));
+    }
+}
+
+/// Goes back or forward one step in the text of `node`.
+fn step(world: &mut World, node: Entity, way: Direction) {
+    track(world, node);
+    let Some(current) =
+        world.get::<EditableText>(node).map(|field| {
+            (field.value().to_string(), selection_of(field))
+        })
+    else {
+        return;
+    };
+    let Some(mut undoing) = world.get_mut::<Undoing>(node) else {
+        return;
+    };
+    let stepped = match way {
+        Direction::Undo => undoing.history.undo(current),
+        Direction::Redo => undoing.history.redo(current),
+    };
+    let Some((text, (anchor, caret))) = stepped else {
+        return;
+    };
+    undoing.last.clone_from(&text);
+    undoing.selection = (anchor, caret);
+    world.resource_scope(|world, mut fonts: Mut<FontCx>| {
+        world.resource_scope(|world, mut layouts: Mut<LayoutCx>| {
+            let Some(mut field) = world.get_mut::<EditableText>(node)
+            else {
+                return;
+            };
+            field.editor_mut().set_text(&text);
+            field
+                .editor_mut()
+                .driver(&mut fonts, &mut layouts.0)
+                .select_byte_range(anchor, caret);
+        });
+    });
 }
 
 /// Updates the display of every input whose entry changed, except
@@ -264,6 +419,11 @@ pub(super) fn focus(world: &mut World, node: Entity) {
 fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
     let node = gained.event_target();
     commands.queue(move |world: &mut World| {
+        // A new edit starts from what is shown.
+        track(world, node);
+        if let Some(mut undoing) = world.get_mut::<Undoing>(node) {
+            undoing.history.reset();
+        }
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
             entry.editing = true;
         }
@@ -280,14 +440,54 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
 }
 
 fn key(
-    key: On<FocusedInput<KeyboardInput>>,
+    mut key: On<FocusedInput<KeyboardInput>>,
     texts: Query<&EditableText>,
+    keys: Option<Res<ButtonInput<Key>>>,
     mut commands: Commands,
 ) {
     let node = key.focused_entity;
     let composing =
         texts.get(node).is_ok_and(EditableText::is_composing);
     if !key.input.state.is_pressed() || composing {
+        return;
+    }
+    let mac = cfg!(target_os = "macos");
+    let clips = match &key.input.logical_key {
+        Key::Paste | Key::Cut => true,
+        Key::Character(typed) => {
+            let held = |held: Key| {
+                keys.as_ref().is_some_and(|keys| keys.pressed(held))
+            };
+            held(if mac { Key::Super } else { Key::Control })
+                && ["v", "x"]
+                    .iter()
+                    .any(|letter| typed.eq_ignore_ascii_case(letter))
+        }
+        _ => false,
+    };
+    commands.queue(move |world: &mut World| {
+        if let Some(mut undoing) = world.get_mut::<Undoing>(node) {
+            undoing.clipped = clips;
+        }
+    });
+    let (command, other) = match mac {
+        true => (Key::Super, Key::Control),
+        false => (Key::Control, Key::Super),
+    };
+    let down = |held: Key| {
+        keys.as_ref().is_some_and(|keys| keys.pressed(held))
+    };
+    let only_command =
+        down(command) && !down(other) && !down(Key::Alt);
+    if let Some(way) = history::direction(
+        &key.input,
+        only_command,
+        down(Key::Shift),
+        mac,
+    ) {
+        key.propagate(false);
+        commands
+            .queue(move |world: &mut World| step(world, node, way));
         return;
     }
     let enter = match key.input.logical_key {
@@ -351,4 +551,129 @@ fn commit(world: &mut World, node: Entity, always: bool) {
         entry.editing = false;
     }
     refresh_display(world, node);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_change_is_typing_only_when_it_adds_one_character() {
+        let typing = |starts_word| Change::Typing { starts_word };
+        assert_eq!(change_of("", "a"), typing(true));
+        assert_eq!(change_of("a", "ab"), typing(false));
+        assert_eq!(change_of("a b", "a bc"), typing(false));
+        assert_eq!(change_of("a ", "a b"), typing(true));
+        assert_eq!(change_of("ac", "abc"), typing(false));
+        assert_eq!(change_of("ab", "a"), Change::Other);
+        assert_eq!(change_of("abc", "xyz"), Change::Other);
+        assert_eq!(change_of("a", "abc"), Change::Other);
+    }
+
+    const INTER: &[u8] =
+        include_bytes!("../../../../assets/fonts/Inter.ttf");
+
+    /// A world with a text input holding `text`, its caret at `at`.
+    fn world_with(text: &str, at: usize) -> (World, Entity) {
+        let mut world = World::new();
+        world.init_resource::<FontCx>();
+        world.init_resource::<LayoutCx>();
+        // The selection is over a layout, which needs a font.
+        let mut fonts = world.resource_mut::<FontCx>();
+        let registered = fonts.collection.register_fonts(
+            parley::fontique::Blob::from(INTER.to_vec()),
+            None,
+        );
+        let family = fonts
+            .collection
+            .family_name(registered[0].0)
+            .expect("a family")
+            .to_owned();
+        let mut field = EditableText::default();
+        field.editor_mut().edit_styles().insert(
+            parley::StyleProperty::FontFamily(
+                parley::FontFamilyName::Named(family.into()).into(),
+            ),
+        );
+        let node = world.spawn((field, Undoing::default())).id();
+        retype(&mut world, node, text, (at, at));
+        // What is shown at the start is no edit.
+        let mut undoing = world.get_mut::<Undoing>(node).unwrap();
+        undoing.last = text.into();
+        undoing.selection = (at, at);
+        (world, node)
+    }
+
+    /// Puts `text` in the input with `selection`, as typing does.
+    fn retype(
+        world: &mut World,
+        node: Entity,
+        text: &str,
+        (anchor, caret): (usize, usize),
+    ) {
+        world.resource_scope(|world, mut fonts: Mut<FontCx>| {
+            world.resource_scope(
+                |world, mut layouts: Mut<LayoutCx>| {
+                    let mut field =
+                        world.get_mut::<EditableText>(node).unwrap();
+                    field.editor_mut().set_text(text);
+                    field
+                        .editor_mut()
+                        .driver(&mut fonts, &mut layouts.0)
+                        .select_byte_range(anchor, caret);
+                },
+            );
+        });
+    }
+
+    fn shown(
+        world: &World,
+        node: Entity,
+    ) -> (String, (usize, usize)) {
+        let field = world.get::<EditableText>(node).unwrap();
+        (field.value().to_string(), selection_of(field))
+    }
+
+    #[test]
+    fn undo_puts_back_the_text_with_its_caret_and_selection() {
+        let (mut world, node) = world_with("hello world", 5);
+        // Typed over a selection of "world".
+        retype(&mut world, node, "hello x", (7, 7));
+        world.get_mut::<Undoing>(node).unwrap().selection = (6, 11);
+        track(&mut world, node);
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(
+            shown(&world, node),
+            ("hello world".into(), (6, 11))
+        );
+        step(&mut world, node, Direction::Redo);
+        assert_eq!(shown(&world, node).0, "hello x");
+    }
+
+    #[test]
+    fn a_pasted_character_and_one_after_a_caret_move_are_own_steps() {
+        let (mut world, node) = world_with("", 0);
+        retype(&mut world, node, "a", (1, 1));
+        track(&mut world, node);
+        // One character pasted: not a part of the typing run.
+        world.get_mut::<Undoing>(node).unwrap().clipped = true;
+        retype(&mut world, node, "ab", (2, 2));
+        track(&mut world, node);
+        world.get_mut::<Undoing>(node).unwrap().clipped = false;
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(shown(&world, node).0, "a");
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(shown(&world, node).0, "");
+        step(&mut world, node, Direction::Redo);
+        step(&mut world, node, Direction::Redo);
+        // Typing, then the caret moves, then typing again.
+        retype(&mut world, node, "abc", (3, 3));
+        track(&mut world, node);
+        retype(&mut world, node, "abc", (0, 0));
+        track(&mut world, node);
+        retype(&mut world, node, "dabc", (1, 1));
+        track(&mut world, node);
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(shown(&world, node), ("abc".into(), (0, 0)));
+    }
 }

@@ -230,7 +230,7 @@ pub(super) fn ime(
             }
             Ime::Commit { value, .. } => {
                 field.preedit = None;
-                field.pending.push(Edit::Insert(value.clone()));
+                field.pending.push(Edit::Commit(value.clone()));
             }
             Ime::Enabled { .. } | Ime::Disabled { .. } => {
                 field.preedit = None;
