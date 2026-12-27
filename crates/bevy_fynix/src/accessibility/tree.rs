@@ -39,6 +39,8 @@ pub struct Accessible {
     pub toggled: Option<Toggled>,
     /// Whether it is the selected one, for what can be.
     pub selected: Option<bool>,
+    /// How deep in its tree or table of contents it is, from 1.
+    pub level: Option<usize>,
     /// Whether what it opens is open, for what opens something.
     pub expanded: Option<bool>,
     pub is_disabled: bool,
@@ -303,9 +305,15 @@ fn build(
         }
     }
 
-    // A control without words is called what its tooltip says.
+    // A control without words is called what its tooltip says, and
+    // the tooltip of a name is about what is called that.
     let mut description = described
         .description()
+        .or_else(|| {
+            label_nodes
+                .iter()
+                .find_map(|&label| description_under(world, label))
+        })
         .and_then(|text| non_empty(text.to_string()))
         .filter(|text| *text != name);
     if name.is_empty()
@@ -327,6 +335,8 @@ fn build(
             && only.name.is_empty()
         {
             only.name = name;
+            only.description =
+                only.description.take().or(description);
             found.append(&mut children);
             return;
         }
@@ -344,6 +354,7 @@ fn build(
         value,
         toggled: described.toggled(),
         selected: described.is_selected(),
+        level: described.level(),
         expanded: described.is_expanded(),
         is_disabled: is_disabled(node),
         is_focused: is_focused(world, entity),
@@ -375,6 +386,7 @@ fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
         value: is_field.then_some(text),
         toggled: None,
         selected: None,
+        level: None,
         expanded: None,
         is_disabled: false,
         is_focused: is_focused(world, node.id()),
@@ -505,6 +517,20 @@ fn text_under(world: &World, node: Entity) -> String {
     let mut texts = Vec::new();
     collect(tree, &mut texts);
     texts.join(" ")
+}
+
+/// The first description at `node` or under it.
+fn description_under(world: &World, node: Entity) -> Option<&str> {
+    world
+        .get::<AccessibilityNode>(node)
+        .and_then(|described| described.description())
+        .or_else(|| {
+            world
+                .get::<Children>(node)
+                .into_iter()
+                .flatten()
+                .find_map(|&child| description_under(world, child))
+        })
 }
 
 /// Every action [`perform`](super::perform()) answers for `node`.

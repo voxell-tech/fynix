@@ -162,6 +162,24 @@ pub fn find_in<'a>(
     tree: &'a [Accessible],
     locator: &Locator,
 ) -> Result<&'a Accessible, NotFound> {
+    locate(tree, locator, false)
+}
+
+/// What contains other parts and is called what `locator` names, in
+/// `tree`: the panel, where [`find_in`] prefers the tab that opens
+/// it.
+pub fn find_group_in<'a>(
+    tree: &'a [Accessible],
+    locator: &Locator,
+) -> Result<&'a Accessible, NotFound> {
+    locate(tree, locator, true)
+}
+
+fn locate<'a>(
+    tree: &'a [Accessible],
+    locator: &Locator,
+    is_group: bool,
+) -> Result<&'a Accessible, NotFound> {
     let path = match locator {
         Locator::Ref(node) => {
             let mut found = Vec::new();
@@ -181,7 +199,7 @@ pub fn find_in<'a>(
         for (scope, within) in &scopes {
             collect(scope, within, &mut there);
         }
-        let mut found = matching(&there, step, is_last);
+        let mut found = matching(&there, step, is_last && !is_group);
         if found.is_empty() {
             return Err(NotFound::Nothing {
                 step: step.to_string(),

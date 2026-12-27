@@ -89,6 +89,9 @@ impl fmt::Display for Accessible {
         if self.selected == Some(true) {
             f.write_str(" [selected]")?;
         }
+        if let Some(level) = self.level {
+            write!(f, " [level={level}]")?;
+        }
         match self.expanded {
             Some(true) => f.write_str(" [expanded]")?,
             Some(false) => f.write_str(" [collapsed]")?,

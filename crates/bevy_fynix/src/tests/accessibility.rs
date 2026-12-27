@@ -273,9 +273,13 @@ fn a_control_without_words_is_called_what_its_tooltip_says() {
             row((label("Not said"),)).describing(hidden),
             text_field(bind_resource(Torch::cursor().name()))
                 .placeholder("A name"),
-            row((text_field(bind_resource(Torch::cursor().name()))
-                .placeholder("Type here"),))
-            .named("Title".to_string()),
+            field_row(
+                label("Title").describing(|described| {
+                    described.set_description("Shown above it");
+                }),
+                text_field(bind_resource(Torch::cursor().name()))
+                    .placeholder("Type here"),
+            ),
         )),
     );
     app.update();
@@ -285,7 +289,7 @@ fn a_control_without_words_is_called_what_its_tooltip_says() {
 - button \"Restore the example values\"
 - button \"Reset\" [description=\"Restore the example values\"]
 - textbox \"A name\": Wall torch
-- textbox \"Title\": Wall torch
+- textbox \"Title\" [description=\"Shown above it\"]: Wall torch
 "
     );
 }
