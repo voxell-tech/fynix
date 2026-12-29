@@ -49,7 +49,19 @@ pub(crate) struct OpenedFor(u32);
 pub struct ContextMenu<V, F, S> {
     inner: V,
     items: F,
+    opens_on_press: bool,
     rows: PhantomData<fn() -> S>,
+}
+
+impl<V, F, S> ContextMenu<V, F, S> {
+    /// Doesn't open on a press, only by [`open_context_menu`] and
+    /// from assistive technology: for a view where a drag with the
+    /// right button does something else, and only a click opens the
+    /// menu.
+    pub fn on_request(mut self) -> Self {
+        self.opens_on_press = false;
+        self
+    }
 }
 
 /// The extension that adds a context menu to any view.
@@ -75,6 +87,7 @@ pub trait ContextMenuExt: Sized {
         ContextMenu {
             inner: self,
             items,
+            opens_on_press: true,
             rows: PhantomData,
         }
     }
@@ -99,7 +112,16 @@ fn open(
     });
 }
 
-/// Opens the menu of `source` at `position`, in logical pixels.
+/// Opens the context menu of the view whose root node is `source` at
+/// `position`, in logical pixels of its window.
+pub fn open_context_menu(
+    world: &mut World,
+    source: Entity,
+    position: Vec2,
+) {
+    open_at(world, source, position);
+}
+
 fn open_at(world: &mut World, source: Entity, position: Vec2) {
     let Ok(mut entity) = world.get_entity_mut(source) else {
         return;
@@ -172,7 +194,9 @@ where
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let source = self.inner.build(cx);
-        cx.world.entity_mut(source).observe(open);
+        if self.opens_on_press {
+            cx.world.entity_mut(source).observe(open);
+        }
         on_action(
             cx.world,
             source,

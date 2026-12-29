@@ -37,7 +37,9 @@ pub use button::{
 };
 pub use checkbox::{Checkbox, checkbox};
 pub(crate) use context_menu::dismiss as dismiss_context_menu;
-pub use context_menu::{ContextMenu, ContextMenuExt};
+pub use context_menu::{
+    ContextMenu, ContextMenuExt, open_context_menu,
+};
 pub use divider::{Axis, Divider, divider, revealed};
 pub use dropdown::{
     Dropdown, MenuEntry, MenuTitle, dropdown, menu_button,
