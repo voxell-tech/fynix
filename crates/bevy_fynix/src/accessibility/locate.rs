@@ -23,12 +23,18 @@ const SEPARATOR: &str = " > ";
 /// It is written as a path of names, `Details > Position > x`, each
 /// in what the one before it names, with whatever is between them
 /// left out. A name can be quoted and preceded by a role, as an
-/// [`outline`](super::outline()) writes them: `button "Save"`. A `ref` of
-/// an outline, `31v0`, names that one control for as long as it is
-/// there.
+/// [`outline`](super::outline()) writes them: `button "Save"`.
+///
+/// A ref of an outline, `31v0` or `ref=31v0`, names that one control
+/// for as long as it is there. A control may be called `31v0` too: it
+/// is found where none has that ref, and `"31v0"` in quotes is the
+/// name and never the ref.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Locator {
     Ref(Entity),
+    /// The control with the ref, or else the one with the name.
+    RefOrName(Entity, String),
     Path(Vec<Step>),
 }
 
@@ -49,8 +55,13 @@ impl From<Entity> for Locator {
 impl From<&str> for Locator {
     fn from(text: &str) -> Self {
         let text = text.trim();
-        if let Some(node) = parse_ref(text) {
+        if let Some(node) =
+            text.strip_prefix("ref=").and_then(parse_ref)
+        {
             return Self::Ref(node);
+        }
+        if let Some(node) = parse_ref(text) {
+            return Self::RefOrName(node, text.into());
         }
         let mut path = Vec::new();
         let mut rest = Some(text);
@@ -118,9 +129,8 @@ impl fmt::Display for Step {
     }
 }
 
-/// `12v0`, as an entity writes itself, with or without `ref=`.
+/// `12v0`, as an entity writes itself.
 fn parse_ref(text: &str) -> Option<Entity> {
-    let text = text.strip_prefix("ref=").unwrap_or(text);
     let (index, generation) = text.split_once('v')?;
     Some(Entity::from_index_and_generation(
         EntityIndex::from_raw_u32(index.parse().ok()?)?,
@@ -230,18 +240,48 @@ fn locate<'a>(
     locator: &Locator,
     wanted: Wanted,
 ) -> Result<&'a Accessible, NotFound> {
-    let path = match locator {
+    match locator {
         Locator::Ref(node) => {
-            let mut found = Vec::new();
-            collect(tree, "", &mut found);
-            return found
-                .into_iter()
-                .find(|found| found.part.node == *node)
-                .map(|found| found.part)
-                .ok_or(NotFound::Gone(*node));
+            part_of(tree, *node).ok_or(NotFound::Gone(*node))
         }
-        Locator::Path(path) => path,
-    };
+        Locator::RefOrName(node, name) => {
+            if let Some(part) = part_of(tree, *node) {
+                return Ok(part);
+            }
+            let step = Step {
+                role: None,
+                name: name.clone(),
+            };
+            match locate_path(tree, &[step], wanted) {
+                Err(NotFound::Nothing { .. }) => {
+                    Err(NotFound::Gone(*node))
+                }
+                found => found,
+            }
+        }
+        Locator::Path(path) => locate_path(tree, path, wanted),
+    }
+}
+
+/// The part of `tree` that `node` is.
+pub(super) fn part_of(
+    tree: &[Accessible],
+    node: Entity,
+) -> Option<&Accessible> {
+    tree.iter().find_map(|part| {
+        if part.node == node {
+            Some(part)
+        } else {
+            part_of(&part.children, node)
+        }
+    })
+}
+
+fn locate_path<'a>(
+    tree: &'a [Accessible],
+    path: &[Step],
+    wanted: Wanted,
+) -> Result<&'a Accessible, NotFound> {
     let mut scopes = vec![(tree, String::new())];
     for (at, step) in path.iter().enumerate() {
         let is_last = at + 1 == path.len();
@@ -400,9 +440,7 @@ fn matching<'a, 'b>(
 }
 
 fn contains(part: &Accessible, node: Entity) -> bool {
-    part.children
-        .iter()
-        .any(|child| child.node == node || contains(child, node))
+    part_of(&part.children, node).is_some()
 }
 
 /// What to say there is instead of `step`: what is called something

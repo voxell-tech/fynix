@@ -20,6 +20,7 @@ use bevy::ui::{
 use bevy::ui_widgets::{Activate, Button, MenuItem};
 use bevy::window::PrimaryWindow;
 
+use super::locate::part_of;
 use super::tree::{
     is_disabled, is_focusable, is_given_action, is_out_of_layout,
     is_shown,
@@ -208,7 +209,7 @@ fn check(
         return Err(Refused::Gone(node));
     }
     let tree = read(world);
-    let control = first_of(&tree, node)
+    let control = written(&tree, node)
         .unwrap_or_else(|| format!("the control {node}"));
     if action != Action::ScrollIntoView
         && world
@@ -236,7 +237,7 @@ fn dialog_over(
         .iter(world)
         .filter(|(_, described)| described.is_modal())
         .filter_map(|(dialog, _)| {
-            Some((dialog, first_of(tree, dialog)?))
+            Some((dialog, written(tree, dialog)?))
         })
         .collect::<Vec<_>>();
     let node = ancestors.first().copied();
@@ -286,14 +287,8 @@ fn is_apart(world: &mut World, one: Entity, other: Entity) -> bool {
 }
 
 /// `node` in `tree`, as an outline writes it.
-fn first_of(tree: &[Accessible], node: Entity) -> Option<String> {
-    tree.iter().find_map(|part| {
-        if part.node == node {
-            Some(part.to_string())
-        } else {
-            first_of(&part.children, node)
-        }
-    })
+fn written(tree: &[Accessible], node: Entity) -> Option<String> {
+    part_of(tree, node).map(Accessible::to_string)
 }
 
 /// `node` and what it is in, from the inside out. Empty when it does

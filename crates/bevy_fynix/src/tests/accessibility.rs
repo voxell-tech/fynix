@@ -17,9 +17,9 @@ use lenz::Lenz;
 use super::Plain;
 use super::layout::laid_out;
 use crate::accessibility::{
-    AccessibleExt, Action, ActionData, Refused, Role, accesskit,
-    changes, find, find_for, find_group_in, find_in, outline,
-    perform, read,
+    AccessibleExt, Action, ActionData, NotFound, Refused, Role,
+    accesskit, changes, find, find_for, find_group_in, find_in,
+    outline, perform, read,
 };
 use crate::interact::InteractExt;
 use crate::views::{
@@ -382,6 +382,41 @@ fn a_name_is_found_as_an_outline_writes_it() {
         let found = find(app.world_mut(), line).unwrap();
         assert_eq!(found.name, name);
     }
+}
+
+#[test]
+fn a_control_called_as_a_ref_is_written_is_found() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        row((
+            button(label("4v4")).on_activate(|_| {}),
+            button(label("Burn")).on_activate(|_| {}),
+        )),
+    );
+    app.update();
+    let named = |app: &mut App, name: &str| {
+        find(app.world_mut(), name).map(|found| found.name)
+    };
+    for name in ["4v4", "\"4v4\"", "button \"4v4\""] {
+        assert_eq!(named(&mut app, name), Ok("4v4".into()), "{name}");
+    }
+    let none = named(&mut app, "ref=4v4");
+    assert!(matches!(none, Err(NotFound::Gone(_))));
+    let none = named(&mut app, "5v5");
+    assert!(matches!(none, Err(NotFound::Gone(_))));
+
+    // The ref wins over a name written the same.
+    let burn = find(app.world_mut(), "Burn").unwrap().node;
+    mount::<Plain>(
+        app.world_mut(),
+        button(label(burn.to_string())).on_activate(|_| {}),
+    );
+    app.update();
+    let written = burn.to_string();
+    assert_eq!(named(&mut app, &written), Ok("Burn".into()));
+    let quoted = format!("{written:?}");
+    assert_eq!(named(&mut app, &quoted), Ok(written));
 }
 
 #[test]
