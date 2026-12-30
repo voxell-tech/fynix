@@ -610,15 +610,21 @@ fn what_is_scrolled_to_is_clear_of_the_padding() {
                 .boxed()
         })
         .collect::<Vec<_>>();
-    let area = scroll(rows).height(px(60.0)).gap(0.0);
-    mount::<Plain>(
-        app.world_mut(),
-        area.padding(UiRect::all(px(10.0))),
-    );
+    let area = scroll(rows)
+        .height(px(60.0))
+        .gap(0.0)
+        .padding(UiRect::all(px(10.0)))
+        .named("Rows".to_string());
+    mount::<Plain>(app.world_mut(), area);
     app.update();
+    let rect = |app: &mut App, name: &str| {
+        find(app.world_mut(), name).unwrap().rect
+    };
     for name in ["Row 7", "Row 1"] {
         act(&mut app, name, Action::ScrollIntoView, None).unwrap();
-        assert!(find(app.world_mut(), name).unwrap().is_in_view);
+        let shown = rect(&mut app, "Rows").inflate(-10.0);
+        let row = rect(&mut app, name);
+        assert!(shown.contains(row.min) && shown.contains(row.max));
     }
 }
 
