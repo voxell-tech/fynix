@@ -11,7 +11,7 @@ use crate::Bevy;
 use crate::accessibility::{describe, describe_activation};
 use crate::interact::{Action, Interactive, Semantics};
 use crate::state::{Focused, Hovered, Pressed, State};
-use crate::views::behavior::add_activate;
+use crate::views::behavior::{Handler, add_activate};
 
 impl Interactive for Bevy {
     type Hovered = State<Hovered>;
@@ -23,16 +23,7 @@ impl Interactive for Bevy {
         node: Entity,
         action: Action<Self>,
     ) {
-        // Bevy only activates a button or a menu item, from a click
-        // or from Enter or Space while it has focus.
-        if let Ok(mut entity) = world.get_entity_mut(node)
-            && !entity.contains::<Button>()
-            && !entity.contains::<MenuItem>()
-        {
-            entity.insert(Button);
-        }
-        describe_activation(world, node);
-        add_activate(
+        activate_with(
             world,
             node,
             Box::new(move |world, _| action(world)),
@@ -53,6 +44,24 @@ impl Interactive for Bevy {
             }
         });
     }
+}
+
+/// Runs `handler` with `node` whenever `node` is activated.
+pub(crate) fn activate_with(
+    world: &mut World,
+    node: Entity,
+    handler: Handler,
+) {
+    // Bevy only activates a button or a menu item, from a click or
+    // from Enter or Space while it has focus.
+    if let Ok(mut entity) = world.get_entity_mut(node)
+        && !entity.contains::<Button>()
+        && !entity.contains::<MenuItem>()
+    {
+        entity.insert(Button);
+    }
+    describe_activation(world, node);
+    add_activate(world, node, handler);
 }
 
 #[cfg(test)]

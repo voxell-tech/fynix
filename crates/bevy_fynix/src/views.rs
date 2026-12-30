@@ -29,7 +29,9 @@ mod virtual_list;
 
 pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
-pub use behavior::{BehaviorExt, SpawnedWith, Tagged, Toned};
+pub use behavior::{
+    BehaviorExt, OnActivateWith, SpawnedWith, Tagged, Toned,
+};
 pub(crate) use button::plugin as button_plugin;
 pub use button::{
     Button, TintedIcon, button, danger, ghost, icon_button, menu_bar,

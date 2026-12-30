@@ -11,6 +11,7 @@ use bevy::ecs::world::World;
 use bevy::ui_widgets::Activate;
 
 use crate::backend::SpawnHooks;
+use crate::interactive::activate_with;
 use crate::tokens::Tone;
 use crate::views::{Icon, Label, Rich};
 use crate::{Bevy, Cx, View};
@@ -23,6 +24,12 @@ pub(crate) type Handler =
 /// The handlers a node runs on [`Activate`], in the order given.
 #[derive(Component)]
 struct ActivateHandlers(Vec<Handler>);
+
+/// A view whose root node runs a handler with itself when activated.
+pub struct OnActivateWith<V> {
+    inner: V,
+    handler: Handler,
+}
 
 /// A view whose root node has a component.
 pub struct Tagged<V, C> {
@@ -87,6 +94,14 @@ pub(crate) fn add_activate(
     }
 }
 
+impl<T, V: View<Bevy, T>> View<Bevy, T> for OnActivateWith<V> {
+    fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
+        let node = self.inner.build(cx);
+        activate_with(cx.world, node, self.handler);
+        node
+    }
+}
+
 impl<T, V: View<Bevy, T>, C: Component> View<Bevy, T>
     for Tagged<V, C>
 {
@@ -129,6 +144,19 @@ impl<T: 'static, V: View<Bevy, T>> View<Bevy, T> for Toned<V> {
 
 /// The behaviour modifiers available on any view.
 pub trait BehaviorExt: Sized {
+    /// This view, running `handler` when its root node is activated,
+    /// as [`on_activate`](crate::interact::InteractExt::on_activate)
+    /// does, with the root node passed to `handler` too.
+    fn on_activate_with(
+        self,
+        handler: impl Fn(&mut World, Entity) + Send + Sync + 'static,
+    ) -> OnActivateWith<Self> {
+        OnActivateWith {
+            inner: self,
+            handler: Box::new(handler),
+        }
+    }
+
     /// This view, with `component` on its root node.
     fn tagged<C: Component>(self, component: C) -> Tagged<Self, C> {
         Tagged {
