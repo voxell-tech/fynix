@@ -17,6 +17,7 @@ use bevy::ui::{
     UiGlobalTransform,
 };
 
+use super::perform::is_inherent;
 use super::publish::Published;
 use super::{LabelledBy, ShownOnHover};
 use crate::leave::Leaving;
@@ -164,8 +165,7 @@ fn visit(
         .map(|described| &described.0)
         .filter(|described| {
             described.role() != Role::Label
-                && (says_anything(described)
-                    || node.contains::<LabelledBy>())
+                && says_anything(&node, described)
         });
     match described {
         Some(described) => {
@@ -216,15 +216,19 @@ pub(super) fn is_shown(node: &EntityRef) -> Option<bool> {
     }
 }
 
-fn says_anything(described: &accesskit::Node) -> bool {
+fn says_anything(
+    node: &EntityRef,
+    described: &accesskit::Node,
+) -> bool {
     !matches!(
         described.role(),
         Role::GenericContainer | Role::Unknown | Role::Image
     ) || described.label().is_some()
         || !described.labelled_by().is_empty()
-        || described.supports_action(Action::Click)
-        || described.supports_action(Action::SetValue)
-        || described.supports_action(Action::ShowContextMenu)
+        || node.contains::<LabelledBy>()
+        || [Action::Click, Action::SetValue, Action::ShowContextMenu]
+            .into_iter()
+            .any(|action| is_given_action(node, action))
 }
 
 /// Whether `part` floats over what opened it.
@@ -285,7 +289,7 @@ fn build(
     let role = match described.role() {
         // A frame with a name.
         Role::GenericContainer | Role::Unknown => {
-            if described.supports_action(Action::Click) {
+            if is_given_action(node, Action::Click) {
                 Role::Button
             } else {
                 Role::Group
@@ -314,7 +318,7 @@ fn build(
     // The texts directly in a control are its name, or what it is set
     // to.
     let is_row_of_texts = role == Role::Group
-        && described.supports_action(Action::ShowContextMenu)
+        && is_given_action(node, Action::ShowContextMenu)
         && children.iter().all(Accessible::is_text);
     let takes_name = name.is_empty()
         && (is_named_by_content(role) || is_row_of_texts);
@@ -353,7 +357,7 @@ fn build(
         name = text;
     }
 
-    let actions = actions(world, node, described);
+    let actions = actions(node);
     let is_group = role == Role::Group && actions.is_empty();
     if is_group {
         // A frame around one control, and what it opens, says what
@@ -434,11 +438,7 @@ fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
         shortcut: None,
         rect,
         is_in_view,
-        actions: if is_field {
-            vec![Action::Focus]
-        } else {
-            Vec::new()
-        },
+        actions: if is_field { actions(node) } else { Vec::new() },
         children: Vec::new(),
     }
 }
@@ -580,12 +580,21 @@ fn description_under(world: &World, node: Entity) -> Option<&str> {
         })
 }
 
-/// Every action [`perform`](super::perform()) answers for `node`.
-fn actions(
-    world: &World,
+/// Whether the description of `node` has `action` itself, and not
+/// because it was published.
+pub(super) fn is_given_action(
     node: &EntityRef,
-    described: &accesskit::Node,
-) -> Vec<Action> {
+    action: Action,
+) -> bool {
+    node.get::<AccessibilityNode>()
+        .is_some_and(|described| described.supports_action(action))
+        && !node.get::<Published>().is_some_and(|published| {
+            published.actions.contains(&action)
+        })
+}
+
+/// Every action [`perform`](super::perform()) answers for `node`.
+fn actions(node: &EntityRef) -> Vec<Action> {
     [
         Action::Click,
         Action::Focus,
@@ -602,8 +611,7 @@ fn actions(
     ]
     .into_iter()
     .filter(|&action| {
-        described.supports_action(action)
-            || super::perform::is_inherent(world, node, action)
+        is_given_action(node, action) || is_inherent(node, action)
     })
     .collect()
 }

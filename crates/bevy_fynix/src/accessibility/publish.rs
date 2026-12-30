@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use accesskit::Role;
+use accesskit::{Action, Role};
 use bevy::a11y::{
     AccessibilityNode, AccessibilityRequested, ActionRequest,
 };
@@ -15,18 +15,21 @@ use bevy::ecs::system::{Commands, Local};
 use bevy::ecs::world::World;
 use bevy::time::{Real, Time};
 
-use super::tree::{entity_of, given_name, given_value};
+use super::tree::{
+    entity_of, given_name, given_value, is_given_action,
+};
 use super::{Accessible, perform, read};
 
 /// How often names and texts are published again.
 const PERIOD: Duration = Duration::from_millis(200);
 
-/// On a node: the name and the value published for it, from what it
-/// contains. It was given neither itself.
+/// On a node: what was published for it, from what it contains and
+/// what it answers. Its own description has none of it.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Published {
     pub(super) name: Option<String>,
     pub(super) value: Option<String>,
+    pub(super) actions: Vec<Action>,
 }
 
 /// Runs what assistive technology requested of the controls.
@@ -49,8 +52,9 @@ pub(super) fn answer_requests(
 }
 
 /// Publishes the name and the value of each control that has them
-/// from its content, and each text, which assistive technology reads
-/// nowhere else. Nothing runs while there is no assistive technology.
+/// from its content, the actions it answers without a handler, and
+/// each text, which assistive technology reads nowhere else. Nothing
+/// runs while there is no assistive technology.
 pub(super) fn publish(
     world: &mut World,
     mut last: Local<Option<Duration>>,
@@ -114,7 +118,18 @@ fn publish_part(
             })
         })
     };
-    let published = Published { name, value };
+    let actions = part
+        .actions
+        .iter()
+        .copied()
+        .chain([Action::ScrollIntoView])
+        .filter(|&action| !is_given_action(&entity, action))
+        .collect();
+    let published = Published {
+        name,
+        value,
+        actions,
+    };
     set_published(world, part.node, part.role, published);
 }
 
@@ -151,6 +166,12 @@ fn set_published(
             described.clear_value();
         }
         None => {}
+    }
+    for &action in &old.actions {
+        described.remove_action(action);
+    }
+    for &action in &new.actions {
+        described.add_action(action);
     }
     entity.insert(AccessibilityNode(described));
     if new == Published::default() {

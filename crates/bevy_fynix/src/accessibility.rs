@@ -37,6 +37,7 @@ pub use locate::{
 };
 pub use outline::{changes, outline};
 pub use perform::{Refused, allowed, perform};
+use publish::Published;
 pub use tree::{Accessible, read, read_under};
 
 use crate::prop::Prop;
@@ -135,6 +136,9 @@ pub fn on_action(
     handlers.0.retain(|(answered, _)| *answered != action);
     handlers.0.push((action, handler));
     entity.insert(handlers);
+    if let Some(mut published) = entity.get_mut::<Published>() {
+        published.actions.retain(|&other| other != action);
+    }
 }
 
 /// Says that `node` is activated by a press, as a button is unless it

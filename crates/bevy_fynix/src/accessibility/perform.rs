@@ -17,7 +17,8 @@ use bevy::ui::{
 use bevy::ui_widgets::{Activate, Button, MenuItem};
 
 use super::tree::{
-    is_disabled, is_focusable, is_out_of_layout, is_shown,
+    is_disabled, is_focusable, is_given_action, is_out_of_layout,
+    is_shown,
 };
 use super::{
     Accessible, ActionHandlers, read, read_under, requested_option,
@@ -256,11 +257,7 @@ fn ancestors(world: &World, node: Entity) -> Vec<Entity> {
 }
 
 /// Whether `node` answers `action` with no handler for it.
-pub(super) fn is_inherent(
-    _: &World,
-    node: &EntityRef,
-    action: Action,
-) -> bool {
+pub(super) fn is_inherent(node: &EntityRef, action: Action) -> bool {
     let scrolls = |x: bool| {
         node.contains::<ScrollPosition>()
             && node.get::<Node>().is_some_and(|node| {
@@ -304,8 +301,7 @@ fn described<'a>(
 fn is_clicked(node: &EntityRef) -> bool {
     node.contains::<Button>()
         || node.contains::<MenuItem>()
-        || described(node)
-            .is_some_and(|node| node.supports_action(Action::Click))
+        || is_given_action(node, Action::Click)
 }
 
 /// Has `node` switched on or off, or the option of a group chosen, by
@@ -365,7 +361,7 @@ fn inherent(
     data: Option<&ActionData>,
 ) -> Option<Result<(), String>> {
     let entity = world.get_entity(node).ok()?;
-    if !is_inherent(world, &entity, action) {
+    if !is_inherent(&entity, action) {
         return None;
     }
     let activates =
