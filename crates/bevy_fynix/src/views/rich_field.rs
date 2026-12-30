@@ -588,15 +588,15 @@ where
                 let holder = cx.build(
                     frame().position(PositionType::Absolute).inset(
                         UiRect {
-                            left: px(0.0),
-                            top: px(0.0),
-                            ..UiRect::all(Val::Auto)
+                            bottom: Val::Auto,
+                            ..UiRect::all(px(0.0))
                         },
                     ),
                 );
                 let shown = cx.under(holder, |cx| {
                     cx.build(
                         label(self.placeholder)
+                            .wrap(true)
                             .tone(Tone::Faint)
                             .opacity(placeholder_opacity),
                     )
