@@ -11,7 +11,7 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::observer::On;
-use bevy::ecs::query::{Changed, Has};
+use bevy::ecs::query::{Changed, Has, Or, With};
 use bevy::ecs::system::{Commands, Query, Res};
 use bevy::ecs::world::{DeferredWorld, World};
 use bevy::input::ButtonInput;
@@ -102,10 +102,16 @@ type Snapshot = (String, (usize, usize));
 ///
 /// A key with no step to take propagates, so an app may observe it at
 /// the window for its own undo.
+///
+/// The steps of a [`TextInput`] are kept while something other than a
+/// text has the focus, such as a menu that undoes. They end with
+/// Enter and Escape, and when another text is edited.
 #[derive(Component, Default)]
 #[component(on_add = start_history)]
 pub struct TextHistory {
     steps: History<Snapshot>,
+    /// The steps to take that no key requested.
+    requested: Vec<Direction>,
     last: String,
     /// The selection when the text was last seen.
     selection: (usize, usize),
@@ -122,10 +128,34 @@ impl TextHistory {
     /// from outside with the selection `from` one byte to another.
     pub fn reset(&mut self, text: &str, selection: (usize, usize)) {
         self.steps.reset();
+        self.requested.clear();
         self.last = text.into();
         self.selection = selection;
         self.composed = false;
         self.clipped = false;
+    }
+
+    /// Goes back one step before the next layout, as the undo key
+    /// does. The resulting text of a [`TextInput`] nobody is editing
+    /// goes to its handler. A read-only text stays as it is.
+    pub fn undo(&mut self) {
+        self.requested.push(Direction::Undo);
+    }
+
+    /// Goes forward to what was undone last, as [`undo`](Self::undo)
+    /// goes back.
+    pub fn redo(&mut self) {
+        self.requested.push(Direction::Redo);
+    }
+
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        self.steps.can_step(Direction::Undo)
+    }
+
+    /// Whether there is an undone step to redo.
+    pub fn can_redo(&self) -> bool {
+        self.steps.can_step(Direction::Redo)
     }
 
     /// Whether there is a step to go in the direction `way`, given
@@ -430,13 +460,44 @@ fn track(world: &mut World, node: Entity) {
     history.steps.record((before, at), change, now);
 }
 
-/// Has each input whose text changed note it in its history.
+/// Has each input whose text changed note it in its history, and
+/// takes the steps requested of a history.
 pub(crate) fn track_edits(
-    changed: Query<Entity, Changed<EditableText>>,
+    changed: Query<
+        Entity,
+        Or<(Changed<EditableText>, Changed<TextHistory>)>,
+    >,
     mut commands: Commands,
 ) {
     for node in &changed {
-        commands.queue(move |world: &mut World| track(world, node));
+        commands.queue(move |world: &mut World| {
+            track(world, node);
+            step_requested(world, node);
+        });
+    }
+}
+
+/// Takes the steps requested of the history of `node`.
+fn step_requested(world: &mut World, node: Entity) {
+    let requested = world
+        .get_mut::<TextHistory>(node)
+        .filter(|history| !history.requested.is_empty())
+        .map(|mut history| core::mem::take(&mut history.requested))
+        .unwrap_or_default();
+    let is_editable = world.get_entity(node).is_ok_and(|node| {
+        is_editable(
+            node.get::<TextReadWriteMode>(),
+            node.contains::<InteractionDisabled>(),
+        )
+    });
+    if requested.is_empty() || !is_editable {
+        return;
+    }
+    for way in requested {
+        step(world, node, way);
+    }
+    if !is_editing(world, node) {
+        commit(world, node, false);
     }
 }
 
@@ -574,11 +635,17 @@ pub(super) fn focus(world: &mut World, node: Entity) {
 fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
     let node = gained.event_target();
     commands.queue(move |world: &mut World| {
-        // A new edit starts from what is shown.
         track(world, node);
-        if let Some(mut history) = world.get_mut::<TextHistory>(node)
-        {
-            history.steps.reset();
+        // The steps of the text edited before end.
+        let mut inputs = world
+            .query_filtered::<(Entity, &mut TextHistory), With<Entry>>(
+            );
+        for (other, mut history) in inputs.iter_mut(world) {
+            if other != node
+                && (history.can_undo() || history.can_redo())
+            {
+                history.steps.reset();
+            }
         }
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
             entry.editing = true;
@@ -713,6 +780,7 @@ fn key(
         if let Some(mut entry) = world.get_mut::<Entry>(node) {
             entry.editing = false;
         }
+        restart_history(world.into(), node);
         if let Some(mut focus) =
             world.get_resource_mut::<InputFocus>()
             && focus.get() == Some(node)

@@ -51,7 +51,7 @@ use scroll::{CaretReveal, MaxLines};
 use super::atom::{Atom, AtomBox};
 use super::field::{defaults, describe_placeholder};
 use super::frame::{Frame, FrameProps, frame};
-use super::history::History;
+use super::history::{Direction, History};
 use super::label::label;
 use super::overlay::{DrawnLayout, sync_drawn_layout};
 use super::rich::{Span, rich};
@@ -315,6 +315,26 @@ impl RichField {
     /// stays by what it was by, and a selection is dropped.
     pub fn remove_atom(&mut self, key: impl Into<String>) {
         self.pending.push(Edit::RemoveAtom(key.into()));
+    }
+
+    /// Goes back one step of editing, as the undo key does.
+    pub fn undo(&mut self) {
+        self.pending.push(Edit::Undo);
+    }
+
+    /// Goes forward to what was undone last.
+    pub fn redo(&mut self) {
+        self.pending.push(Edit::Redo);
+    }
+
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        self.history.can_step(Direction::Undo)
+    }
+
+    /// Whether there is an undone step to redo.
+    pub fn can_redo(&self) -> bool {
+        self.history.can_step(Direction::Redo)
     }
 
     /// Moves the caret to `caret`, dropping the selection. Nothing

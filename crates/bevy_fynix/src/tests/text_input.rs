@@ -7,7 +7,9 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::resource::Resource;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
-use bevy::input_focus::{InputDispatchPlugin, InputFocusPlugin};
+use bevy::input_focus::{
+    InputDispatchPlugin, InputFocus, InputFocusPlugin,
+};
 use bevy::text::{
     EditableText, Font, TextEdit, TextPlugin, TextReadWriteMode,
 };
@@ -18,7 +20,7 @@ use lenz::Lenz;
 use super::layout::laid_out;
 use super::{Plain, children};
 use crate::accessibility::{Action, ActionData, Refused, perform};
-use crate::views::text_field;
+use crate::views::{TextHistory, text_field};
 use crate::{bind_resource, mount};
 
 const INTER: &[u8] =
@@ -65,14 +67,24 @@ impl Typed {
         );
         let input = children(&app, field)[0];
         app.update();
-        perform(app.world_mut(), input, Action::Focus, None).unwrap();
-        app.world_mut()
-            .get_mut::<EditableText>(input)
-            .unwrap()
-            .queue_edit(TextEdit::TextEnd(false));
         let mut typed = Self { app, window, input };
-        typed.wait(3);
+        typed.focus();
         typed
+    }
+
+    fn focus(&mut self) {
+        let world = self.app.world_mut();
+        perform(world, self.input, Action::Focus, None).unwrap();
+        self.queue(TextEdit::TextEnd(false));
+        self.wait(3);
+    }
+
+    fn queue(&mut self, edit: TextEdit) {
+        self.app
+            .world_mut()
+            .get_mut::<EditableText>(self.input)
+            .unwrap()
+            .queue_edit(edit);
     }
 
     fn wait(&mut self, frames: usize) {
@@ -168,29 +180,22 @@ fn an_undo_key_leaves_a_read_only_text() {
 #[test]
 fn a_key_applies_the_edits_of_its_frame_first() {
     // What is pasted, and the key after it, in one slow frame.
-    let paste = |typed: &mut Typed| {
-        typed
-            .app
-            .world_mut()
-            .get_mut::<EditableText>(typed.input)
-            .unwrap()
-            .queue_edit(TextEdit::Insert("pasted".into()));
-    };
+    let pasted = || TextEdit::Insert("pasted".into());
     let mut typed = Typed::new("");
     typed.write(["o", "a", "k"]);
-    paste(&mut typed);
+    typed.queue(pasted());
     typed.undo();
     assert_eq!(typed.shown(), "oak");
     typed.undo();
     assert_eq!(typed.shown(), "");
 
-    paste(&mut typed);
+    typed.queue(pasted());
     typed.down(KeyCode::Escape, Key::Escape);
     typed.wait(2);
     assert_eq!(typed.shown(), "");
 
     let mut typed = Typed::new("ab");
-    paste(&mut typed);
+    typed.queue(pasted());
     typed.down(KeyCode::Enter, Key::Enter);
     typed.wait(2);
     assert_eq!(typed.shown(), "abpasted");
@@ -231,6 +236,37 @@ fn a_held_erase_key_is_one_step() {
         typed.undo();
         assert_eq!(typed.shown(), left);
     }
+}
+
+#[test]
+fn an_edit_menu_steps_through_the_text_edited_last() {
+    let mut typed = Typed::new("ab");
+    typed.write(["c", " ", "d"]);
+    let step = |typed: &mut Typed, step: fn(&mut TextHistory)| {
+        let world = typed.app.world_mut();
+        step(&mut world.get_mut(typed.input).unwrap());
+        typed.wait(1);
+        let world = typed.app.world();
+        let history = world.get::<TextHistory>(typed.input).unwrap();
+        let name = world.resource::<Torch>().name.clone();
+        (name, history.can_undo(), history.can_redo())
+    };
+    // The menu has the focus, so what a step results in is committed.
+    typed.app.world_mut().resource_mut::<InputFocus>().clear();
+    typed.wait(2);
+    let undo = TextHistory::undo;
+    assert_eq!(step(&mut typed, undo), ("abc ".into(), true, true));
+    assert_eq!(step(&mut typed, undo), ("ab".into(), false, true));
+    let redo = TextHistory::redo;
+    assert_eq!(step(&mut typed, redo), ("abc ".into(), true, true));
+    // Edited again, it goes on from there, and commits at the end.
+    typed.focus();
+    assert_eq!(step(&mut typed, undo), ("abc ".into(), false, true));
+    assert_eq!(typed.shown(), "ab");
+
+    typed.down(KeyCode::Enter, Key::Enter);
+    typed.wait(1);
+    assert_eq!(step(&mut typed, redo), ("ab".into(), false, false));
 }
 
 #[test]
