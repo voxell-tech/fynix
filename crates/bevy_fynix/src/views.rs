@@ -1,7 +1,7 @@
 //! The views this crate ships.
 
 mod atom;
-mod behavior;
+pub(crate) mod behavior;
 mod button;
 mod checkbox;
 mod context_menu;
@@ -11,6 +11,7 @@ mod field;
 mod field_row;
 mod foldable;
 mod frame;
+mod history;
 mod icon;
 mod label;
 mod menu;
@@ -29,7 +30,7 @@ mod virtual_list;
 pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
 pub use behavior::{
-    BehaviorExt, OnActivate, SpawnedWith, Tagged, Toned,
+    BehaviorExt, OnActivateWith, SpawnedWith, Tagged, Toned,
 };
 pub(crate) use button::plugin as button_plugin;
 pub use button::{
@@ -38,13 +39,16 @@ pub use button::{
 };
 pub use checkbox::{Checkbox, checkbox};
 pub(crate) use context_menu::dismiss as dismiss_context_menu;
-pub use context_menu::{ContextMenu, ContextMenuExt};
+pub use context_menu::{
+    ContextMenu, ContextMenuExt, open_context_menu,
+};
 pub use divider::{Axis, Divider, divider, revealed};
 pub use dropdown::{
     Dropdown, MenuEntry, MenuTitle, dropdown, menu_button,
 };
 pub(crate) use dropdown::{
-    ListWidth, Parts, close, list, on_menu_event as toggle_dropdown,
+    ListWidth, Parts, close, describe_opener, list,
+    on_menu_event as toggle_dropdown,
 };
 pub use field::{TextField, text_field};
 pub use field_row::{AnimatedField, FieldRow, HasAction, field_row};
@@ -60,11 +64,12 @@ pub(crate) use menu::{
     close_on_escape, close_on_outside_press, despawn_orphans,
     focus_initial_row,
 };
+pub(crate) use number_field::Unit;
 pub use number_field::{Number, NumberField, number_field};
-pub(crate) use popup::plugin as popup_plugin;
 pub use popup::{
     DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
 };
+pub(crate) use popup::{open_order, plugin as popup_plugin};
 pub use rich::{
     ItalicFaces, LineColor, Rich, RichAtoms, RichProps, Span,
     SpanStyle, Spans, rich,
@@ -79,10 +84,14 @@ pub use slider::{Slider, slider};
 pub use stack::{
     RootComponents, Stack, column, overlay, row, scroll,
 };
-pub(crate) use text_input::sync_text_inputs;
-pub use text_input::{TextInput, TextInputProps};
-pub(crate) use tooltip::tick as tick_tooltips;
+pub use text_input::{TextHistory, TextInput, TextInputProps};
+pub(crate) use text_input::{
+    sync_text_inputs, track_each_edit, track_edits,
+};
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
+pub(crate) use tooltip::{
+    pass_presses_through, tick as tick_tooltips,
+};
 pub(crate) use virtual_list::plugin as virtual_list_plugin;
 pub use virtual_list::{
     RowSlot, RowSpan, VirtualList, VirtualListView, virtual_list,

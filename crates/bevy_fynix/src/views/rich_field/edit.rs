@@ -13,6 +13,7 @@ use parley::{Brush, Layout};
 use super::RichField;
 use super::content::{Caret, MARKER, without_markers};
 use crate::views::Atom;
+use crate::views::history::{self, Change, Direction};
 
 /// What the caret can be moved by.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +48,11 @@ pub(super) enum Edit {
     SelectAll,
     /// Drops the selection, leaving the caret where it ended.
     Collapse,
+    /// Types text at the caret, which joins the typing before it.
     Insert(String),
+    /// Puts text in at the caret that came from elsewhere, a paste,
+    /// an input method's commit or a call, as a step of its own.
+    Commit(String),
     InsertAtom(Atom),
     /// Removes the atoms with this key.
     RemoveAtom(String),
@@ -57,6 +62,10 @@ pub(super) enum Edit {
     Copy,
     Cut,
     Paste,
+    /// Goes back to the content before the last step of editing.
+    Undo,
+    /// Goes forward again to what the last undo took away.
+    Redo,
     /// A press at a point of the text, `taps` presses in a row.
     Press {
         at: Vec2,
@@ -92,6 +101,7 @@ impl RichField {
         let range = range.start.min(len)..range.end.min(len);
         let focus = selection.focus();
         let is_cut = matches!(edit, Edit::Cut);
+        let is_typed = matches!(edit, Edit::Insert(_));
         let moved = match edit {
             Edit::Move(motion, extend) => {
                 motion.apply(selection, layout, extend)
@@ -135,18 +145,59 @@ impl RichField {
                 Some((cursor, _)) => selection.extend(cursor),
                 None => selection.extend_to_point(layout, at.x, at.y),
             },
-            Edit::Insert(text) => {
+            Edit::Insert(text) | Edit::Commit(text) => {
+                let change = Some(&range)
+                    .filter(|range| range.is_empty())
+                    .filter(|_| is_typed)
+                    .and_then(|range| {
+                        history::typing(
+                            &self.content.text()[..range.start],
+                            &text,
+                        )
+                    })
+                    .unwrap_or(Change::Other);
                 return !text.is_empty()
-                    && self.replace(range, Replacement::Text(text));
+                    && self.replace(
+                        range,
+                        Replacement::Text(text),
+                        change,
+                        focus.index(),
+                    );
             }
             Edit::InsertAtom(atom) => {
-                return self.replace(range, Replacement::Atom(atom));
+                return self.replace(
+                    range,
+                    Replacement::Atom(atom),
+                    Change::Other,
+                    focus.index(),
+                );
+            }
+            Edit::Undo | Edit::Redo => {
+                let current = (self.content.clone(), focus.index());
+                let step = match edit {
+                    Edit::Undo => self.history.undo(current),
+                    _ => self.history.redo(current),
+                };
+                let Some((content, caret)) = step else {
+                    return false;
+                };
+                self.content = content;
+                self.requested_caret =
+                    Some(caret.min(self.content.len()));
+                self.changed();
+                return true;
             }
             Edit::RemoveAtom(key) => {
+                let before = (self.content.clone(), focus.index());
                 let removed = self.content.remove_atoms(&key);
                 if removed.is_empty() {
                     return false;
                 }
+                self.history.record(
+                    before,
+                    Change::Other,
+                    self.caret_moved_at,
+                );
                 // The caret stays by what it was by, and the
                 // selection is dropped.
                 let focus = focus.index().min(len);
@@ -181,6 +232,8 @@ impl RichField {
                     && self.replace(
                         range,
                         Replacement::Text(String::new()),
+                        Change::Other,
+                        focus.index(),
                     );
             }
             Edit::Paste => {
@@ -195,6 +248,8 @@ impl RichField {
                             && self.replace(
                                 range,
                                 Replacement::Text(text),
+                                Change::Other,
+                                focus.index(),
                             )
                     }
                     Some(Err(_)) => false,
@@ -206,21 +261,26 @@ impl RichField {
                 };
             }
             Edit::Erase(erase) => {
-                let span = if selection.is_collapsed() {
-                    self.erase_range(erase, focus, layout)
+                let (span, change) = if selection.is_collapsed() {
+                    let span = self.erase_range(erase, focus, layout);
+                    (span, Change::Erasing)
                 } else {
-                    range
+                    (range, Change::Other)
                 };
                 let span = span.start.min(len)..span.end.min(len);
                 return !span.is_empty()
                     && self.replace(
                         span,
                         Replacement::Text(String::new()),
+                        change,
+                        focus.index(),
                     );
             }
         };
         self.selection = moved;
         self.requested_caret = None;
+        // Moving the caret ends a run of typing or erasing.
+        self.history.break_run();
         false
     }
 
@@ -304,12 +364,62 @@ impl RichField {
         }
     }
 
+    /// Whether `edit` has a step of the history to take once the
+    /// pending edits are applied. One that is no undo or redo always
+    /// has.
+    pub(super) fn can_step(&self, edit: &Edit) -> bool {
+        let is_pasting = self.paste.is_some();
+        let mut can_undo =
+            is_pasting || self.history.can_step(Direction::Undo);
+        let mut can_redo =
+            !is_pasting && self.history.can_step(Direction::Redo);
+        for pending in &self.pending {
+            match pending {
+                Edit::Undo => can_redo |= can_undo,
+                Edit::Redo => can_undo |= can_redo,
+                _ if self.is_changed_by(pending) => {
+                    (can_undo, can_redo) = (true, false);
+                }
+                _ => {}
+            }
+        }
+        match edit {
+            Edit::Undo => can_undo,
+            Edit::Redo => can_redo,
+            _ => true,
+        }
+    }
+
+    /// Whether `edit` replaces some of the content.
+    fn is_changed_by(&self, edit: &Edit) -> bool {
+        match edit {
+            Edit::Insert(text) | Edit::Commit(text) => {
+                !text.is_empty()
+            }
+            Edit::RemoveAtom(key) => self
+                .content
+                .atoms()
+                .iter()
+                .any(|(_, atom)| atom.key() == *key),
+            Edit::InsertAtom(_) | Edit::Paste => true,
+            Edit::Erase(_) | Edit::Cut => {
+                !self.content.text().is_empty()
+            }
+            _ => false,
+        }
+    }
+
     /// Replaces `range` with `with`, and moves the caret after it.
+    /// The history keeps what was there, with the caret at `caret`.
     fn replace(
         &mut self,
         range: Range<usize>,
         with: Replacement,
+        change: Change,
+        caret: usize,
     ) -> bool {
+        let before = (self.content.clone(), caret);
+        self.history.record(before, change, self.caret_moved_at);
         let start = range.start;
         let caret = match with {
             Replacement::Text(text) => {
@@ -442,6 +552,15 @@ pub(super) fn edit_for(
     let shortcut = |letter, code| {
         held == command && is_shortcut(input, letter, code)
     };
+    let is_command = held & !SHIFT == command;
+    if let Some(way) =
+        history::direction(input, is_command, shift, mac)
+    {
+        return Some(match way {
+            Direction::Undo => Edit::Undo,
+            Direction::Redo => Edit::Redo,
+        });
+    }
     match &input.logical_key {
         Key::Copy if held == NONE => Some(Edit::Copy),
         Key::Cut if held == NONE => Some(Edit::Cut),
@@ -635,6 +754,123 @@ mod tests {
     /// The text of the field with each atom as its copy.
     fn text(field: &RichField) -> String {
         field.content.copy_text(0..field.content.len())
+    }
+
+    #[test]
+    fn a_committed_character_and_typing_at_another_place_are_own_steps()
+     {
+        let mut field = field();
+        let end = field.content.len();
+        caret_at(&mut field, end);
+        edit(&mut field, Edit::Insert("e".into()));
+        // A paste or an input method's commit of one character.
+        edit(&mut field, Edit::Commit("f".into()));
+        edit(&mut field, Edit::Insert("g".into()));
+        assert_eq!(text(&field), "ab<a>cdefg");
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cdef");
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cde");
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cd");
+        // Typing, a move, then typing elsewhere within a second.
+        caret_at(&mut field, 0);
+        edit(&mut field, Edit::Insert("x".into()));
+        edit(&mut field, Edit::Move(Motion::Right, false));
+        edit(&mut field, Edit::Insert("y".into()));
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "xab<a>cd");
+    }
+
+    #[test]
+    fn undo_and_redo_step_through_edits_with_the_caret_and_atoms() {
+        let mut field = field();
+        let end = field.content.len();
+        caret_at(&mut field, end);
+        edit(&mut field, Edit::Insert("e".into()));
+        edit(&mut field, Edit::Insert("f".into()));
+        caret_at(&mut field, 0);
+        edit(&mut field, Edit::Erase(Erase::Forward));
+        edit(&mut field, Edit::Erase(Erase::Forward));
+        assert_eq!(text(&field), "<a>cdef");
+        // Erasing is one step, apart from the typing.
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cdef");
+        assert_eq!(caret(&field), 0);
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "ab<a>cd");
+        edit(&mut field, Edit::Redo);
+        assert_eq!(text(&field), "ab<a>cdef");
+        // A new edit after an undo drops what could be redone.
+        edit(&mut field, Edit::Undo);
+        edit(&mut field, Edit::Undo);
+        edit(&mut field, Edit::Insert("x".into()));
+        let before = text(&field);
+        edit(&mut field, Edit::Redo);
+        assert_eq!(text(&field), before);
+        // Replacing the content from outside forgets the history.
+        field.set_content([Piece::Text("new".into())]);
+        edit(&mut field, Edit::Undo);
+        assert_eq!(text(&field), "new");
+    }
+
+    #[test]
+    fn a_key_counts_the_edits_before_it_in_its_frame() {
+        // Whether an undo and a redo have a step after `pending`.
+        let steps = |field: &mut RichField, pending: Vec<Edit>| {
+            field.pending = pending;
+            [Edit::Undo, Edit::Redo].map(|way| field.can_step(&way))
+        };
+        let moved = Edit::Move(Motion::Left, false);
+        let typed = Edit::Insert("e".into());
+        let mut field = field();
+        let empty = &mut RichField::new(Entity::PLACEHOLDER, []);
+        for unchanged in [
+            Edit::Erase(Erase::BackWord),
+            Edit::Commit(String::new()),
+            Edit::RemoveAtom("b".into()),
+        ] {
+            assert_eq!(steps(empty, vec![unchanged]), [false, false]);
+        }
+        assert_eq!(steps(&mut field, vec![moved]), [false, false]);
+        assert_eq!(
+            steps(&mut field, vec![typed.clone()]),
+            [true, false]
+        );
+        assert_eq!(
+            steps(&mut field, vec![typed, Edit::Undo]),
+            [true, true]
+        );
+    }
+
+    #[test]
+    fn the_keys_of_undo_and_redo_differ_by_shift_and_platform() {
+        use bevy::input::ButtonState;
+        let press = |letter: &str, code| KeyboardInput {
+            key_code: code,
+            logical_key: Key::Character(letter.into()),
+            state: ButtonState::Pressed,
+            text: Some(letter.into()),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        };
+        let z = press("z", KeyCode::KeyZ);
+        let y = press("y", KeyCode::KeyY);
+        let is = |input, held, mac| {
+            edit_for(input, held, mac).map(|edit| match edit {
+                Edit::Undo => "undo",
+                Edit::Redo => "redo",
+                _ => "other",
+            })
+        };
+        assert_eq!(is(&z, SUPER, true), Some("undo"));
+        assert_eq!(is(&z, SUPER | SHIFT, true), Some("redo"));
+        assert_eq!(is(&z, CTRL, false), Some("undo"));
+        assert_eq!(is(&z, CTRL | SHIFT, false), Some("redo"));
+        assert_eq!(is(&y, CTRL, false), Some("redo"));
+        assert_eq!(is(&y, SUPER, true), None);
+        assert_eq!(is(&z, CTRL, true), None);
+        assert_eq!(is(&z, NONE, false), Some("other"));
     }
 
     #[test]

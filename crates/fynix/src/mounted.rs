@@ -79,10 +79,19 @@ type CountFn<B> = fn(&TypeTable<<B as Backend>::Node>) -> usize;
 type NodeFn<B> =
     fn(&mut TypeTable<<B as Backend>::Node>, <B as Backend>::Node);
 
+/// Updates the mounted element of one kind on a node.
+type RefreshFn<B, T> = fn(
+    &mut TypeTable<<B as Backend>::Node>,
+    <B as Backend>::Node,
+    &mut <B as Backend>::World,
+    &T,
+);
+
 /// What [`Mounted`] does to a node's element, for the element's kind.
-struct Hooks<B: Backend> {
+struct Hooks<B: Backend, T> {
     mark: NodeFn<B>,
     remove: NodeFn<B>,
+    refresh: RefreshFn<B, T>,
 }
 
 /// A dropped view's root, kept while it animates out: first its
@@ -118,13 +127,13 @@ fn fraction(elapsed: Duration, duration: Duration) -> f32 {
     elapsed.as_secs_f32() / duration.as_secs_f32()
 }
 
-impl<B: Backend> Clone for Hooks<B> {
+impl<B: Backend, T> Clone for Hooks<B, T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<B: Backend> Copy for Hooks<B> {}
+impl<B: Backend, T> Copy for Hooks<B, T> {}
 
 /// An effect's check and run, called with its node at every update.
 pub(crate) type EffectFn<B> = Box<
@@ -141,7 +150,7 @@ pub struct Mounted<B: Backend, T> {
     updates: Vec<UpdateFn<B, T>>,
     counts: Vec<CountFn<B>>,
     kinds: HashSet<TypeId>,
-    hooks: HashMap<B::Node, Hooks<B>>,
+    hooks: HashMap<B::Node, Hooks<B, T>>,
     /// The elements whose state rules are read on each node, besides
     /// the node's own element.
     readers: HashMap<B::Node, Vec<B::Node>>,
@@ -202,6 +211,7 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
             Hooks {
                 mark: mark::<B, T, E>,
                 remove: remove::<B, T, E>,
+                refresh: refresh::<B, T, E>,
             },
         );
         // Checks often fire on their first call, which the first
@@ -247,6 +257,24 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
             for run in effects {
                 run(world, node);
             }
+        }
+    }
+
+    /// Runs the effects of `node` whose bound value changed, and
+    /// writes what changed to its element, ahead of the next update.
+    /// What handles input on a node reads what the input before it
+    /// wrote this way, when both are in one frame.
+    pub fn refresh(
+        &mut self,
+        world: &mut B::World,
+        theme: &T,
+        node: B::Node,
+    ) {
+        for run in self.effects.get_mut(&node).into_iter().flatten() {
+            run(world, node);
+        }
+        if let Some(hooks) = self.hooks.get(&node) {
+            (hooks.refresh)(&mut self.table, node, world, theme);
         }
     }
 
@@ -608,6 +636,17 @@ fn mark<B: Backend, T: 'static, E: Element<B, T>>(
 ) {
     if let Some(mount) = table.get_mut::<Mount<B, T, E>>(&node) {
         mount.dirty = true;
+    }
+}
+
+fn refresh<B: Backend, T: 'static, E: Element<B, T>>(
+    table: &mut TypeTable<B::Node>,
+    node: B::Node,
+    world: &mut B::World,
+    theme: &T,
+) {
+    if let Some(mount) = table.get_mut::<Mount<B, T, E>>(&node) {
+        mount.update(world, node, theme, Tick::default());
     }
 }
 

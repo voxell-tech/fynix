@@ -80,6 +80,10 @@ pub(super) fn key(
         ),
     };
     if let Some(edit) = edit {
+        // With no step to take, the key is the app's own undo.
+        if !field.can_step(&edit) {
+            return;
+        }
         field.pending.push(edit);
         key.propagate(false);
     }
@@ -230,7 +234,7 @@ pub(super) fn ime(
             }
             Ime::Commit { value, .. } => {
                 field.preedit = None;
-                field.pending.push(Edit::Insert(value.clone()));
+                field.pending.push(Edit::Commit(value.clone()));
             }
             Ime::Enabled { .. } | Ime::Disabled { .. } => {
                 field.preedit = None;

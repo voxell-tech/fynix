@@ -49,12 +49,16 @@ use parley::{Brush, Layout};
 use scroll::{CaretReveal, MaxLines};
 
 use super::atom::{Atom, AtomBox};
-use super::field::defaults;
+use super::field::{defaults, describe_placeholder};
 use super::frame::{Frame, FrameProps, frame};
+use super::history::{Direction, History};
 use super::label::label;
 use super::overlay::{DrawnLayout, sync_drawn_layout};
 use super::rich::{Span, rich};
 use super::text_input::call;
+use crate::accessibility::{
+    Action, Role, describe, on_action, requested_text,
+};
 use crate::cursor::EntityCursor;
 use crate::prop::{Prop, component};
 use crate::scroll::ScrollGoal;
@@ -118,6 +122,8 @@ pub struct RichField {
     /// selection until the layout catches up.
     requested_caret: Option<usize>,
     pending: Vec<Edit>,
+    /// The content and caret before each step of editing.
+    history: History<(Content, usize)>,
     /// A paste the clipboard has yet to return, which the pending
     /// edits wait for.
     paste: Option<ClipboardRead>,
@@ -163,6 +169,7 @@ impl RichField {
             selection: Selection::default(),
             requested_caret: None,
             pending: Vec::new(),
+            history: History::default(),
             paste: None,
             preedit: None,
             text,
@@ -280,6 +287,7 @@ impl RichField {
         pieces: impl IntoIterator<Item = Piece>,
     ) {
         self.content = Content::new(pieces);
+        self.history.reset();
         self.requested_caret = Some(self.content.len());
         self.changed();
         self.pending.clear();
@@ -300,13 +308,33 @@ impl RichField {
 
     /// Types `text` at the caret, in place of what is selected.
     pub fn insert_text(&mut self, text: impl Into<String>) {
-        self.pending.push(Edit::Insert(text.into()));
+        self.pending.push(Edit::Commit(text.into()));
     }
 
     /// Removes the atoms with `key`. A caret after one of them
     /// stays by what it was by, and a selection is dropped.
     pub fn remove_atom(&mut self, key: impl Into<String>) {
         self.pending.push(Edit::RemoveAtom(key.into()));
+    }
+
+    /// Goes back one step of editing, as the undo key does.
+    pub fn undo(&mut self) {
+        self.pending.push(Edit::Undo);
+    }
+
+    /// Goes forward to what was undone last.
+    pub fn redo(&mut self) {
+        self.pending.push(Edit::Redo);
+    }
+
+    /// Whether there is a step to undo.
+    pub fn can_undo(&self) -> bool {
+        self.history.can_step(Direction::Undo)
+    }
+
+    /// Whether there is an undone step to redo.
+    pub fn can_redo(&self) -> bool {
+        self.history.can_step(Direction::Redo)
     }
 
     /// Moves the caret to `caret`, dropping the selection. Nothing
@@ -556,7 +584,7 @@ where
                     field.is_some_and(RichField::shows_placeholder)
                 })
                 .map(|blank| if blank { 1.0 } else { 0.0 });
-            cx.under(body, |cx| {
+            let (holder, placeholder) = cx.under(body, |cx| {
                 let holder = cx.build(
                     frame().position(PositionType::Absolute).inset(
                         UiRect {
@@ -566,13 +594,14 @@ where
                         },
                     ),
                 );
-                cx.under(holder, |cx| {
+                let shown = cx.under(holder, |cx| {
                     cx.build(
                         label(self.placeholder)
                             .tone(Tone::Faint)
                             .opacity(placeholder_opacity),
                     )
                 });
+                (holder, shown)
             });
             let caret = paint::spawn_caret(cx.world, body);
             let shapes = paint::spawn_shapes(cx.world, body);
@@ -603,9 +632,31 @@ where
             if let Some(lines) = self.max_lines {
                 entity.insert(MaxLines(lines));
             }
+            describe_placeholder(cx, root, holder, placeholder);
+            make_accessible(cx.world, root);
             root
         })
     }
+}
+
+/// Describes the field at `root`, and has it answer a new text.
+fn make_accessible(world: &mut World, root: Entity) {
+    describe(world, root, |described| {
+        described.set_role(Role::MultilineTextInput);
+    });
+    on_action(
+        world,
+        root,
+        Action::SetValue,
+        Box::new(|world, root, data| {
+            let text = requested_text(data)?;
+            if let Some(mut field) = world.get_mut::<RichField>(root)
+            {
+                field.set_content([Piece::Text(text)]);
+            }
+            Ok(())
+        }),
+    );
 }
 
 /// Runs the handler of each field whose content changed.
@@ -660,7 +711,7 @@ fn apply(
             {
                 untracked.pending.insert(
                     0,
-                    Edit::Insert(edit::normalize_line_breaks(&text)),
+                    Edit::Commit(edit::normalize_line_breaks(&text)),
                 );
             }
         }

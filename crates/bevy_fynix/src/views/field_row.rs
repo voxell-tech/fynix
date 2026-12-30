@@ -4,6 +4,7 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ui::{AlignItems, UiRect, percent, px};
 
+use crate::accessibility::label_with;
 use crate::modifier::ModifierExt;
 use crate::tokens::{SpacingTokens, TextTokens, Tone};
 use crate::views::{BehaviorExt, FrameProps, Label, row};
@@ -59,15 +60,18 @@ where
                 label.build(cx)
             })
         });
-        cx.build(
-            row((
-                label.with_width(percent(40.0)),
-                self.value.grown(1.0),
-            ))
-            .gap(8.0)
-            .align(AlignItems::Center)
-            .padding(UiRect::left(px(self.depth as f32 * INDENT))),
-        )
+        let row = cx.build(
+            row(()).gap(8.0).align(AlignItems::Center).padding(
+                UiRect::left(px(self.depth as f32 * INDENT)),
+            ),
+        );
+        let label = cx.under(row, |cx| {
+            let label = cx.build(label.with_width(percent(40.0)));
+            cx.build(self.value.grown(1.0));
+            label
+        });
+        label_with(cx.world, row, label);
+        row
     }
 }
 

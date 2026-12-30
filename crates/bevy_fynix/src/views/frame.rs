@@ -5,8 +5,8 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::world::World;
 use bevy::ui::{
     AlignItems, AlignSelf, BackgroundColor, BorderColor,
-    BorderRadius, Display, FlexDirection, JustifyContent, Overflow,
-    OverflowClipMargin, PositionType, UiRect, Val,
+    BorderRadius, Display, FlexDirection, FlexWrap, JustifyContent,
+    Overflow, OverflowClipMargin, PositionType, UiRect, Val,
 };
 use fynix::element;
 
@@ -27,6 +27,10 @@ use crate::{Bevy, Styled};
 pub struct Frame {
     #[elem(patch = PatchDirection)]
     pub direction: Prop<FlexDirection>,
+    /// Whether children go on in another line when they do not fit.
+    /// They do not when unset.
+    #[elem(patch = PatchFlexWrap)]
+    pub flex_wrap: Prop<FlexWrap>,
     /// Between children, along both axes. The theme's gap when
     /// unset.
     #[elem(default = theme.gap(), patch = PatchGap)]

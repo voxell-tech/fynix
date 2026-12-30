@@ -181,7 +181,7 @@ fn viewport(node: &ComputedNode) -> Placed {
     view
 }
 
-/// Sizes each fade to its area's viewport, and gives it a gradient
+/// Sizes each fade to its area's viewport, and sets its gradient
 /// into the colour behind each end, as strongly as there is more to
 /// scroll past the end, up to a whole reach.
 fn shade(

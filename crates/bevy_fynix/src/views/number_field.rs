@@ -18,14 +18,18 @@ use bevy::window::SystemCursorIcon;
 
 use super::field::build_field;
 use super::frame::{Frame, FrameProps};
+use super::label::label;
 use super::text_input::{
-    Entry, NumberChange, NumberSpec, TextInput, call, focus,
-    is_editing, refresh_display,
+    Entry, NumberChange, NumberSpec, TextInput, focus, is_editing,
+    refresh_display, write_number, write_over,
+};
+use crate::accessibility::{
+    Action, ActionData, Role, describe, on_action, requested_number,
 };
 use crate::cursor::{EntityCursor, OverrideCursor};
 use crate::prop::Binding;
 use crate::tokens::{
-    MotionTokens, SpacingTokens, SurfaceTokens, TextTokens,
+    MotionTokens, SpacingTokens, SurfaceTokens, TextTokens, Tone,
 };
 use crate::{Bevy, Cx, Styled, View};
 
@@ -133,8 +137,13 @@ pub struct NumberField<N: Number = f64> {
     input: TextInput,
     change: NumberChange,
     spec: NumberSpec,
+    unit: String,
     number: PhantomData<fn() -> N>,
 }
+
+/// What the value of the input on its node is measured in.
+#[derive(Component)]
+pub(crate) struct Unit(pub String);
 
 /// A [`NumberField`] showing `value`, and writing the value dragged
 /// or typed.
@@ -151,6 +160,7 @@ pub fn number_field<N: Number>(value: Binding<N>) -> NumberField<N> {
             max: N::MAX,
             integer: N::INTEGER,
         },
+        unit: String::new(),
         number: PhantomData,
     }
 }
@@ -175,6 +185,12 @@ impl<N: Number> NumberField<N> {
     pub fn range(mut self, min: N, max: N) -> Self {
         self.spec.min = min.to_f64();
         self.spec.max = max.to_f64();
+        self
+    }
+
+    /// What the value is measured in, shown dim after it.
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = unit.into();
         self
     }
 }
@@ -228,9 +244,79 @@ fn scrub(world: &mut World, root: Entity, input: Entity, dx: f32) {
     if let Some(mut scrub) = world.get_mut::<Scrub>(root) {
         scrub.last = value;
     }
-    call::<NumberChange>(world, input, |change, world| {
-        (change.0)(world, value);
+    write_number(world, input, value);
+}
+
+/// Describes `input` and has it answer a new value and a step either
+/// way.
+fn make_accessible(
+    world: &mut World,
+    input: Entity,
+    spec: NumberSpec,
+) {
+    describe(world, input, |described| {
+        described.set_role(Role::SpinButton);
+        described.set_numeric_value_step(spec.step);
+        if spec.min.is_finite() {
+            described.set_min_numeric_value(spec.min);
+        }
+        if spec.max.is_finite() {
+            described.set_max_numeric_value(spec.max);
+        }
     });
+    on_action(
+        world,
+        input,
+        Action::SetValue,
+        Box::new(move |world, input, data| {
+            let bare = without_unit(world, input, data);
+            let value = requested_number(bare.as_ref().or(data))?;
+            if value < spec.min || value > spec.max {
+                return Err(format!(
+                    "{value} is not from {} to {}",
+                    spec.min, spec.max
+                ));
+            }
+            write_over(world, input, |world, input| {
+                write_number(world, input, spec.clamp(value));
+            });
+            Ok(())
+        }),
+    );
+    for (action, steps) in
+        [(Action::Increment, 1.0), (Action::Decrement, -1.0)]
+    {
+        on_action(
+            world,
+            input,
+            action,
+            Box::new(move |world, input, _| {
+                let value = world
+                    .get::<Entry>(input)
+                    .and_then(|entry| entry.number)
+                    .unwrap_or(0.0);
+                let value = spec.clamp(value + steps * spec.step);
+                write_over(world, input, |world, input| {
+                    write_number(world, input, value);
+                });
+                Ok(())
+            }),
+        );
+    }
+}
+
+/// `data` without the unit of the number in `input` at its end.
+fn without_unit(
+    world: &World,
+    input: Entity,
+    data: Option<&ActionData>,
+) -> Option<ActionData> {
+    let Some(ActionData::Value(text)) = data else {
+        return None;
+    };
+    let unit = &world.get::<Unit>(input)?.0;
+    let bare = text.trim().strip_suffix(unit.as_str())?;
+    Some(ActionData::Value(bare.trim().into()))
 }
 
 /// Switches to input mode, with the whole value selected to type
@@ -279,7 +365,25 @@ where
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let (root, input) =
             build_field(cx, self.frame, self.input, VISIBLE_WIDTH);
+        if !self.unit.is_empty() {
+            cx.world
+                .entity_mut(input)
+                .insert(Unit(self.unit.clone()));
+            let shown = cx.under(root, |cx| {
+                let size = cx.theme().small_size();
+                cx.build(
+                    label(self.unit)
+                        .tone(Tone::Faint)
+                        .size(size)
+                        .wrap(false),
+                )
+            });
+            cx.world.entity_mut(shown).insert(Pickable::IGNORE);
+            // Said with the value.
+            describe(cx.world, shown, accesskit::Node::set_hidden);
+        }
         let world = &mut *cx.world;
+        make_accessible(world, input, self.spec);
         world.entity_mut(input).insert((
             self.change,
             self.spec,
@@ -354,6 +458,7 @@ mod tests {
 
     use super::super::field::fixtures::*;
     use super::*;
+    use crate::accessibility::perform;
     use crate::{bind_resource, mount, resource};
 
     #[derive(Resource)]
@@ -431,6 +536,26 @@ mod tests {
         type_into(&mut app, input, "7");
         enter(&mut app);
         assert_eq!(displayed_text(&app, input), "5");
+    }
+
+    #[test]
+    fn a_requested_value_replaces_what_is_being_typed() {
+        let mut app = app();
+        let root = field(&mut app, |f| f.step(1.0));
+        let input = input_of(&app, root);
+        type_into(&mut app, input, "6");
+        let value = Some(ActionData::NumericValue(10.0));
+        perform(app.world_mut(), input, Action::SetValue, value)
+            .unwrap();
+        assert_eq!(displayed_text(&app, input), "10");
+        for _ in 0..2 {
+            let up = Action::Increment;
+            perform(app.world_mut(), input, up, None).unwrap();
+        }
+        assert_eq!(focused(&app), Some(input));
+        blur(&mut app);
+        assert_eq!(changes(&app), [10.0, 11.0, 12.0]);
+        assert_eq!(displayed_text(&app, input), "12");
     }
 
     #[test]

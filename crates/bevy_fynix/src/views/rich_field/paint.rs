@@ -29,7 +29,7 @@ use parley::{
 };
 
 use super::{Mark, MarkKind, RichField};
-use crate::Focused;
+use crate::state::Focused;
 use crate::views::atom::AtomBox;
 use crate::views::overlay::{DrawnLayout, set_rect, set_visible};
 use crate::views::rich::rounded_line_height;

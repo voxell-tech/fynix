@@ -10,12 +10,15 @@ use bevy::ui::{AlignItems, Checked, Display, JustifyContent, px};
 use bevy::ui_widgets::{Checkbox as CheckboxBehavior, ValueChange};
 use bevy::window::SystemCursorIcon;
 
+use crate::accessibility::{
+    Action, Role, Toggled, describe, on_action,
+};
 use crate::cursor::EntityCursor;
 use crate::prop::{Binding, Prop, Write, component};
-use crate::state::State;
+use crate::state::{Hovered, State};
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
 use crate::views::frame::{Frame, FrameProps, frame};
-use crate::{Bevy, Cx, Hovered, Styled, View};
+use crate::{Bevy, Cx, Styled, View};
 
 /// A [`Frame`] on [`bevy::ui_widgets::Checkbox`], with a mark in it
 /// shown while the node has [`Checked`].
@@ -75,19 +78,23 @@ where
 fn changed(change: On<ValueChange<bool>>, mut commands: Commands) {
     let node = change.event_target();
     let value = change.value;
-    commands.queue(move |world: &mut World| {
-        let Some(ChangeHandler(handler)) = world
-            .get_entity_mut(node)
-            .ok()
-            .and_then(|mut entity| entity.take::<ChangeHandler>())
-        else {
-            return;
-        };
-        handler(world, value);
-        if let Ok(mut entity) = world.get_entity_mut(node) {
-            entity.insert(ChangeHandler(handler));
-        }
-    });
+    commands
+        .queue(move |world: &mut World| write(world, node, value));
+}
+
+/// Runs the handler of the checkbox `node` with the state `value`.
+fn write(world: &mut World, node: Entity, value: bool) {
+    let Some(ChangeHandler(handler)) = world
+        .get_entity_mut(node)
+        .ok()
+        .and_then(|mut entity| entity.take::<ChangeHandler>())
+    else {
+        return;
+    };
+    handler(world, value);
+    if let Ok(mut entity) = world.get_entity_mut(node) {
+        entity.insert(ChangeHandler(handler));
+    }
 }
 
 impl<T> View<Bevy, T> for Checkbox
@@ -114,7 +121,24 @@ where
                     ChangeHandler(self.on_change),
                 ))
                 .observe(changed);
+            on_action(
+                cx.world,
+                node,
+                Action::Click,
+                Box::new(|world, node, _| {
+                    let checked =
+                        world.get::<Checked>(node).is_some();
+                    write(world, node, !checked);
+                    Ok(())
+                }),
+            );
+            describe(cx.world, node, |described| {
+                described.set_role(Role::CheckBox);
+            });
             cx.effect(node, self.checked, |world, node, &checked| {
+                describe(world, node, |described| {
+                    described.set_toggled(Toggled::from(checked));
+                });
                 let Ok(mut entity) = world.get_entity_mut(node)
                 else {
                     return;

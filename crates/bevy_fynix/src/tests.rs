@@ -12,15 +12,18 @@ use bevy::text::TextColor;
 use bevy::time::TimePlugin;
 use bevy::ui::widget::Text;
 
+mod accessibility;
 pub(crate) mod layout;
 mod rich_field;
+mod screen_reader;
 mod structure;
 mod support;
+mod text_input;
 mod virtual_list;
 
 pub(crate) use support::{
     Plain, app, app_with, children, hover, key_down, keyboard,
-    pointer_press, press, wheel,
+    pointer_click, pointer_press, press, wheel,
 };
 
 use crate::mounted::Mounts;
@@ -202,7 +205,7 @@ fn a_component_signal_follows_the_component() {
 
 #[test]
 fn a_seeded_state_rule_applies_to_the_first_write() {
-    use crate::Hovered;
+    use crate::state::Hovered;
     use crate::views::BehaviorExt;
 
     let mut app = themed_app(Warm);
@@ -227,7 +230,7 @@ fn a_seeded_state_rule_applies_to_the_first_write() {
 
 #[test]
 fn a_seed_is_inserted_on_the_root_of_its_view_only() {
-    use crate::Hovered;
+    use crate::state::Hovered;
     use crate::views::BehaviorExt;
 
     let mut app = themed_app(Warm);
@@ -252,7 +255,7 @@ fn a_seed_is_inserted_on_the_root_of_its_view_only() {
 
 #[test]
 fn an_unconsumed_seed_is_not_inserted_on_a_later_node() {
-    use crate::Hovered;
+    use crate::state::Hovered;
     use crate::views::BehaviorExt;
 
     let mut app = themed_app(Warm);

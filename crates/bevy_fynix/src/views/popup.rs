@@ -18,6 +18,7 @@ use bevy::ui_widgets::popover::{
     Popover, PopoverAlign, PopoverPlacement, PopoverSide,
 };
 
+use crate::accessibility::{Action, Role, describe, on_action};
 use crate::shortcut::{
     Chord, CommandId, CommandSpec, Layer, Scope, ScopeId, ScopeSpec,
     ShortcutAppExt,
@@ -49,6 +50,14 @@ pub struct PopupBackdrop;
 struct DismissHandler {
     run: Dismiss,
     open_order: u64,
+}
+
+/// The place of the popup whose root is `node` among the popups
+/// opened, if it is one.
+pub(crate) fn open_order(world: &World, node: Entity) -> Option<u64> {
+    world
+        .get::<DismissHandler>(node)
+        .map(|dismiss| dismiss.open_order)
 }
 
 /// How many popups have been opened.
@@ -205,6 +214,19 @@ where
                     on_dismiss(world, root);
                 });
             },
+        );
+        describe(cx.world, root, |described| {
+            described.set_role(Role::Dialog);
+            described.set_modal();
+        });
+        on_action(
+            cx.world,
+            root,
+            Action::Collapse,
+            Box::new(move |world, root, _| {
+                on_dismiss(world, root);
+                Ok(())
+            }),
         );
         cx.under(root, |cx| {
             let anchor = cx.build(

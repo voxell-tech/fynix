@@ -22,6 +22,7 @@ use bevy::ui::{
 use heights::Heights;
 use sideways::{Cells, Overflows, RevealX};
 
+use crate::accessibility::{Role, describe};
 use crate::prop::{Prop, Signal, each};
 use crate::scroll::{self, ScrollGoal};
 use crate::tokens::SpacingTokens;
@@ -195,6 +196,9 @@ where
             spacer,
         );
         let height = state.height();
+        describe(cx.world, list, |described| {
+            described.set_role(Role::List);
+        });
         let mut area = cx.world.entity_mut(list);
         area.insert((
             ScrollGoal::default(),

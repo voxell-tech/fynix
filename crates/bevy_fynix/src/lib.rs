@@ -1,9 +1,11 @@
 #![doc = include_str!("../README.md")]
 
+pub mod accessibility;
 pub mod backend;
 pub mod cursor;
 pub mod dock;
 pub mod icons;
+mod interactive;
 pub mod leave;
 pub mod modifier;
 pub mod mounted;
@@ -24,6 +26,7 @@ mod tests;
 
 use core::marker::PhantomData;
 
+pub use accessibility::{Accessible, AccessibleExt, Locator};
 pub use backend::{Bevy, Unmounted};
 use bevy::app::{App, Plugin, PostUpdate, Update};
 use bevy::camera::visibility::VisibilitySystems;
@@ -34,12 +37,14 @@ use bevy::ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy::ecs::world::World;
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{InputFocus, InputFocusSystems};
+use bevy::text::EditableTextSystems;
 use bevy::ui_widgets::MenuFocusSystem;
 pub use cursor::{CursorPlugin, EntityCursor, OverrideCursor};
 pub use fynix::{
     AnyView, Cx, Element, Layered, Matched, ScopedExt, Styled, View,
     ViewExt, ViewSeq,
 };
+pub use fynix_interact as interact;
 pub use leave::{Collapsing, Entering, Entrances, Held, Leaving};
 pub use modifier::ModifierExt;
 pub use mounted::Mounts;
@@ -48,10 +53,7 @@ pub use prop::{
     bind_component, bind_resource, component, derived, each,
     every_frame, keyed, resource,
 };
-pub use state::{
-    DirtyNodes, Dragging, Focused, Hovered, Pressed, State, StateExt,
-    hidden, own,
-};
+pub use state::{DirtyNodes, Dragging, State, StateExt, hidden, own};
 pub use style::{Style, style};
 pub use transition::{
     BevyMarker, ReducedMotion, ReducedMotionCursor,
@@ -89,9 +91,9 @@ impl<T: Send + Sync + 'static> Plugin for FynixPlugin<T> {
                     .in_set(FynixSystems::Mount),
             );
         app.world_mut()
-            .resource_mut::<mounted::Receivers>()
+            .resource_mut::<mounted::Themes>()
             .0
-            .push(mounted::receive::<T>);
+            .push(mounted::ThemeFns::of::<T>());
     }
 }
 
@@ -119,6 +121,7 @@ impl Plugin for CorePlugin {
             app.add_plugins(CursorPlugin);
         }
         app.add_plugins((
+            accessibility::plugin,
             icons::plugin,
             shortcut::plugin,
             scroll::plugin,
@@ -131,7 +134,7 @@ impl Plugin for CorePlugin {
         .init_resource::<InputFocus>()
         .init_resource::<Unmounted>()
         .init_resource::<DirtyNodes>()
-        .init_resource::<mounted::Receivers>()
+        .init_resource::<mounted::Themes>()
         .init_resource::<ReducedMotion>()
         .init_resource::<Entrances>()
         .init_resource::<TooltipTiming>()
@@ -156,7 +159,12 @@ impl Plugin for CorePlugin {
         )
         .add_systems(
             Update,
-            (views::sync_text_inputs, leave::clear_entering)
+            (
+                views::sync_text_inputs,
+                views::track_edits,
+                leave::clear_entering,
+                views::pass_presses_through,
+            )
                 .chain()
                 .in_set(FynixSystems::PostMount),
         )
@@ -168,6 +176,10 @@ impl Plugin for CorePlugin {
                 .after(VisibilitySystems::VisibilityPropagate)
                 .before(MenuFocusSystem)
                 .before(InputFocusSystems::FocusChangeEvents),
+        )
+        .add_systems(
+            PostUpdate,
+            views::track_each_edit.before(EditableTextSystems),
         )
         .add_systems(Update, views::despawn_orphans);
     }

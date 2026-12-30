@@ -24,6 +24,11 @@ use bevy::ui_widgets::{
     MenuAction, MenuButton, MenuEvent, MenuFocusState,
 };
 
+use crate::accessibility::{
+    AccessibleExt, Action, Role, describe, on_action,
+    requested_option,
+};
+use crate::interact::InteractExt;
 use crate::modifier::ModifierExt;
 use crate::prop::{Binding, Prop, component, each};
 use crate::shortcut::{CommandId, CommandList, shortcut_text};
@@ -35,8 +40,7 @@ use crate::views::frame::{Frame, FrameProps};
 use crate::views::menu::{FocusOn, menu_item, menu_popup, slot};
 use crate::views::popup::corners;
 use crate::views::{
-    BehaviorExt, button, frame, icon, label, menu_bar, row,
-    tinted_icon,
+    button, frame, icon, label, menu_bar, row, tinted_icon,
 };
 use crate::{
     AnyView, Bevy, Cx, ScopedExt, Styled, View, ViewExt as _,
@@ -141,6 +145,66 @@ pub(crate) enum ListWidth {
     /// As wide as the button that opens it.
     Button,
     Fixed(f32),
+}
+
+/// Describes the `button` that opens the list at `root` as a `role`,
+/// with whether the list is open, and has it open and close it.
+pub(crate) fn describe_opener<T: 'static>(
+    cx: &mut Cx<'_, Bevy, T>,
+    root: Entity,
+    button: Entity,
+    role: Role,
+) {
+    describe(cx.world, button, |described| {
+        described.set_role(role);
+        described.set_has_popup(accesskit::HasPopup::Menu);
+    });
+    cx.effect(
+        button,
+        component::<Open, _>(root, |open| open.is_some()).into(),
+        |world, button, &is_open| {
+            describe(world, button, |described| {
+                described.set_expanded(is_open);
+            });
+        },
+    );
+    for (action, event) in [
+        (Action::Expand, MenuAction::Open(NavAction::First)),
+        (Action::Collapse, MenuAction::CloseAll),
+    ] {
+        on_action(
+            cx.world,
+            button,
+            action,
+            Box::new(move |world, button, _| {
+                world.trigger(MenuEvent {
+                    source: button,
+                    action: event,
+                });
+                Ok(())
+            }),
+        );
+    }
+}
+
+/// Has the `button` of the dropdown at `root` choose the option a
+/// request for a new value names.
+fn answer_choice(
+    world: &mut World,
+    root: Entity,
+    button: Entity,
+    options: Vec<String>,
+) {
+    on_action(
+        world,
+        button,
+        Action::SetValue,
+        Box::new(move |world, _, data| {
+            let at = requested_option(data, &options)?;
+            choose(world, root, at);
+            Ok(())
+        }),
+    );
 }
 
 /// Closes the list of the button at `root`.
@@ -270,6 +334,7 @@ where
                     .unwrap_or_else(|| placeholder.clone())
             })
         };
+        let choices = options.clone();
         let rows = move |_: &World| {
             options
                 .iter()
@@ -331,6 +396,8 @@ where
                 corners(LIST_GAP),
                 rows,
             ));
+            describe_opener(cx, root, button, Role::ComboBox);
+            answer_choice(cx.world, root, button, choices);
             button
         });
         cx.world
@@ -361,6 +428,8 @@ fn choose(world: &mut World, root: Entity, at: usize) {
     close(world, root);
 }
 
+const CHECK_MARK: &str = "\u{2713}";
+
 /// One row of a [`menu_button`]'s list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuEntry {
@@ -369,6 +438,9 @@ pub enum MenuEntry {
     /// An [`Item`](Self::Item) with a dim note at its end, as the key
     /// it is bound to.
     Noted(String, String),
+    /// An [`Item`](Self::Item) that is on or off, with a check mark
+    /// at its end while it is on.
+    Checked(String, bool),
     /// A heading over the rows after it. It is not chosen, and does
     /// not count in the index the handler receives.
     Section(String),
@@ -523,6 +595,8 @@ where
                     MenuEntry::Noted(text, note) => {
                         let at = next_index;
                         next_index += 1;
+                        let (name, keys) =
+                            (text.clone(), note.clone());
                         menu_item(
                             row((
                                 label(text).wrap(false).grown(1.0),
@@ -535,6 +609,35 @@ where
                         )
                         .on_activate(move |world| {
                             choose(world, root, at);
+                        })
+                        .describing(move |described| {
+                            described.set_label(name);
+                            described.set_keyboard_shortcut(keys);
+                        })
+                        .boxed()
+                    }
+                    MenuEntry::Checked(text, is_on) => {
+                        let at = next_index;
+                        next_index += 1;
+                        let name = text.clone();
+                        let mark =
+                            if is_on { CHECK_MARK } else { "" };
+                        menu_item(
+                            row((
+                                label(text).wrap(false).grown(1.0),
+                                label(mark).wrap(false),
+                            ))
+                            .grow(1.0)
+                            .align(AlignItems::Center),
+                        )
+                        .on_activate(move |world| {
+                            choose(world, root, at);
+                        })
+                        .describing(move |described| {
+                            described
+                                .set_role(Role::MenuItemCheckBox);
+                            described.set_label(name);
+                            described.set_toggled(is_on.into());
                         })
                         .boxed()
                     }
@@ -568,6 +671,7 @@ where
                 corners(LIST_GAP),
                 rows,
             ));
+            describe_opener(cx, root, button, Role::Button);
             button
         });
         cx.world

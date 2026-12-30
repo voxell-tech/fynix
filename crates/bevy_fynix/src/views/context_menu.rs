@@ -7,14 +7,18 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::hierarchy::Children;
 use bevy::ecs::observer::On;
-use bevy::ecs::system::{Commands, Query, Res};
+use bevy::ecs::system::{Commands, Query};
+use bevy::ecs::world::World;
 use bevy::input_focus::tab_navigation::NavAction;
 use bevy::math::Vec2;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
-use bevy::ui::{Pressed, UiScale, px};
+use bevy::ui::{
+    ComputedNode, Pressed, UiGlobalTransform, UiScale, px,
+};
 use bevy::ui_widgets::{MenuAction, MenuEvent, MenuFocusState};
 
+use crate::accessibility::{Action, on_action};
 use crate::prop::component;
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
 use crate::views::menu::{
@@ -24,7 +28,8 @@ use crate::views::popup::corners;
 use crate::{AnyView, Bevy, Cx, View, ViewSeq};
 
 /// On a node with a context menu while it is open: where it was
-/// opened, in logical pixels, and which opening of the node it is.
+/// opened, in the pixels of a [`Val`](bevy::ui::Val), and which
+/// opening of the node it is.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OpenAt {
     position: Vec2,
@@ -45,7 +50,19 @@ pub(crate) struct OpenedFor(u32);
 pub struct ContextMenu<V, F, S> {
     inner: V,
     items: F,
+    opens_on_press: bool,
     rows: PhantomData<fn() -> S>,
+}
+
+impl<V, F, S> ContextMenu<V, F, S> {
+    /// Doesn't open on a press, only by [`open_context_menu`] and
+    /// from assistive technology: for a view where a drag with the
+    /// right button does something else, and only a click opens the
+    /// menu.
+    pub fn on_request(mut self) -> Self {
+        self.opens_on_press = false;
+        self
+    }
 }
 
 /// The extension that adds a context menu to any view.
@@ -71,6 +88,7 @@ pub trait ContextMenuExt: Sized {
         ContextMenu {
             inner: self,
             items,
+            opens_on_press: true,
             rows: PhantomData,
         }
     }
@@ -78,33 +96,57 @@ pub trait ContextMenuExt: Sized {
 
 impl<V> ContextMenuExt for V {}
 
-fn open(
-    mut press: On<PointerPress>,
-    scale: Option<Res<UiScale>>,
-    openings: Query<&Openings>,
-    mut commands: Commands,
-) {
+fn open(mut press: On<PointerPress>, mut commands: Commands) {
     if press.button != PointerButton::Secondary {
         return;
     }
     press.propagate(false);
-    let scale = scale.map_or(1.0, |scale| scale.0);
     let source = press.event_target();
-    let serial = openings
-        .get(source)
+    let position = press.pointer.position;
+    commands.queue(move |world: &mut World| {
+        open_context_menu(world, source, position);
+    });
+}
+
+/// Opens the context menu of the view whose root node is `source` at
+/// `position`, in logical pixels of its window, as the position of a
+/// pointer and [`Accessible::rect`](crate::accessibility::Accessible)
+/// are.
+pub fn open_context_menu(
+    world: &mut World,
+    source: Entity,
+    position: Vec2,
+) {
+    let scale =
+        world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0);
+    open_at(world, source, position / scale);
+}
+
+/// Opens the context menu of `source` at `position`, in the pixels a
+/// [`Val`](bevy::ui::Val) is in, which the [`UiScale`] applies to.
+fn open_at(world: &mut World, source: Entity, position: Vec2) {
+    let Ok(mut entity) = world.get_entity_mut(source) else {
+        return;
+    };
+    let serial = entity
+        .get::<Openings>()
         .map_or(0, |count| count.0.wrapping_add(1));
-    commands
-        .entity(source)
-        .insert((
-            OpenAt {
-                position: press.pointer.position / scale,
-                serial,
-            },
-            Openings(serial),
-        ))
+    entity
+        .insert((OpenAt { position, serial }, Openings(serial)))
         // A button is pressed by any pointer button, and releasing it
         // would activate it under its own menu.
         .remove::<Pressed>();
+}
+
+/// The middle of `node`, in the pixels of a [`Val`](bevy::ui::Val).
+fn centre(world: &World, node: Entity) -> Vec2 {
+    let (Some(computed), Some(transform)) = (
+        world.get::<ComputedNode>(node),
+        world.get::<UiGlobalTransform>(node),
+    ) else {
+        return Vec2::ZERO;
+    };
+    transform.affine().translation * computed.inverse_scale_factor()
 }
 
 /// Closes the context menu a close request bubbles up to, unless the
@@ -154,7 +196,19 @@ where
 {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let source = self.inner.build(cx);
-        cx.world.entity_mut(source).observe(open);
+        if self.opens_on_press {
+            cx.world.entity_mut(source).observe(open);
+        }
+        on_action(
+            cx.world,
+            source,
+            Action::ShowContextMenu,
+            Box::new(|world, source, _| {
+                let at = centre(world, source);
+                open_at(world, source, at);
+                Ok(())
+            }),
+        );
         let items = self.items;
         float::<T, OpenAt, OpenAt, u32>(
             cx,

@@ -21,8 +21,9 @@ the UI. From then on the plugin keeps every mounted view in step with
 the world, and a system that reads what the views built runs after
 `FynixSystems::Mount`.
 
-A state is a component on a node, so `.when::<S, _>(..)` waits on any
-component, `Hovered` as much as one of your own. A view that a
+The pointer and focus states are `fynix_interact`'s, waited on with
+`.when_in::<Hovered, _>(..)`, and a component of your own is a state
+too: `.when::<S, _>(..)`. A view that a
 `keyed` or `each` with a presence builds or drops is `Entering` or
 `Leaving` while it animates, and `ReducedMotion` skips the animation.
 
@@ -43,7 +44,8 @@ use bevy_fynix::tokens::{
     Curve, MotionTokens, SpacingTokens, SurfaceTokens,
     TextTokens, Tone,
 };
-use bevy_fynix::{Bevy, Cx, Hovered, ScopedExt, StateExt, mount};
+use bevy_fynix::{Bevy, Cx, ScopedExt, mount};
+use bevy_fynix::interact::Hovered;
 
 struct MyTheme;
 
@@ -109,7 +111,7 @@ fn setup(world: &mut World) {
             label("Settings").size(20.0),
             button(label("Save"))
                 // Every label in the button turns accent on hover.
-                .when::<Hovered, _>(|cx: &mut Cx<Bevy, MyTheme>| {
+                .when_in::<Hovered, _>(|cx: &mut Cx<Bevy, MyTheme>| {
                     cx.set::<Label>(|l, _| l.tone(Tone::Accent));
                 })
                 .transition(MyTheme::interact),
@@ -133,7 +135,8 @@ Three things decide how a view looks, and they stay apart:
   under it, with `cx.root(..)` keeping a rule to the view's root.
 - **State rules** say what a look does while the pointer is on the
   view, while a button is down on it, or while any component of your
-  own is on it: `.when::<Hovered, _>(..)`, `.when::<Pressed, _>(..)`.
+  own is on it: `.when_in::<Hovered, _>(..)`,
+  `.when_in::<Pressed, _>(..)`, `.when::<S, _>(..)`.
   `.transition(T::interact)` makes the change glide over a curve the
   theme picks. A transition never makes a view grow in or out:
   only `keyed(..).presence(T::expand)` or `each(..).presence(..)`
@@ -173,6 +176,46 @@ join with `then`, and `with(ghost)` starts from a bundle. Chained
 `.rules(a).rules(b)` also works, but as set rules go the inner `a` wins
 over `b` for resting looks, while for state looks the outer `b` wins.
 Use `then` when the order matters.
+
+## Read and used by name
+
+Every control says what it is, what it is called, what it is set to
+and what it does, through Bevy's `AccessibilityNode`. A screen reader
+reads that, and so can a test or an AI agent, as text:
+
+```rust,ignore
+use bevy_fynix::accessibility::{
+    Action, ActionData, find, outline, perform, read,
+};
+
+println!("{}", outline(&read(world)));
+// - tablist:
+//   - tab "Scene" [selected] [ref=31v0]
+// - textbox "Search" [ref=40v0]: rock
+// - group "Position":
+//   - spinbutton "x" [ref=52v0]: 1.5
+// - button "Burn" [ref=60v0]
+
+let x = find(world, "Position > x")?;
+let four = ActionData::NumericValue(4.0);
+perform(world, x.node, Action::SetValue, Some(four))?;
+let burn = find(world, "Burn")?;
+perform(world, burn.node, Action::Click, None)?;
+```
+
+The pointer is not involved, so several can use one interface at once.
+The focus moves only when a control moves it: a menu takes it when it
+opens, also from a text that somebody types in, and does not return
+it. What cannot be done says what can: a misspelled name lists the
+ones there are, and a value out of range its range.
+
+The controls of this crate describe themselves. A control without
+words needs a name, `icon_view.named("Close")`, and a name on a frame
+around one control names the control. A control of your own describes
+itself with `.describing(..)`, or `.describing_as(..)` with a value it
+follows, and answers actions with `.answering(Action::SetValue, ..)`.
+What a press switches, opens or closes needs no answer of its own once
+it says whether it is on or open.
 
 ## Version Matrix
 

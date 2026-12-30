@@ -24,20 +24,23 @@ use bevy::window::SystemCursorIcon;
 use super::registry::DockRegistry;
 use super::tree::{DockTabEntry, DockTree, NodeId, TabId};
 use super::{DockTokens, popup};
+use crate::accessibility::{
+    AccessibleExt, Role, ShownOnHover, describe,
+};
 use crate::cursor::EntityCursor;
+use crate::interact::InteractExt;
 use crate::prop::{derived, keyed, resource};
 use crate::scroll::{
     OwnScrollbar, ScrollbarStyle, ScrollbarVisibility,
 };
+use crate::state::Hovered;
 use crate::tokens::Tone;
 use crate::views::{
     BehaviorExt, Frame, FrameProps, Icon, Label, ListWidth, Parts,
-    button, frame, icon, label, list, row, scroll, tint, tint_to,
-    tinted_icon,
+    button, describe_opener, frame, icon, label, list, row, scroll,
+    tint, tint_to, tinted_icon,
 };
-use crate::{
-    AnyView, Bevy, Cx, Hovered, ScopedExt, StateExt, ViewExt, each,
-};
+use crate::{AnyView, Bevy, Cx, ScopedExt, StateExt, ViewExt, each};
 
 /// The icons of the dock's own buttons, inserted by the app. A button
 /// whose icon is `None`, or the whole resource, shows text instead:
@@ -146,7 +149,10 @@ pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
                 // Narrower than its tabs before the actions are.
                 .shrink(1.0)
                 .min_width(px(0.0))
-                .align(AlignItems::Center),
+                .align(AlignItems::Center)
+                .describing(|described| {
+                    described.set_role(Role::TabList);
+                }),
         );
         // The shown window's actions, at the bar's end. Keyed on the
         // shown window only when it has actions, so a switch between
@@ -237,6 +243,7 @@ fn tab<T: DockTokens>(
             || window_id.clone(),
             |kind| kind.name.clone(),
         );
+        let title = name.clone();
         let image = kind.and_then(|kind| kind.icon.clone());
         let subtitle = kind.and_then(|kind| kind.build_subtitle());
         let mut parts = Vec::new();
@@ -273,6 +280,10 @@ fn tab<T: DockTokens>(
         } else {
             cx.build(tab)
         };
+        describe(cx.world, node, |described| {
+            described.set_role(Role::Tab);
+            described.set_label(title);
+        });
         // Marks the tab while its area shows it.
         cx.effect(
             node,
@@ -281,6 +292,9 @@ fn tab<T: DockTokens>(
             })
             .into(),
             |world, node, &active| {
+                describe(world, node, |described| {
+                    described.set_selected(active);
+                });
                 let Ok(mut entity) = world.get_entity_mut(node)
                 else {
                     return;
@@ -347,7 +361,7 @@ fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
         let remove = move |world: &mut World| {
             world.resource_mut::<DockTree>().remove_tab(tab);
         };
-        let initial = (CloseButton, Visibility::Hidden);
+        let initial = (CloseButton, ShownOnHover, Visibility::Hidden);
         match image {
             Some(image) => cx.build(
                 tinted_icon(image)
@@ -355,6 +369,7 @@ fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
                     .hover(Tone::Critical)
                     .padding(padding)
                     .on_activate(remove)
+                    .named("Close".to_string())
                     .spawned_with(initial),
             ),
             None => cx.build(
@@ -362,6 +377,7 @@ fn close<T: DockTokens>(tab: TabId) -> AnyView<Bevy, T> {
                     .padding(padding)
                     .on_activate(remove)
                     .rules(tint_to(Tone::Critical))
+                    .named("Close".to_string())
                     .spawned_with(initial),
             ),
         }
@@ -412,6 +428,10 @@ fn add<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
                     popup::rows::<T>(world, leaf, root)
                 },
             ));
+            describe_opener(cx, root, button, Role::Button);
+            describe(cx.world, button, |described| {
+                described.set_label("Add a tab");
+            });
             button
         });
         cx.world.entity_mut(root).insert(Parts::new(button));

@@ -58,15 +58,30 @@ impl<T> Default for Pending<T> {
     }
 }
 
-/// Appends the despawned and dirty nodes to one theme's [`Pending`].
-type Receive = fn(&mut World, &[Entity], &[Entity]);
+/// What runs for each theme an app builds views with, without naming
+/// the theme.
+#[derive(Clone, Copy)]
+pub(crate) struct ThemeFns {
+    /// Appends the despawned and dirty nodes to its [`Pending`].
+    receive: fn(&mut World, &[Entity], &[Entity]),
+    /// See [`refresh`].
+    refresh: fn(&mut World, Entity),
+}
 
-/// One [`Receive`] per theme an app builds views with.
+impl ThemeFns {
+    pub(crate) fn of<T: Send + Sync + 'static>() -> Self {
+        Self {
+            receive: receive::<T>,
+            refresh: refresh_for::<T>,
+        }
+    }
+}
+
+/// One [`ThemeFns`] per theme an app builds views with.
 #[derive(Resource, Default)]
-pub(crate) struct Receivers(pub(crate) Vec<Receive>);
+pub(crate) struct Themes(pub(crate) Vec<ThemeFns>);
 
-/// The [`Receive`] of the theme `T`.
-pub(crate) fn receive<T: Send + Sync + 'static>(
+fn receive<T: Send + Sync + 'static>(
     world: &mut World,
     despawned: &[Entity],
     dirty: &[Entity],
@@ -85,10 +100,42 @@ fn fan_out(world: &mut World) {
     if despawned.is_empty() && dirty.is_empty() {
         return;
     }
-    let receivers = world.resource::<Receivers>().0.clone();
-    for receive in receivers {
-        receive(world, &despawned, &dirty);
+    let themes = world.resource::<Themes>().0.clone();
+    for theme in themes {
+        (theme.receive)(world, &despawned, &dirty);
     }
+}
+
+/// Has `node` follow what its bound values are now, ahead of the next
+/// update. Nothing happens while an update runs.
+pub(crate) fn refresh(world: &mut World, node: Entity) {
+    // A despawned node keeps its effects until the next update.
+    if world.get_entity(node).is_err() {
+        return;
+    }
+    let themes = world
+        .get_resource::<Themes>()
+        .map(|themes| themes.0.clone())
+        .unwrap_or_default();
+    for theme in themes {
+        (theme.refresh)(world, node);
+    }
+}
+
+fn refresh_for<T: Send + Sync + 'static>(
+    world: &mut World,
+    node: Entity,
+) {
+    if !world.contains_resource::<Mounts<T>>()
+        || !world.contains_resource::<Theme<T>>()
+    {
+        return;
+    }
+    world.resource_scope::<Mounts<T>, _>(|world, mut mounts| {
+        world.resource_scope::<Theme<T>, _>(|world, theme| {
+            mounts.0.refresh(world, &theme.0, node);
+        });
+    });
 }
 
 /// Unmounts the nodes despawned since the last drain.

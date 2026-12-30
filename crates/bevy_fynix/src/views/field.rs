@@ -5,23 +5,31 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::observer::On;
 use bevy::ecs::system::Commands;
 use bevy::ecs::world::World;
+use bevy::picking::Pickable;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerButton;
 use bevy::text::{EditableText, TextCursorStyle};
-use bevy::ui::{AlignItems, UiRect, px};
+use bevy::ui::widget::Text;
+use bevy::ui::{AlignItems, PositionType, UiRect, px};
 use bevy::window::SystemCursorIcon;
 
-use super::frame::{Frame, FrameProps};
+use super::frame::{Frame, FrameProps, frame};
+use super::label::label;
 use super::text_input::{
-    TextCommit, TextInput, focus, refresh_display,
+    TextCommit, TextInput, focus, refresh_display, write_over,
+    write_text,
+};
+use crate::accessibility::{
+    Action, describe, on_action, requested_text,
 };
 use crate::cursor::EntityCursor;
-use crate::prop::Binding;
-use crate::state::State;
+use crate::prop::{Binding, Prop, component};
+use crate::state::{Focused, Hovered, State};
 use crate::tokens::{
     MotionTokens, SpacingTokens, SurfaceTokens, TextTokens, Tone,
 };
-use crate::{Bevy, Cx, Focused, Hovered, Styled, View};
+use crate::views::BehaviorExt;
+use crate::{Bevy, Cx, Styled, View};
 
 /// How many glyphs wide a text field is, when its frame has no
 /// width.
@@ -37,6 +45,7 @@ pub struct TextField {
     pub frame: Frame,
     input: TextInput,
     commit: TextCommit,
+    placeholder: Prop<String>,
 }
 
 /// A [`TextField`] showing `value`, and writing the text it is left
@@ -46,6 +55,18 @@ pub fn text_field(value: Binding<String>) -> TextField {
         frame: Frame::unset(),
         input: TextInput::unset().text(value.value),
         commit: TextCommit(value.write),
+        placeholder: Prop::Unset,
+    }
+}
+
+impl TextField {
+    /// What shows, dim, while the field is empty.
+    pub fn placeholder(
+        mut self,
+        placeholder: impl Into<Prop<String>>,
+    ) -> Self {
+        self.placeholder = placeholder.into();
+        self
     }
 }
 
@@ -135,6 +156,21 @@ where
         let (root, input) =
             build_field(cx, self.frame, self.input, VISIBLE_WIDTH);
         cx.world.entity_mut(input).insert(self.commit);
+        if !self.placeholder.is_unset() {
+            build_placeholder(cx, root, input, self.placeholder);
+        }
+        on_action(
+            cx.world,
+            input,
+            Action::SetValue,
+            Box::new(|world, input, data| {
+                let text = requested_text(data)?;
+                write_over(world, input, |world, input| {
+                    write_text(world, input, text);
+                });
+                Ok(())
+            }),
+        );
         // A press on the frame outside the text focuses it too.
         cx.world
             .entity_mut(root)
@@ -152,6 +188,58 @@ where
         refresh_display(cx.world, input);
         root
     }
+}
+
+/// Shows `text` in the field at `root` while its `input` is empty,
+/// also before what is typed is committed.
+fn build_placeholder<T>(
+    cx: &mut Cx<'_, Bevy, T>,
+    root: Entity,
+    input: Entity,
+    text: Prop<String>,
+) where
+    T: TextTokens + SpacingTokens + Send + Sync + 'static,
+{
+    let opacity = component::<EditableText, _>(input, |input| {
+        // With what an input method composes, which is drawn too.
+        let is_empty = input
+            .is_none_or(|input| input.editor().raw_text().is_empty());
+        if is_empty { 1.0 } else { 0.0 }
+    });
+    // Laid out where the text begins, and over it.
+    let holder = cx.under(root, |cx| {
+        cx.build(frame().position(PositionType::Absolute))
+    });
+    cx.world.entity_mut(holder).insert(Pickable::IGNORE);
+    let shown = cx.under(holder, |cx| {
+        cx.build(
+            label(text)
+                .tone(Tone::Faint)
+                .wrap(false)
+                .opacity(opacity)
+                .tagged(Pickable::IGNORE),
+        )
+    });
+    describe_placeholder(cx, input, holder, shown);
+}
+
+/// Describes `input` as having the placeholder that the label `shown`
+/// in `holder` draws, which is no text of its own.
+pub(super) fn describe_placeholder<T: 'static>(
+    cx: &mut Cx<'_, Bevy, T>,
+    input: Entity,
+    holder: Entity,
+    shown: Entity,
+) {
+    describe(cx.world, holder, accesskit::Node::set_hidden);
+    let text = component::<Text, _>(shown, |text| {
+        text.map(|text| text.0.clone()).unwrap_or_default()
+    });
+    cx.effect(input, text.into(), |world, input, text: &String| {
+        describe(world, input, |described| {
+            described.set_placeholder(text.as_str());
+        });
+    });
 }
 
 #[cfg(test)]
@@ -327,6 +415,7 @@ mod tests {
 
     use super::fixtures::*;
     use super::*;
+    use crate::accessibility::{ActionData, perform};
     use crate::{mount, resource};
 
     #[derive(Resource)]
@@ -383,6 +472,21 @@ mod tests {
             "bob",
             "the world's value"
         );
+    }
+
+    #[test]
+    fn a_requested_text_replaces_what_is_being_typed() {
+        let mut app = app();
+        let root = field(&mut app);
+        let input = input_of(&app, root);
+        type_into(&mut app, input, "typing");
+
+        let text = Some(ActionData::Value("eve".into()));
+        perform(app.world_mut(), input, Action::SetValue, text)
+            .unwrap();
+        assert_eq!(displayed_text(&app, input), "eve");
+        blur(&mut app);
+        assert_eq!(commits(&app), ["eve"]);
     }
 
     #[test]
@@ -456,6 +560,38 @@ mod tests {
 
         blur(&mut app);
         assert!(app.world().get::<Focused>(root).is_none());
+    }
+
+    #[test]
+    fn a_placeholder_shows_until_something_is_typed() {
+        let mut app = app();
+        app.insert_resource(Name(String::new()));
+        let root = mount::<Plain>(
+            app.world_mut(),
+            text_field(Binding::new(
+                resource::<Name, _>(|name| name.0.clone()),
+                |_, _| {},
+            ))
+            .placeholder("A name"),
+        );
+        let input = input_of(&app, root);
+        let opacity = |app: &mut App| {
+            app.update();
+            let mut labels = app
+                .world_mut()
+                .query::<(&Text, &bevy::text::TextColor)>();
+            let (_, color) = labels
+                .iter(app.world())
+                .find(|(text, _)| text.0 == "A name")
+                .unwrap();
+            bevy::color::Alpha::alpha(&color.0)
+        };
+        assert!(opacity(&mut app) > 0.0);
+
+        type_into(&mut app, input, "a");
+        assert_eq!(opacity(&mut app), 0.0);
+        type_into(&mut app, input, "");
+        assert!(opacity(&mut app) > 0.0);
     }
 
     #[test]

@@ -14,6 +14,9 @@ use bevy::ui::{
 };
 use bevy::window::SystemCursorIcon;
 
+use crate::accessibility::{
+    Action, Role, describe, on_action, requested_number,
+};
 use crate::cursor::EntityCursor;
 use crate::prop::{Binding, Prop, Write, component};
 use crate::tokens::{SpacingTokens, SurfaceTokens};
@@ -99,19 +102,77 @@ fn slide_to(
     let (min, max) = slides.range;
     let value = min
         + (max - min) * normalized_at(x, left, width, slides.thumb);
-    commands.queue(move |world: &mut World| {
-        let Some(handler) = world
-            .get_mut::<SliderConfig>(node)
-            .and_then(|mut slides| slides.on_change.take())
-        else {
-            return;
-        };
-        handler(world, value);
-        if let Some(mut slides) = world.get_mut::<SliderConfig>(node)
-        {
-            slides.on_change = Some(handler);
-        }
+    commands
+        .queue(move |world: &mut World| write(world, node, value));
+}
+
+/// Calls the `on_change` of the slider `node` with `value`.
+fn write(world: &mut World, node: Entity, value: f32) {
+    let Some(handler) = world
+        .get_mut::<SliderConfig>(node)
+        .and_then(|mut slides| slides.on_change.take())
+    else {
+        return;
+    };
+    handler(world, value);
+    if let Some(mut slides) = world.get_mut::<SliderConfig>(node) {
+        slides.on_change = Some(handler);
+    }
+}
+
+/// How many steps it takes from one end of a slider to the other.
+const STEPS: f32 = 20.0;
+
+/// Describes the slider `node` and has it answer a new value and a
+/// step either way.
+fn make_accessible(
+    world: &mut World,
+    node: Entity,
+    (min, max): (f32, f32),
+) {
+    describe(world, node, |described| {
+        described.set_role(Role::Slider);
+        described.set_min_numeric_value(f64::from(min.min(max)));
+        described.set_max_numeric_value(f64::from(min.max(max)));
+        let step = (max - min).abs() / STEPS;
+        described.set_numeric_value_step(f64::from(step));
     });
+    let clamp =
+        move |value: f32| value.clamp(min.min(max), min.max(max));
+    on_action(
+        world,
+        node,
+        Action::SetValue,
+        Box::new(move |world, node, data| {
+            let value = requested_number(data)? as f32;
+            if clamp(value) != value {
+                return Err(format!(
+                    "{value} is not from {min} to {max}"
+                ));
+            }
+            write(world, node, value);
+            Ok(())
+        }),
+    );
+    // Where the value increases to, along the track.
+    let up = if max < min { -1.0 } else { 1.0 };
+    for (action, steps) in
+        [(Action::Increment, up), (Action::Decrement, -up)]
+    {
+        on_action(
+            world,
+            node,
+            action,
+            Box::new(move |world, node, _| {
+                let along = world
+                    .get::<NormalizedValue>(node)
+                    .map_or(0.0, |along| along.0);
+                let along = along + steps / STEPS;
+                write(world, node, clamp(min + (max - min) * along));
+                Ok(())
+            }),
+        );
+    }
 }
 
 fn on_press(
@@ -185,10 +246,14 @@ where
                 ))
                 .observe(on_press)
                 .observe(on_drag);
+            make_accessible(cx.world, node, self.range);
             cx.effect(
                 node,
                 self.value,
                 move |world, node, &value| {
+                    describe(world, node, |described| {
+                        described.set_numeric_value(f64::from(value));
+                    });
                     let to = NormalizedValue(if span == 0.0 {
                         0.0
                     } else {
@@ -277,6 +342,7 @@ mod tests {
     use lenz::Lenz;
 
     use super::*;
+    use crate::accessibility::perform;
     use crate::tests::{self, Plain};
     use crate::{bind_resource, mount};
 
@@ -362,5 +428,10 @@ mod tests {
             app.world().get::<NormalizedValue>(node).unwrap().0,
             1.0
         );
+        // An increment still increases it.
+        let up = Action::Increment;
+        perform(app.world_mut(), node, up, None).unwrap();
+        let level = app.world().resource::<Level>().0;
+        assert!((level - 0.05).abs() < 1e-6, "{level}");
     }
 }

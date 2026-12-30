@@ -12,10 +12,9 @@ use bevy::ui_widgets::popover::{
 
 use super::tree::{DockTree, NodeId};
 use super::{DockRegistry, DockTokens};
+use crate::interact::InteractExt;
 use crate::tokens::Tone;
-use crate::views::{
-    BehaviorExt, FrameProps, close, icon, label, menu_item, row,
-};
+use crate::views::{FrameProps, close, icon, label, menu_item, row};
 use crate::{AnyView, Bevy, ViewExt};
 
 /// A window that can be added: its id, name and icon.
