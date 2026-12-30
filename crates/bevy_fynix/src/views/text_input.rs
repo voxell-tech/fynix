@@ -460,13 +460,14 @@ fn track(world: &mut World, node: Entity) {
     history.steps.record((before, at), change, now);
 }
 
+/// The filter for a changed text or steps requested of its history.
+type EditedOrRequested =
+    Or<(Changed<EditableText>, Changed<TextHistory>)>;
+
 /// Has each input whose text changed note it in its history, and
 /// takes the steps requested of a history.
 pub(crate) fn track_edits(
-    changed: Query<
-        Entity,
-        Or<(Changed<EditableText>, Changed<TextHistory>)>,
-    >,
+    changed: Query<Entity, EditedOrRequested>,
     mut commands: Commands,
 ) {
     for node in &changed {
