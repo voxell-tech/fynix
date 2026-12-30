@@ -90,9 +90,9 @@ impl<T: Send + Sync + 'static> Plugin for FynixPlugin<T> {
                     .in_set(FynixSystems::Mount),
             );
         app.world_mut()
-            .resource_mut::<mounted::Receivers>()
+            .resource_mut::<mounted::Themes>()
             .0
-            .push(mounted::receive::<T>);
+            .push(mounted::ThemeFns::of::<T>());
     }
 }
 
@@ -133,7 +133,7 @@ impl Plugin for CorePlugin {
         .init_resource::<InputFocus>()
         .init_resource::<Unmounted>()
         .init_resource::<DirtyNodes>()
-        .init_resource::<mounted::Receivers>()
+        .init_resource::<mounted::Themes>()
         .init_resource::<ReducedMotion>()
         .init_resource::<Entrances>()
         .init_resource::<TooltipTiming>()

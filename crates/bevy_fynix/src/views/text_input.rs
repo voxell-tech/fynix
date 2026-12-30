@@ -33,6 +33,7 @@ use super::label::PatchTextSize;
 use crate::Bevy;
 use crate::accessibility::{Role, describe};
 use crate::cursor::EntityCursor;
+use crate::mounted::refresh;
 use crate::patch::{
     Paint, PatchForeground, PatchOpacity, PatchScale, patch,
 };
@@ -277,6 +278,7 @@ pub(super) fn is_editing(world: &World, node: Entity) -> bool {
 /// Writes what `node` shows when nobody is editing it into its
 /// display.
 pub(super) fn refresh_display(world: &mut World, node: Entity) {
+    let is_edited = is_editing(world, node);
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;
     };
@@ -293,6 +295,9 @@ pub(super) fn refresh_display(world: &mut World, node: Entity) {
         && text.value().to_string() != shown
     {
         text.editor_mut().set_text(&shown);
+        if is_edited {
+            text.queue_edit(TextEdit::TextEnd(false));
+        }
         // What is put there from outside is not an edit to undo.
         if let Some(mut history) = entity.get_mut::<TextHistory>() {
             history.reset(&shown, (0, 0));
@@ -577,6 +582,44 @@ fn key(
     });
 }
 
+/// Passes `text` to the handler of the text field `node`.
+pub(super) fn write_text(
+    world: &mut World,
+    node: Entity,
+    text: String,
+) {
+    if let Some(mut entry) = world.get_mut::<Entry>(node) {
+        entry.text.clone_from(&text);
+    }
+    call::<TextCommit>(world, node, |commit, world| {
+        (commit.0)(world, text);
+    });
+}
+
+/// Passes `value` to the handler of the number field `node`.
+pub(super) fn write_number(
+    world: &mut World,
+    node: Entity,
+    value: f64,
+) {
+    call::<NumberChange>(world, node, |change, world| {
+        (change.0)(world, value);
+    });
+}
+
+/// Runs `write` on `node` for whoever requests a value without typing
+/// it, and displays the resulting value in place of what is being
+/// typed.
+pub(super) fn write_over(
+    world: &mut World,
+    node: Entity,
+    write: impl FnOnce(&mut World, Entity),
+) {
+    write(world, node);
+    refresh(world, node);
+    refresh_display(world, node);
+}
+
 /// Passes what was typed in `node` to its handler, if it differs from
 /// what was shown (or `always`, for text), and displays the resulting
 /// value.
@@ -593,20 +636,12 @@ fn commit(world: &mut World, node: Entity, always: bool) {
     let unchanged = typed == entry.displayed;
     match world.get::<NumberSpec>(node).copied() {
         None if always || !unchanged => {
-            if let Some(mut entry) = world.get_mut::<Entry>(node) {
-                entry.text.clone_from(&typed);
-            }
-            call::<TextCommit>(world, node, |commit, world| {
-                (commit.0)(world, typed);
-            });
+            write_text(world, node, typed);
         }
         Some(spec) if !unchanged => {
             let parsed = typed.trim().parse::<f64>().ok();
             if let Some(value) = parsed.filter(|v| v.is_finite()) {
-                let value = spec.clamp(value);
-                call::<NumberChange>(world, node, |change, world| {
-                    (change.0)(world, value);
-                });
+                write_number(world, node, spec.clamp(value));
             }
         }
         _ => {}

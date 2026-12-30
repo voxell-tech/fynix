@@ -23,6 +23,7 @@ use super::{
     Accessible, ActionHandlers, read, read_under, requested_option,
     requested_state,
 };
+use crate::mounted::refresh;
 use crate::scroll::{ScrollGoal, overflow};
 use crate::views::open_order;
 
@@ -155,6 +156,8 @@ fn check(
     node: Entity,
     action: Action,
 ) -> Result<String, Refused> {
+    // What another request in this frame wrote.
+    refresh(world, node);
     let ancestors = ancestors(world, node);
     let mut shown = None;
     for &ancestor in &ancestors {

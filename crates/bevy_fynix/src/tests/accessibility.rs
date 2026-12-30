@@ -19,9 +19,9 @@ use crate::accessibility::{
 };
 use crate::interact::InteractExt;
 use crate::views::{
-    FrameProps, button, checkbox, column, dropdown, field_row,
-    foldable, frame, label, menu_button, number_field, popup, row,
-    scroll, segmented, slider, text_field,
+    ContextMenuExt, FrameProps, button, checkbox, column, dropdown,
+    field_row, foldable, frame, label, menu_button, menu_item,
+    number_field, popup, row, scroll, segmented, slider, text_field,
 };
 use crate::{View, ViewExt, bind_resource, mount, resource};
 
@@ -353,6 +353,99 @@ fn of_controls_called_the_same_it_says_where_each_is() {
     let by_ref =
         find(app.world_mut(), of_crate.node.to_string().as_str());
     assert_eq!(by_ref.unwrap().node, of_crate.node);
+}
+
+#[test]
+fn a_name_is_found_as_an_outline_writes_it() {
+    let mut app = app();
+    let names = ["A > B", "Say \"hi\"", "First\nSecond", "C:\\new"];
+    let rows = names.map(|name| {
+        button(frame())
+            .on_activate(|_| {})
+            .named(name.to_string())
+            .boxed()
+    });
+    mount::<Plain>(
+        app.world_mut(),
+        column(rows.into_iter().collect::<Vec<_>>()),
+    );
+    app.update();
+    let outlined = shown(&mut app);
+    let lines = outlined.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), names.len(), "{outlined}");
+    for (line, name) in lines.into_iter().zip(names) {
+        let line = line.trim_start_matches("- ");
+        let found = find(app.world_mut(), line).unwrap();
+        assert_eq!(found.name, name);
+    }
+}
+
+#[test]
+fn a_control_in_two_groups_called_the_same_is_one() {
+    let mut app = app();
+    let inner = row((button(label("B")), button(label("C"))));
+    mount::<Plain>(
+        app.world_mut(),
+        row((inner.named("A".to_string()), button(label("D"))))
+            .named("A".to_string()),
+    );
+    app.update();
+    assert_eq!(find(app.world_mut(), "A > B").unwrap().name, "B");
+}
+
+#[test]
+fn a_request_sees_what_the_one_before_it_wrote() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    app.update();
+    let mut request = |name: &str, action, data| {
+        let node = find(app.world_mut(), name).unwrap().node;
+        perform(app.world_mut(), node, action, data).unwrap();
+    };
+    for _ in 0..2 {
+        request("Range", Action::Increment, None);
+        request("Position > x", Action::Increment, None);
+        request("Place", Action::Collapse, None);
+    }
+    for state in ["true", "false", "true"] {
+        request("Lit", Action::SetValue, text(state));
+    }
+    let torch = app.world().resource::<Torch>();
+    assert!((torch.range - 0.6).abs() < 1e-6, "{}", torch.range);
+    assert!(torch.is_lit);
+    let step = <f64 as crate::views::Number>::STEP;
+    assert_eq!(torch.height, 1.5 + 2.0 * step);
+    app.update();
+    let place = find(app.world_mut(), "Place").unwrap();
+    assert_eq!(place.expanded, Some(false));
+}
+
+#[test]
+fn a_checkbox_keeps_the_role_it_was_given() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        checkbox(bind_resource(Torch::cursor().is_lit()))
+            .named("Lit".to_string())
+            .describing(|lit| lit.set_role(Role::Switch)),
+    );
+    app.update();
+    act(&mut app, "Lit", Action::Click, None).unwrap();
+    assert_eq!(shown(&mut app), "- switch \"Lit\" [checked]\n");
+}
+
+#[test]
+fn a_row_with_a_context_menu_is_there_to_open_it() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        row((label("Torch"),))
+            .context_menu(|| (menu_item(label("Delete")),)),
+    );
+    app.update();
+    let show = Action::ShowContextMenu;
+    act(&mut app, "Torch", show, None).unwrap();
+    assert!(find(app.world_mut(), "Delete").is_ok());
 }
 
 #[test]

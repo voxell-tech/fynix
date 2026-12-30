@@ -20,8 +20,8 @@ use super::field::build_field;
 use super::frame::{Frame, FrameProps};
 use super::label::label;
 use super::text_input::{
-    Entry, NumberChange, NumberSpec, TextInput, call, focus,
-    is_editing, refresh_display,
+    Entry, NumberChange, NumberSpec, TextInput, focus, is_editing,
+    refresh_display, write_number, write_over,
 };
 use crate::accessibility::{
     Action, ActionData, Role, describe, on_action, requested_number,
@@ -246,9 +246,7 @@ fn scrub(world: &mut World, root: Entity, input: Entity, dx: f32) {
     if let Some(mut scrub) = world.get_mut::<Scrub>(root) {
         scrub.last = value;
     }
-    call::<NumberChange>(world, input, |change, world| {
-        (change.0)(world, value);
-    });
+    write_number(world, input, value);
 }
 
 /// Describes `input` and has it answer a new value and a step either
@@ -281,9 +279,8 @@ fn make_accessible(
                     spec.min, spec.max
                 ));
             }
-            let value = spec.clamp(value);
-            call::<NumberChange>(world, input, |change, world| {
-                (change.0)(world, value);
+            write_over(world, input, |world, input| {
+                write_number(world, input, spec.clamp(value));
             });
             Ok(())
         }),
@@ -301,13 +298,9 @@ fn make_accessible(
                     .and_then(|entry| entry.number)
                     .unwrap_or(0.0);
                 let value = spec.clamp(value + steps * spec.step);
-                call::<NumberChange>(
-                    world,
-                    input,
-                    |change, world| {
-                        (change.0)(world, value);
-                    },
-                );
+                write_over(world, input, |world, input| {
+                    write_number(world, input, value);
+                });
                 Ok(())
             }),
         );
@@ -467,6 +460,7 @@ mod tests {
 
     use super::super::field::fixtures::*;
     use super::*;
+    use crate::accessibility::perform;
     use crate::{bind_resource, mount, resource};
 
     #[derive(Resource)]
@@ -544,6 +538,26 @@ mod tests {
         type_into(&mut app, input, "7");
         enter(&mut app);
         assert_eq!(displayed_text(&app, input), "5");
+    }
+
+    #[test]
+    fn a_requested_value_replaces_what_is_being_typed() {
+        let mut app = app();
+        let root = field(&mut app, |f| f.step(1.0));
+        let input = input_of(&app, root);
+        type_into(&mut app, input, "6");
+        let value = Some(ActionData::NumericValue(10.0));
+        perform(app.world_mut(), input, Action::SetValue, value)
+            .unwrap();
+        assert_eq!(displayed_text(&app, input), "10");
+        for _ in 0..2 {
+            let up = Action::Increment;
+            perform(app.world_mut(), input, up, None).unwrap();
+        }
+        assert_eq!(focused(&app), Some(input));
+        blur(&mut app);
+        assert_eq!(changes(&app), [10.0, 11.0, 12.0]);
+        assert_eq!(displayed_text(&app, input), "12");
     }
 
     #[test]

@@ -16,7 +16,8 @@ use bevy::window::SystemCursorIcon;
 use super::frame::{Frame, FrameProps, frame};
 use super::label::label;
 use super::text_input::{
-    TextCommit, TextInput, call, focus, refresh_display,
+    TextCommit, TextInput, focus, refresh_display, write_over,
+    write_text,
 };
 use crate::accessibility::{
     Action, describe, on_action, requested_text,
@@ -164,8 +165,8 @@ where
             Action::SetValue,
             Box::new(|world, input, data| {
                 let text = requested_text(data)?;
-                call::<TextCommit>(world, input, |commit, world| {
-                    (commit.0)(world, text);
+                write_over(world, input, |world, input| {
+                    write_text(world, input, text);
                 });
                 Ok(())
             }),

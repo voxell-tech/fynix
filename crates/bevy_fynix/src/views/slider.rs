@@ -134,8 +134,8 @@ fn make_accessible(
         described.set_role(Role::Slider);
         described.set_min_numeric_value(f64::from(min.min(max)));
         described.set_max_numeric_value(f64::from(min.max(max)));
-        described
-            .set_numeric_value_step(f64::from((max - min) / STEPS));
+        let step = (max - min).abs() / STEPS;
+        described.set_numeric_value_step(f64::from(step));
     });
     let clamp =
         move |value: f32| value.clamp(min.min(max), min.max(max));
@@ -154,8 +154,10 @@ fn make_accessible(
             Ok(())
         }),
     );
+    // Where the value increases to, along the track.
+    let up = if max < min { -1.0 } else { 1.0 };
     for (action, steps) in
-        [(Action::Increment, 1.0), (Action::Decrement, -1.0)]
+        [(Action::Increment, up), (Action::Decrement, -up)]
     {
         on_action(
             world,
@@ -340,6 +342,7 @@ mod tests {
     use lenz::Lenz;
 
     use super::*;
+    use crate::accessibility::perform;
     use crate::tests::{self, Plain};
     use crate::{bind_resource, mount};
 
@@ -425,5 +428,10 @@ mod tests {
             app.world().get::<NormalizedValue>(node).unwrap().0,
             1.0
         );
+        // An increment still increases it.
+        let up = Action::Increment;
+        perform(app.world_mut(), node, up, None).unwrap();
+        let level = app.world().resource::<Level>().0;
+        assert!((level - 0.05).abs() < 1e-6, "{level}");
     }
 }
