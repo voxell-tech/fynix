@@ -94,8 +94,11 @@ impl Accessible {
         }
     }
 
+    /// Whether its name is all it says.
     pub(super) fn is_text(&self) -> bool {
-        self.role == Role::Label && self.actions.is_empty()
+        self.role == Role::Label
+            && self.actions.is_empty()
+            && self.value.is_none()
     }
 
     /// Whether it does anything besides scroll into view.
@@ -114,12 +117,17 @@ pub fn read(world: &mut World) -> Vec<Accessible> {
         .collect::<Vec<_>>();
     // Entities do not sort by their indices.
     roots.sort_unstable_by_key(|root| root.index_u32());
-    read_all(world, roots, Labels::Followed)
+    read_all(world, roots, true, Labels::Followed)
 }
 
 /// The controls and texts shown at `node` and under it.
 pub fn read_under(world: &World, node: Entity) -> Vec<Accessible> {
-    read_all(world, [node], Labels::Followed)
+    let parent = world.get::<ChildOf>(node).map(ChildOf::parent);
+    let is_visible =
+        parent.map_or(Some(true), |up| visibility(world, up));
+    is_visible.map_or_else(Vec::new, |is_visible| {
+        read_all(world, [node], is_visible, Labels::Followed)
+    })
 }
 
 /// Whether a control is called what the nodes that label it say.
@@ -135,11 +143,12 @@ enum Labels {
 fn read_all(
     world: &World,
     nodes: impl IntoIterator<Item = Entity>,
+    is_visible: bool,
     labels: Labels,
 ) -> Vec<Accessible> {
     let mut found = Vec::new();
     for node in nodes {
-        visit(world, node, true, labels, &mut found);
+        visit(world, node, is_visible, labels, &mut found);
     }
     finish(world, &mut found);
     found
@@ -237,7 +246,7 @@ fn tick(part: &mut Accessible) {
 
 /// Whether `node` takes no part in the interface, with what is under
 /// it.
-pub(super) fn is_out_of_layout(node: &EntityRef) -> bool {
+fn is_out_of_layout(node: &EntityRef) -> bool {
     node.contains::<Leaving>()
         || node
             .get::<Node>()
@@ -247,8 +256,27 @@ pub(super) fn is_out_of_layout(node: &EntityRef) -> bool {
             .is_some_and(|described| described.is_hidden())
 }
 
+/// Whether `node` is shown where it is. `None` when it takes no part
+/// in the interface.
+pub(super) fn visibility(
+    world: &World,
+    node: Entity,
+) -> Option<bool> {
+    let mut shown = None;
+    let mut next = Some(node);
+    while let Some(node) = next {
+        let node = world.get_entity(node).ok()?;
+        if is_out_of_layout(&node) {
+            return None;
+        }
+        shown = shown.or_else(|| is_shown(&node));
+        next = node.get::<ChildOf>().map(ChildOf::parent);
+    }
+    Some(shown.unwrap_or(true))
+}
+
 /// Whether `node` is shown, unless that depends on what it is in.
-pub(super) fn is_shown(node: &EntityRef) -> Option<bool> {
+fn is_shown(node: &EntityRef) -> Option<bool> {
     match node.get::<Visibility>() {
         Some(Visibility::Visible) => Some(true),
         Some(Visibility::Hidden)
@@ -602,14 +630,14 @@ fn own_text(world: &World, node: &EntityRef) -> Option<String> {
 fn text_under(world: &World, node: Entity) -> String {
     fn collect(tree: Vec<Accessible>, texts: &mut Vec<String>) {
         for part in tree {
-            if part.is_text() {
+            if part.role == Role::Label {
                 texts.push(part.name);
             } else {
                 collect(part.children, texts);
             }
         }
     }
-    let mut tree = read_all(world, [node], Labels::Ignored);
+    let mut tree = read_all(world, [node], true, Labels::Ignored);
     if let [only] = &mut tree[..]
         && !only.name.is_empty()
     {

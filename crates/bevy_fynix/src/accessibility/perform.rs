@@ -12,7 +12,7 @@ use bevy::ecs::query::With;
 use bevy::ecs::world::{EntityRef, World};
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::math::{Rect, Vec2};
-use bevy::text::EditableText;
+use bevy::text::{EditableText, TextReadWriteMode};
 use bevy::ui::{
     ComputedNode, ComputedUiTargetCamera, Node, OverflowAxis,
     ScrollPosition, UiGlobalTransform,
@@ -21,9 +21,7 @@ use bevy::ui_widgets::{Activate, Button, MenuItem};
 use bevy::window::PrimaryWindow;
 
 use super::locate::part_of;
-use super::tree::{
-    actions, is_disabled, is_focusable, is_out_of_layout, is_shown,
-};
+use super::tree::{actions, is_disabled, is_focusable, visibility};
 use super::{
     Accessible, ActionHandlers, Answer, read, read_under,
     requested_option, requested_state,
@@ -217,20 +215,10 @@ fn check(
 ) -> Result<String, Refused> {
     // What another request in this frame wrote.
     refresh(world, node);
-    let ancestors = ancestors(world, node);
-    let mut shown = None;
-    for &ancestor in &ancestors {
-        let Ok(entity) = world.get_entity(ancestor) else {
-            return Err(Refused::Gone(node));
-        };
-        if is_out_of_layout(&entity) {
-            return Err(Refused::Gone(node));
-        }
-        shown = shown.or_else(|| is_shown(&entity));
-    }
-    if ancestors.is_empty() || shown == Some(false) {
+    if visibility(world, node) != Some(true) {
         return Err(Refused::Gone(node));
     }
+    let ancestors = ancestors(world, node);
     let tree = read(world);
     let control = written(&tree, node)
         .unwrap_or_else(|| format!("the control {node}"));
@@ -244,7 +232,25 @@ fn check(
     if let Some(dialog) = dialog_over(world, &tree, &ancestors) {
         return Err(Refused::Behind { control, dialog });
     }
+    if is_write(action)
+        && world.get::<TextReadWriteMode>(node)
+            == Some(&TextReadWriteMode::ReadOnly)
+    {
+        let why = "it is read-only".into();
+        return Err(Refused::Failed { control, why });
+    }
     Ok(control)
+}
+
+/// Whether `action` changes the text of a field.
+fn is_write(action: Action) -> bool {
+    matches!(
+        action,
+        Action::SetValue
+            | Action::ReplaceSelectedText
+            | Action::Increment
+            | Action::Decrement
+    )
 }
 
 /// The dialog in `tree` that has to be answered before the node with

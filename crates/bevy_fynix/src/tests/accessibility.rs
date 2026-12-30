@@ -5,6 +5,7 @@ use std::process::Command;
 use bevy::a11y::{AccessibilityNode, AccessibilityRequested};
 use bevy::app::App;
 use bevy::asset::Handle;
+use bevy::camera::visibility::Visibility;
 use bevy::camera::{Camera, Camera2d, RenderTarget, Viewport};
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
@@ -13,9 +14,10 @@ use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::world::World;
 use bevy::math::{Rect, UVec2, Vec2};
+use bevy::text::TextReadWriteMode;
 use bevy::ui::{
-    ComputedNode, UiGlobalTransform, UiRect, UiScale, UiTargetCamera,
-    px,
+    ComputedNode, Display, Node, UiGlobalTransform, UiRect, UiScale,
+    UiTargetCamera, px,
 };
 use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
 use bevy::window::{PrimaryWindow, Window, WindowRef};
@@ -27,7 +29,7 @@ use crate::accessibility::{
     AccessibleExt, Action, ActionData, NotFound, Refused, Role,
     accesskit, allowed, changes, describe, find, find_for,
     find_group_in, find_in, label_with, on_action, outline, perform,
-    read,
+    read, read_under,
 };
 use crate::interact::{InteractExt, Interactive};
 use crate::views::{
@@ -379,6 +381,34 @@ fn whether_an_action_is_allowed_is_what_performing_it_says() {
     }
 }
 
+#[test]
+fn a_read_only_field_is_not_written_to() {
+    let mut app = app();
+    let height =
+        number_field(bind_resource(Torch::cursor().height()));
+    let field = mount::<Plain>(app.world_mut(), height);
+    let input = children(&app, field)[0];
+    app.update();
+    for mode in
+        [TextReadWriteMode::ReadOnly, TextReadWriteMode::Editable]
+    {
+        app.world_mut().entity_mut(input).insert(mode);
+        let up = Action::Increment;
+        let allowed = allowed(app.world_mut(), input, up);
+        let done = perform(app.world_mut(), input, up, None);
+        assert_eq!(allowed, done);
+        match (mode, done) {
+            (TextReadWriteMode::Editable, done) => {
+                assert_eq!(done, Ok(()));
+            }
+            (_, Err(Refused::Failed { why, .. })) => {
+                assert_eq!(why, "it is read-only");
+            }
+            (_, done) => panic!("{done:?}"),
+        }
+    }
+}
+
 /// A button with an effect of its own.
 struct Marking;
 
@@ -647,6 +677,10 @@ fn a_text_with_a_description_keeps_its_words() {
             }),
             label("Pine")
                 .describing(|text| text.set_role(Role::Label)),
+            label("4").describing(|text| {
+                text.set_role(Role::Label);
+                text.set_label("Wood");
+            }),
         )),
     );
     app.update();
@@ -660,10 +694,14 @@ fn a_text_with_a_description_keeps_its_words() {
 - group \"Oak\"
 - text: 60 fps
 - text: Pine
+- text \"Wood\": 4
 "
     );
     settle(&mut app);
     assert_eq!(shown(&mut app), before);
+    let some = |text: &str| Some(text.to_string());
+    let wood = find(app.world_mut(), "Wood").unwrap().node;
+    assert_eq!(published(&app, wood), (some("Wood"), some("4")));
 }
 
 #[test]
@@ -1168,6 +1206,32 @@ fn a_description_inserted_again_is_published_again() {
         settle(&mut app);
         assert_eq!(published(&app, oak), (some("Oak"), None));
     }
+
+    let pine = mount::<Plain>(app.world_mut(), label("Pine"));
+    for _ in 0..2 {
+        settle(&mut app);
+        assert_eq!(published(&app, pine), (None, some("Pine")));
+        app.world_mut()
+            .entity_mut(pine)
+            .remove::<AccessibilityNode>();
+    }
+}
+
+#[test]
+fn a_part_of_what_is_hidden_is_not_read() {
+    let mut app = app();
+    let row = mount::<Plain>(app.world_mut(), row((label("Oak"),)));
+    let text = children(&app, row)[0];
+    app.update();
+    let mut is_read_when = |visibility, display| {
+        let world = app.world_mut();
+        world.entity_mut(row).insert(visibility);
+        world.get_mut::<Node>(row).unwrap().display = display;
+        !read_under(world, text).is_empty()
+    };
+    assert!(is_read_when(Visibility::Inherited, Display::Flex));
+    assert!(!is_read_when(Visibility::Hidden, Display::Flex));
+    assert!(!is_read_when(Visibility::Inherited, Display::None));
 }
 
 #[test]

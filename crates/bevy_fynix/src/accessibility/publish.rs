@@ -170,9 +170,10 @@ fn set_published(world: &mut World, node: Entity, new: Published) {
     };
     let old = entity.get::<Published>().cloned().unwrap_or_default();
     let described = entity.get::<AccessibilityNode>();
-    // An app may have inserted another description since.
+    // An app may have inserted another description since, or removed
+    // this one.
     if old == new
-        && described.is_none_or(|described| new.is_in(described))
+        && described.is_some_and(|described| new.is_in(described))
     {
         return;
     }

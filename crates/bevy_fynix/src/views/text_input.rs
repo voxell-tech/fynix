@@ -872,15 +872,12 @@ pub(super) fn write_number(
 
 /// Runs `write` on `node` for whoever requests a value without typing
 /// it, and displays the resulting value in place of what is being
-/// typed. An error says why it cannot be written.
+/// typed.
 pub(super) fn write_over(
     world: &mut World,
     node: Entity,
     write: impl FnOnce(&mut World, Entity),
-) -> Result<(), String> {
-    if !is_editable(world.get::<TextReadWriteMode>(node), false) {
-        return Err("it is read-only".into());
-    }
+) {
     apply_edits(world, node);
     drop_paste(world, node);
     write(world, node);
@@ -888,7 +885,6 @@ pub(super) fn write_over(
     refresh_display(world, node);
     // Nor can a draft be put back that is the value already.
     restart_history(world.into(), node);
-    Ok(())
 }
 
 /// Passes what was typed in `node` to its handler, if it differs from
@@ -1209,7 +1205,7 @@ mod tests {
         // Nor is a draft put back over a value requested since.
         retype(&mut world, node, "hello!", (6, 6));
         track(&mut world, node);
-        write_over(&mut world, node, |_, _| {}).unwrap();
+        write_over(&mut world, node, |_, _| {});
         let history = world.get::<TextHistory>(node).unwrap();
         assert!(!history.steps.can_step(Direction::Undo));
     }
