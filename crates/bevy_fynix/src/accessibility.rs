@@ -101,10 +101,22 @@ pub fn label_with(world: &mut World, node: Entity, label: Entity) {
         if described.role() == Role::GenericContainer {
             described.set_role(Role::Group);
         }
-        described
-            .push_labelled_by(accesskit::NodeId(label.to_bits()));
     });
+    if let Ok(mut entity) = world.get_entity_mut(node) {
+        entity
+            .entry::<LabelledBy>()
+            .or_default()
+            .get_mut()
+            .0
+            .push(label);
+    }
 }
+
+/// On a node: the nodes whose texts are its name. AccessKit receives
+/// the name only. It panics on a `labelled_by` whose node is not in
+/// its tree, such as a label that was despawned.
+#[derive(Component, Debug, Default)]
+struct LabelledBy(Vec<Entity>);
 
 /// Runs `handler` when `action` is requested of `node`, instead of
 /// the handler it had for it.

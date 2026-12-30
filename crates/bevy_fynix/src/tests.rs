@@ -15,6 +15,7 @@ use bevy::ui::widget::Text;
 mod accessibility;
 pub(crate) mod layout;
 mod rich_field;
+mod screen_reader;
 mod structure;
 mod support;
 mod virtual_list;

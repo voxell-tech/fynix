@@ -22,6 +22,8 @@ motiongfx_interp = { version = "0.5.0", default-features = false }
 bevy = { version = "0.20", default-features = false }
 # The version bevy_a11y describes nodes with.
 accesskit = { version = "0.24", default-features = false }
+# What the platform adapters of that version read its trees with.
+accesskit_consumer = { version = "0.38", default-features = false }
 # The version bevy_text lays out with: the caret and the selection are
 # parley's.
 parley = { version = "0.11", default-features = false, features = ["std"] }

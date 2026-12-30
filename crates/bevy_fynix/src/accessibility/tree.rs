@@ -17,8 +17,8 @@ use bevy::ui::{
     UiGlobalTransform,
 };
 
-use super::ShownOnHover;
 use super::publish::Published;
+use super::{LabelledBy, ShownOnHover};
 use crate::leave::Leaving;
 use crate::views::{RichField, Unit, VirtualList};
 
@@ -127,6 +127,12 @@ fn label_nodes(world: &World, node: Entity) -> Vec<Entity> {
         .into_iter()
         .flat_map(|described| described.labelled_by())
         .filter_map(|&id| entity_of(id))
+        .chain(
+            world
+                .get::<LabelledBy>(node)
+                .into_iter()
+                .flat_map(|labels| labels.0.iter().copied()),
+        )
         .collect()
 }
 
@@ -158,7 +164,8 @@ fn visit(
         .map(|described| &described.0)
         .filter(|described| {
             described.role() != Role::Label
-                && says_anything(described)
+                && (says_anything(described)
+                    || node.contains::<LabelledBy>())
         });
     match described {
         Some(described) => {

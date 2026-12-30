@@ -30,6 +30,7 @@ default = ["std"]
 std = ["fynix/std"]
 
 [dev-dependencies]
+accesskit_consumer = { workspace = true }
 lenz = { workspace = true }
 # Only for the windowed examples; the library and its tests
 # build with the features above alone. `system_clipboard` copies and

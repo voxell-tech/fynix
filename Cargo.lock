@@ -921,6 +921,7 @@ name = "bevy_fynix"
 version = "0.0.4"
 dependencies = [
  "accesskit",
+ "accesskit_consumer",
  "bevy",
  "fynix",
  "fynix_interact",
