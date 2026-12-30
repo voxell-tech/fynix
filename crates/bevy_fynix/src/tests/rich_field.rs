@@ -266,3 +266,27 @@ fn an_empty_field_is_as_high_as_a_line() {
 
     assert_eq!((empty, height(&app, root)), (17.0, 17.0));
 }
+
+#[test]
+fn an_empty_field_is_as_high_as_its_placeholder() {
+    let mut app = laid_out();
+    app.add_plugins(bevy::text::TextPlugin);
+    app.world_mut()
+        .resource_mut::<Assets<Font>>()
+        .insert(AssetId::default(), Font::from_bytes(INTER.to_vec()))
+        .unwrap();
+    let mut height_of = |placeholder: &str, lines: usize| {
+        let field = rich_field().placeholder(placeholder.to_owned());
+        let field = field.max_lines(lines).width(px(200.0));
+        let root = mount::<Plain>(app.world_mut(), field);
+        for _ in 0..4 {
+            app.update();
+        }
+        height(&app, root)
+    };
+    let long = "Write anything here, or ask somebody to write it";
+    let one = height_of("Write", 4);
+    let all = height_of(long, 4);
+    assert!(all > 1.5 * one, "{all} beside {one}");
+    assert_eq!(height_of(long, 1), one);
+}

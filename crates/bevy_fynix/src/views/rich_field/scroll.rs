@@ -98,12 +98,14 @@ fn is_hidden(text: &ComputedNode) -> bool {
 /// shows at most. One with fewer lines is as high as they are, and
 /// one with more scrolls from the frame it has them.
 ///
-/// An empty field is fixed at one line high. Bevy lays an empty text
-/// out in a font other than the field's, as high as that font's line,
-/// or with no height where the app has no such font.
+/// An empty field is fixed at the height of its placeholder. Bevy
+/// lays an empty text out in a font other than the field's, as high
+/// as that font's line, or with no height where the app has no such
+/// font.
 pub(super) fn limit_height(
     fields: Query<(&RichField, Option<&MaxLines>)>,
     texts: Query<(&TextFont, &ChildOf)>,
+    placeholders: Query<&ComputedNode>,
     mut bodies: Query<&mut Node>,
 ) {
     for (field, lines) in &fields {
@@ -113,11 +115,18 @@ pub(super) fn limit_height(
         let Ok(mut node) = bodies.get_mut(body.parent()) else {
             continue;
         };
-        let min_height = px(view_height(font, 1));
-        let max_height = match lines {
-            _ if field.shows_placeholder() => min_height,
-            Some(MaxLines(lines)) => px(view_height(font, *lines)),
-            None => Val::Auto,
+        let line = view_height(font, 1);
+        let most = lines.map(|lines| view_height(font, lines.0));
+        let (min_height, max_height) = if field.shows_placeholder() {
+            let shown = placeholders.get(field.placeholder);
+            let height = shown.map_or(0.0, |node| {
+                node.size().y * node.inverse_scale_factor()
+            });
+            let height =
+                px(height.min(most.unwrap_or(f32::MAX)).max(line));
+            (height, height)
+        } else {
+            (px(line), most.map_or(Val::Auto, px))
         };
         if node.min_height != min_height {
             node.min_height = min_height;

@@ -129,6 +129,8 @@ pub struct RichField {
     paste: Option<ClipboardRead>,
     /// What an input method is composing at the caret.
     preedit: Option<String>,
+    /// The box of the placeholder, as high as its lines.
+    placeholder: Entity,
     /// The text node, whose layout the selection is over.
     text: Entity,
     enter: Enter,
@@ -172,6 +174,7 @@ impl RichField {
             history: History::default(),
             paste: None,
             preedit: None,
+            placeholder: Entity::PLACEHOLDER,
             text,
             enter: Enter::default(),
             version: 0,
@@ -608,6 +611,7 @@ where
 
             let mut entity = cx.world.entity_mut(root);
             if let Some(mut field) = entity.get_mut::<RichField>() {
+                field.placeholder = holder;
                 field.text = text;
                 field.caret = caret;
                 field.selection_shapes = shapes;
