@@ -261,24 +261,25 @@ impl RichField {
                 };
             }
             Edit::Erase(erase) => {
-                let span = if selection.is_collapsed() {
-                    self.erase_range(erase, focus, layout)
+                let (span, change) = if selection.is_collapsed() {
+                    let span = self.erase_range(erase, focus, layout);
+                    (span, Change::Erasing)
                 } else {
-                    range
+                    (range, Change::Other)
                 };
                 let span = span.start.min(len)..span.end.min(len);
                 return !span.is_empty()
                     && self.replace(
                         span,
                         Replacement::Text(String::new()),
-                        Change::Other,
+                        change,
                         focus.index(),
                     );
             }
         };
         self.selection = moved;
         self.requested_caret = None;
-        // Moving the caret ends a run of typing.
+        // Moving the caret ends a run of typing or erasing.
         self.history.break_run();
         false
     }
@@ -768,8 +769,9 @@ mod tests {
         edit(&mut field, Edit::Insert("f".into()));
         caret_at(&mut field, 0);
         edit(&mut field, Edit::Erase(Erase::Forward));
-        assert_eq!(text(&field), "b<a>cdef");
-        // The erase is a step of its own, apart from the typing.
+        edit(&mut field, Edit::Erase(Erase::Forward));
+        assert_eq!(text(&field), "<a>cdef");
+        // Erasing is one step, apart from the typing.
         edit(&mut field, Edit::Undo);
         assert_eq!(text(&field), "ab<a>cdef");
         assert_eq!(caret(&field), 0);

@@ -199,6 +199,41 @@ fn a_key_applies_the_edits_of_its_frame_first() {
 }
 
 #[test]
+fn a_held_erase_key_is_one_step() {
+    let mut typed = Typed::new("oak tree");
+    let erase = |typed: &mut Typed, times: usize| {
+        for _ in 0..times {
+            typed.down(KeyCode::Backspace, Key::Backspace);
+            typed.wait(1);
+        }
+    };
+    typed.write(["s"]);
+    erase(&mut typed, 6);
+    assert_eq!(typed.shown(), "oak");
+    // The caret moves, and moves again in the frame of a key.
+    typed.down(KeyCode::ArrowLeft, Key::ArrowLeft);
+    erase(&mut typed, 1);
+    typed.down(KeyCode::Home, Key::Home);
+    typed.down(KeyCode::Delete, Key::Delete);
+    typed.wait(2);
+    assert_eq!(typed.shown(), "k");
+    // A selection erased is a step, and so is a letter.
+    typed.write(["a"]);
+    typed.down(KeyCode::ArrowLeft, Key::ArrowLeft);
+    typed.wait(1);
+    typed.command(ButtonState::Pressed);
+    typed.down(KeyCode::KeyA, Key::Character("a".into()));
+    typed.wait(1);
+    typed.command(ButtonState::Released);
+    erase(&mut typed, 1);
+    assert_eq!(typed.shown(), "");
+    for left in ["ak", "k", "ok", "oak", "oak trees", "oak tree"] {
+        typed.undo();
+        assert_eq!(typed.shown(), left);
+    }
+}
+
+#[test]
 fn what_an_input_method_commits_is_one_step() {
     let mut typed = Typed::new("ab");
     let window = typed.window;

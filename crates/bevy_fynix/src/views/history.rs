@@ -8,7 +8,8 @@ use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 /// The most steps kept to undo.
 const MOST: usize = 100;
 
-/// How long typing may pause before the next letter is a new step.
+/// How long typing or erasing may pause before the next change is a
+/// new step.
 const PAUSE: Duration = Duration::from_secs(1);
 
 /// What a change did, which says whether it joins the step before.
@@ -17,7 +18,10 @@ pub(crate) enum Change {
     /// One typed character, which begins a word when it is not a
     /// space after one.
     Typing { starts_word: bool },
-    /// Anything else, an erase, a paste or a cut: its own step.
+    /// What is by the caret was erased, a character or a word.
+    Erasing,
+    /// Anything else, such as a paste, a cut or the erasing of a
+    /// selection: its own step.
     Other,
 }
 
@@ -50,7 +54,8 @@ impl<S> Default for History<S> {
 
 impl<S> History<S> {
     /// Notes that `before` is about to be changed by `change`, at
-    /// `now`. Typing or erasing that goes on joins the step before.
+    /// `now`. The letters of a word join the step of the first, and
+    /// so does erasing that goes on.
     pub fn record(
         &mut self,
         before: S,
@@ -62,7 +67,10 @@ impl<S> History<S> {
             (
                 Some((Change::Typing { .. }, at)),
                 Change::Typing { starts_word: false },
-            ) => now.saturating_sub(at) < PAUSE,
+            )
+            | (Some((Change::Erasing, at)), Change::Erasing) => {
+                now.saturating_sub(at) < PAUSE
+            }
             _ => false,
         };
         if joins {
@@ -104,8 +112,8 @@ impl<S> History<S> {
         }
     }
 
-    /// Ends the run of typing, as when the caret moves, so the next
-    /// letter is a step of its own.
+    /// Ends the run of typing or erasing, as when the caret moves, so
+    /// the next change is a step of its own.
     pub fn break_run(&mut self) {
         self.last = None;
     }
@@ -242,12 +250,19 @@ mod tests {
     }
 
     #[test]
-    fn each_erase_is_a_step_of_its_own() {
+    fn erasing_is_one_step_until_a_pause_or_another_change() {
         let mut history = History::default();
-        history.record("abc".to_string(), Change::Other, ms(0));
-        history.record("ab".to_string(), Change::Other, ms(100));
-        assert_eq!(history.undo("a".into()).as_deref(), Some("ab"));
-        assert_eq!(history.undo("ab".into()).as_deref(), Some("abc"));
+        history.record("abcd".to_string(), Change::Erasing, ms(0));
+        history.record("abc".to_string(), Change::Erasing, ms(100));
+        history.record("ab".to_string(), Change::Erasing, ms(200));
+        // After a pause.
+        history.record("a".to_string(), Change::Erasing, ms(2000));
+        history.record("".to_string(), T(false), ms(2100));
+        history.record("e".to_string(), Change::Erasing, ms(2200));
+        for before in ["e", "", "a", "abcd"] {
+            let undone = history.undo(String::new());
+            assert_eq!(undone.as_deref(), Some(before));
+        }
     }
 
     #[test]

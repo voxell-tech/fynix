@@ -341,6 +341,29 @@ fn typing_of(
     (now.0 == now.1).then_some((caret, change))
 }
 
+/// Whether erasing before or after the caret made `before`, with
+/// nothing selected in the selection `at`, into `text`, with the
+/// selection `now`.
+fn is_erasing(
+    now: (usize, usize),
+    at: (usize, usize),
+    before: &str,
+    text: &str,
+) -> bool {
+    let Some((start, end)) = text.split_at_checked(now.1) else {
+        return false;
+    };
+    let erased = before
+        .strip_prefix(start)
+        .and_then(|rest| rest.strip_suffix(end));
+    now.0 == now.1
+        && at.0 == at.1
+        && erased.is_some_and(|erased| {
+            !erased.is_empty()
+                && (at.1 == now.1 || at.1 == now.1 + erased.len())
+        })
+}
+
 /// The selection of `field` as the byte of its anchor and of its
 /// caret.
 fn selection_of(field: &EditableText) -> (usize, usize) {
@@ -384,8 +407,9 @@ fn track(world: &mut World, node: Entity) {
     let before = core::mem::replace(&mut history.last, text.clone());
     let mut at =
         core::mem::replace(&mut history.selection, selection);
-    let typing = typing_of(selection, &before, &text)
-        .filter(|_| !history.composed && !history.clipped);
+    let is_keyed = !history.composed && !history.clipped;
+    let typing =
+        typing_of(selection, &before, &text).filter(|_| is_keyed);
     history.composed = false;
     let change = match typing {
         Some((caret, change)) => {
@@ -395,6 +419,11 @@ fn track(world: &mut World, node: Entity) {
                 history.steps.break_run();
             }
             change
+        }
+        None if is_keyed
+            && is_erasing(selection, at, &before, &text) =>
+        {
+            Change::Erasing
         }
         None => Change::Other,
     };
