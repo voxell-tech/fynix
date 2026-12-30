@@ -15,7 +15,7 @@ use bevy::ecs::system::{Commands, Local};
 use bevy::ecs::world::World;
 use bevy::time::{Real, Time};
 
-use super::tree::{entity_of, given_name};
+use super::tree::{entity_of, given_name, given_value};
 use super::{Accessible, perform, read};
 
 /// How often names and texts are published again.
@@ -108,8 +108,10 @@ fn publish_part(
         Some(part.name.clone())
     } else {
         part.value.clone().filter(|_| {
-            described
-                .is_none_or(|node| node.numeric_value().is_none())
+            described.is_none_or(|node| {
+                node.numeric_value().is_none()
+                    && given_value(&entity, node).is_none()
+            })
         })
     };
     let published = Published { name, value };
@@ -150,5 +152,10 @@ fn set_published(
         }
         None => {}
     }
-    entity.insert((AccessibilityNode(described), new));
+    entity.insert(AccessibilityNode(described));
+    if new == Published::default() {
+        entity.remove::<Published>();
+    } else {
+        entity.insert(new);
+    }
 }

@@ -465,6 +465,18 @@ pub(super) fn given_name(
         .flatten()
 }
 
+/// The value a control was given as a text, and not one published
+/// from what it contains.
+pub(super) fn given_value<'a>(
+    node: &EntityRef,
+    described: &'a accesskit::Node,
+) -> Option<&'a str> {
+    let published = node
+        .get::<Published>()
+        .and_then(|published| published.value.as_deref());
+    described.value().filter(|value| Some(*value) != published)
+}
+
 fn non_empty(text: String) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.trim().to_string())
 }
@@ -494,13 +506,7 @@ fn value(
             list.count()
         ));
     }
-    if let Some(published) = node.get::<Published>()
-        && published.value.as_deref() == described.value()
-    {
-        return described.numeric_value().map(number);
-    }
-    described
-        .value()
+    given_value(node, described)
         .map(str::to_string)
         .or_else(|| described.numeric_value().map(number))
 }

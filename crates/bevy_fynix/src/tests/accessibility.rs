@@ -675,11 +675,16 @@ fn what_a_screen_reader_was_told_goes_with_the_text() {
         column((
             label(name()),
             button(label(name())).on_activate(|_| {}),
+            frame().describing(|given| {
+                given.set_role(Role::ComboBox);
+                given.set_label("Wood");
+                given.set_value("Oak");
+            }),
         )),
     );
     app.update();
     let tree = read(app.world_mut());
-    let [said, pressed] = [tree[0].node, tree[1].node];
+    let [said, pressed, given] = [0, 1, 2].map(|at| tree[at].node);
     app.world().resource::<AccessibilityRequested>().set(true);
     let mut rename = |name: &str| {
         app.world_mut().resource_mut::<Torch>().name = name.into();
@@ -692,4 +697,5 @@ fn what_a_screen_reader_was_told_goes_with_the_text() {
     assert_eq!(rename("Old"), (some("Old"), some("Old")));
     assert_eq!(rename(""), (None, None));
     assert_eq!(rename("New"), (some("New"), some("New")));
+    assert_eq!(published(&app, given), (some("Wood"), some("Oak")));
 }
