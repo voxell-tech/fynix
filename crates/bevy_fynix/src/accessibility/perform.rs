@@ -17,7 +17,9 @@ use bevy::ui::{
     ComputedNode, ComputedUiTargetCamera, Node, OverflowAxis,
     ScrollPosition, UiGlobalTransform,
 };
-use bevy::ui_widgets::{Activate, Button, MenuItem};
+use bevy::ui_widgets::{
+    Activate, Button, MenuAction, MenuEvent, MenuItem,
+};
 use bevy::window::PrimaryWindow;
 
 use super::locate::part_of;
@@ -450,6 +452,18 @@ fn inherent(
     match action {
         Action::Click if activates => {
             world.trigger(Activate { entity: node });
+            // A menu closes after a choice, as after a click or
+            // Enter.
+            if world.get::<MenuItem>(node).is_some() {
+                for action in
+                    [MenuAction::FocusRoot, MenuAction::CloseAll]
+                {
+                    world.trigger(MenuEvent {
+                        source: node,
+                        action,
+                    });
+                }
+            }
         }
         Action::Click | Action::Focus => {
             world

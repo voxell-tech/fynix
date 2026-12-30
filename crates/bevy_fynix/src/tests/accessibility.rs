@@ -628,6 +628,30 @@ fn a_row_with_a_context_menu_is_there_to_open_it() {
 }
 
 #[test]
+fn a_click_on_a_menu_item_closes_its_menu() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        row((label("Torch"),)).context_menu(|| {
+            (
+                menu_item(label("Rename")).on_activate(|_| {}),
+                menu_item(label("Burn")).on_activate(|world| {
+                    world.resource_mut::<Torch>().burnt += 1;
+                }),
+            )
+        }),
+    );
+    app.update();
+    let show = Action::ShowContextMenu;
+    act(&mut app, "Torch", show, None).unwrap();
+    app.update();
+    act(&mut app, "Burn", Action::Click, None).unwrap();
+    app.update();
+    assert_eq!(app.world().resource::<Torch>().burnt, 1);
+    assert_eq!(shown(&mut app), "- group \"Torch\"\n");
+}
+
+#[test]
 fn of_controls_called_the_same_the_action_says_which() {
     let mut app = app();
     mount::<Plain>(
@@ -956,7 +980,10 @@ fn a_menu_is_opened_and_its_rows_are_there() {
     );
     act(&mut app, "Open", Action::Click, None).unwrap();
     assert_eq!(app.world().resource::<Torch>().wood, 11);
-    assert_eq!(shown(&mut app), "- button \"File\" [collapsed]\n");
+    assert_eq!(
+        shown(&mut app),
+        "- button \"File\" [collapsed] [focused]\n"
+    );
 }
 
 #[test]
