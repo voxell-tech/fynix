@@ -149,6 +149,16 @@ pub fn perform(
     }
 }
 
+/// Whether `action` of `node` can be requested now, for whoever does
+/// it themselves. Why not is what [`perform`] would say.
+pub fn allowed(
+    world: &mut World,
+    node: Entity,
+    action: Action,
+) -> Result<(), Refused> {
+    check(world, node, action).map(|_| ())
+}
+
 /// `node` as an outline writes it, unless nothing can be requested of
 /// it now.
 fn check(
