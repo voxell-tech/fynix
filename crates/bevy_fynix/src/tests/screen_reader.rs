@@ -1,45 +1,71 @@
 //! The interface as a platform's screen reader reads and uses it,
 //! through `accesskit_consumer` as the adapters do.
 
+use core::time::Duration;
+
 use accesskit::{Node, NodeId, Role, Tree, TreeId, TreeUpdate};
-use accesskit_consumer::{Node as Read, Tree as Reader};
+use accesskit_consumer::{
+    Node as Read, Tree as Reader, TreeChangeHandler,
+};
 use bevy::a11y::{
     AccessibilityNode, AccessibilityRequested, ActionRequest,
 };
 use bevy::app::App;
+use bevy::asset::Handle;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::{ChildOf, Children};
 use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::world::World;
+use bevy::image::Image;
 use bevy::input_focus::InputFocus;
-use bevy::ui::ScrollPosition;
+use bevy::math::Rect;
+use bevy::time::TimeUpdateStrategy;
+use bevy::ui::{ScrollPosition, px};
 use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
 use lenz::Lenz;
 
 use super::layout::laid_out;
 use super::{Plain, children};
 use crate::accessibility::{
-    AccessibleExt, Action, ActionData, find, on_action, read,
+    Accessible, AccessibleExt, Action, ActionData, find, on_action,
+    perform, read,
+};
+use crate::dock::{
+    DockAreaStyle, DockLeaf, DockPlugin, DockRegistry, DockTree,
+    DockWindowKind, dock,
 };
 use crate::interact::InteractExt;
 use crate::views::{
-    button, column, field_row, foldable, label, menu_button, scroll,
-    text_field,
+    Axis, ContextMenuExt, FrameProps, MenuEntry, RowSlot, Span,
+    TooltipExt, button, checkbox, column, divider, dropdown,
+    field_row, foldable, icon, label, menu_button, menu_item,
+    number_field, overlay, popup, rich, rich_field, row, scroll,
+    segmented, slider, submenu, text_field, tinted_icon,
+    virtual_list,
 };
-use crate::{View, bind_resource, mount};
+use crate::{
+    AnyView, Bevy, View, ViewExt, bind_resource, mount, resource,
+};
 
 const WINDOW: NodeId = NodeId(u64::MAX);
 
 #[derive(Resource, Lenz, Default)]
 struct Torch {
     name: String,
+    is_lit: bool,
+    range: f32,
+    height: f64,
+    wood: usize,
 }
 
 /// An app with a screen reader on.
 fn app() -> App {
     let mut app = laid_out();
     app.add_plugins((ButtonPlugin, CheckboxPlugin, MenuPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            Duration::from_millis(50),
+        ))
         .init_resource::<Torch>();
     app.world().resource::<AccessibilityRequested>().set(true);
     app
@@ -99,15 +125,18 @@ fn read_by(reader: &Reader) -> Vec<(Role, Option<String>)> {
     found
 }
 
+/// How many frames it takes until every change is published.
+const SETTLED: usize = 8;
+
 /// Runs the app until everything is published, and reads it.
 fn read_settled(app: &mut App) -> Vec<(Role, Option<String>)> {
-    for _ in 0..30 {
+    for _ in 0..SETTLED {
         app.update();
     }
     read_by(&Reader::new(tree_of(app.world_mut()), true))
 }
 
-fn mounted(view: impl View<crate::Bevy, Plain>) -> (App, Entity) {
+fn mounted(view: impl View<Bevy, Plain>) -> (App, Entity) {
     let mut app = app();
     let root = mount::<Plain>(app.world_mut(), view);
     // Before anything is published.
@@ -146,44 +175,23 @@ fn a_control_outlives_its_label() {
 }
 
 #[test]
-fn what_a_control_answers_is_on_the_node_a_screen_reader_reads() {
-    let (mut app, _) = mounted(column((
-        text_field(bind_resource(Torch::cursor().name())),
-        scroll((label("a"),)),
-        menu_button("File", ["New"], |_, _| {}),
-    )));
+fn a_node_is_published_without_what_it_stops_answering() {
+    let (mut app, _) = mounted(scroll((label("a"),)));
     read_settled(&mut app);
-    let answers = |app: &App, node: Entity, action| {
-        let described = app.world().get::<AccessibilityNode>(node);
-        described.unwrap().supports_action(action)
-    };
-    let controls = read(app.world_mut());
-    assert_eq!(controls.len(), 3);
-    for control in &controls {
-        for &action in
-            control.actions.iter().chain(&[Action::ScrollIntoView])
-        {
-            assert!(
-                answers(&app, control.node, action),
-                "{control} answers {action:?}"
-            );
-        }
-    }
-    // An action it stops answering is removed, unless a handler
-    // answers it now.
-    let scrolled = controls[1].node;
+    let area = read(app.world_mut())[0].node;
     on_action(
         app.world_mut(),
-        scrolled,
+        area,
         Action::ScrollUp,
         Box::new(|_, _, _| Ok(())),
     );
-    app.world_mut()
-        .entity_mut(scrolled)
-        .remove::<ScrollPosition>();
+    app.world_mut().entity_mut(area).remove::<ScrollPosition>();
     read_settled(&mut app);
-    assert!(!answers(&app, scrolled, Action::ScrollDown));
-    assert!(answers(&app, scrolled, Action::ScrollUp));
+    let described = app.world().get::<AccessibilityNode>(area);
+    let described = described.unwrap();
+    assert!(!described.supports_action(Action::ScrollDown));
+    // A handler answers it.
+    assert!(described.supports_action(Action::ScrollUp));
 }
 
 #[test]
@@ -212,4 +220,267 @@ fn a_request_of_a_screen_reader_runs() {
     let oak = Some(ActionData::Value("Oak".into()));
     assert_eq!(request("Name", Action::SetValue, oak), "Oak");
     assert_eq!(request("Burn", Action::Click, None), "Oak burnt");
+}
+
+/// Every exported view, each showing something of the [`Torch`].
+fn gallery() -> Vec<(&'static str, AnyView<Bevy, Plain>)> {
+    let name = || bind_resource(Torch::cursor().name());
+    let is_lit = || bind_resource(Torch::cursor().is_lit());
+    let wood = || bind_resource(Torch::cursor().wood());
+    let height = || bind_resource(Torch::cursor().height());
+    let shown = || resource::<Torch, _>(|torch| torch.name.clone());
+    let icon_of = Handle::<Image>::default;
+    let burn = |world: &mut World| {
+        world.resource_mut::<Torch>().name.push_str(" burnt");
+    };
+    vec![
+        ("label", label(shown()).boxed()),
+        (
+            "rich",
+            rich(resource::<Torch, _>(|torch| {
+                vec![Span::new(torch.name.clone()), Span::new("!")]
+            }))
+            .boxed(),
+        ),
+        ("icon", icon(icon_of()).named("Flame".to_string()).boxed()),
+        (
+            "tinted_icon",
+            tinted_icon(icon_of()).on_activate(burn).boxed(),
+        ),
+        ("button", button(label(shown())).on_activate(burn).boxed()),
+        ("checkbox", checkbox(is_lit()).boxed()),
+        ("divider", divider(Axis::Horizontal).boxed()),
+        (
+            "text_field",
+            text_field(name()).placeholder("Name").boxed(),
+        ),
+        ("number_field", number_field(height()).unit("m").boxed()),
+        (
+            "slider",
+            slider(bind_resource(Torch::cursor().range())).boxed(),
+        ),
+        ("segmented", segmented(["Oak", "Pine"], wood()).boxed()),
+        (
+            "dropdown",
+            dropdown(["Oak", "Pine"], wood(), icon_of()).boxed(),
+        ),
+        (
+            "menu_button",
+            menu_button(
+                "File",
+                [
+                    MenuEntry::section("Files"),
+                    MenuEntry::Checked("Lit".into(), true),
+                    MenuEntry::Noted("New".into(), "Ctrl+N".into()),
+                ],
+                move |world, _| burn(world),
+            )
+            .boxed(),
+        ),
+        (
+            "context_menu",
+            row((label(shown()),))
+                .context_menu(move || {
+                    (
+                        menu_item(label("Burn")).on_activate(burn),
+                        submenu(label("More"), || {
+                            (menu_item(label("Move")),)
+                        }),
+                    )
+                })
+                .boxed(),
+        ),
+        (
+            "tooltip",
+            button(icon(icon_of()))
+                .tooltip(|| label("Lights it"))
+                .on_activate(burn)
+                .boxed(),
+        ),
+        ("popup", popup(Rect::default(), (label(shown()),)).boxed()),
+        (
+            "field_row",
+            field_row(label(shown()), text_field(name())).boxed(),
+        ),
+        (
+            "foldable",
+            foldable(label(shown()), checkbox(is_lit())).boxed(),
+        ),
+        (
+            "scroll",
+            scroll((label(shown()), overlay((label("over"),))))
+                .height(px(10.0))
+                .named("Woods".to_string())
+                .boxed(),
+        ),
+        (
+            "virtual_list",
+            column((virtual_list(
+                resource::<Torch, _>(|torch| 8 * torch.wood),
+                20.0,
+                |slot: RowSlot| {
+                    let row = slot.index().map(|at| at.to_string());
+                    button(label(row)).on_activate(|_| {}).boxed()
+                },
+            ),))
+            .height(px(100.0))
+            .boxed(),
+        ),
+        ("rich_field", rich_field().placeholder("Note").boxed()),
+        ("dock", dock::<Plain>()),
+    ]
+}
+
+/// Adds a dock of two windows, for the view of the gallery.
+fn add_dock(app: &mut App) {
+    let window = |name: &str| {
+        DockWindowKind::new(name, || {
+            checkbox(bind_resource(Torch::cursor().is_lit())).boxed()
+        })
+        .subtitle(|| label("open").boxed())
+        .actions(|| {
+            button(label("Clear")).on_activate(|_| {}).boxed()
+        })
+    };
+    app.add_plugins(DockPlugin::<Plain>::default());
+    app.world_mut()
+        .resource_mut::<DockRegistry<Plain>>()
+        .register("one", window("One"))
+        .register("two", window("Two"));
+    let mut tree = DockTree::new();
+    let windows = vec!["one".into(), "two".into()];
+    tree.set_root_leaf(
+        DockLeaf::new("left", DockAreaStyle::TabBar)
+            .with_windows(windows),
+    );
+    app.insert_resource(tree);
+}
+
+/// A screen reader that follows the changes of the interface, and
+/// reads each node as it does so.
+struct Follower;
+
+impl Follower {
+    fn read(node: &Read) {
+        node.label();
+        node.value();
+        node.description();
+        node.labelled_by().for_each(drop);
+        node.controls().for_each(drop);
+        node.active_descendant();
+        node.is_selected();
+        node.toggled();
+    }
+}
+
+impl TreeChangeHandler for Follower {
+    fn node_added(&mut self, node: &Read) {
+        Self::read(node);
+    }
+
+    fn node_updated(&mut self, _: &Read, node: &Read) {
+        Self::read(node);
+    }
+
+    fn focus_moved(&mut self, _: Option<&Read>, now: Option<&Read>) {
+        now.into_iter().for_each(Self::read);
+    }
+
+    fn node_removed(&mut self, node: &Read) {
+        Self::read(node);
+    }
+}
+
+/// Every control in `tree`, with what is in it.
+fn controls(tree: Vec<Accessible>) -> Vec<Accessible> {
+    tree.into_iter()
+        .flat_map(|mut part| {
+            let children = core::mem::take(&mut part.children);
+            let within = controls(children);
+            part.is_control()
+                .then_some(part)
+                .into_iter()
+                .chain(within)
+        })
+        .collect()
+}
+
+/// Asserts that `reader` has every control of the interface by its
+/// name, with the actions it answers.
+fn check(app: &mut App, reader: &Reader, view: &str) {
+    for control in controls(read(app.world_mut())) {
+        let id = NodeId(control.node.to_bits());
+        let node = reader
+            .state()
+            .node_by_tree_local_id(id, TreeId::ROOT)
+            .unwrap_or_else(|| panic!("{view}: no {control}"));
+        let name = node
+            .label()
+            .or_else(|| node.placeholder().map(str::to_string))
+            .unwrap_or_default();
+        assert_eq!(name, control.name, "{view}: {control}");
+        for &action in &control.actions {
+            assert!(
+                node.data().supports_action(action),
+                "{view}: {control} answers {action:?}"
+            );
+        }
+    }
+}
+
+/// Runs a frame, and has `reader` follow what changed in it.
+fn follow(app: &mut App, reader: &mut Reader) {
+    app.update();
+    let tree = tree_of(app.world_mut());
+    reader.update_and_process_changes(tree, &mut Follower);
+}
+
+/// [`follow`]s until every change is published, and [`check`]s it.
+fn follow_settled(app: &mut App, reader: &mut Reader, view: &str) {
+    (0..SETTLED).for_each(|_| follow(app, reader));
+    check(app, reader, view);
+}
+
+#[test]
+fn every_view_can_be_followed_while_it_changes() {
+    for (view, build) in gallery() {
+        let mut app = app();
+        add_dock(&mut app);
+        app.world_mut().resource_mut::<Torch>().wood = 1;
+        let root = mount::<Plain>(app.world_mut(), build);
+        let tree = tree_of(app.world_mut());
+        let reader = &mut Reader::new(tree, true);
+        follow_settled(&mut app, reader, view);
+
+        *app.world_mut().resource_mut::<Torch>() = Torch {
+            name: "Wall torch".into(),
+            is_lit: true,
+            wood: 0,
+            range: 0.5,
+            height: 2.0,
+        };
+        follow_settled(&mut app, reader, view);
+
+        // Whatever opens is opened, and then what is in it is used.
+        for _ in 0..2 {
+            for control in controls(read(app.world_mut())) {
+                for &action in &control.actions {
+                    // Refused where it needs a value, or is gone.
+                    let _ = perform(
+                        app.world_mut(),
+                        control.node,
+                        action,
+                        None,
+                    );
+                    follow(&mut app, reader);
+                }
+            }
+            follow_settled(&mut app, reader, view);
+        }
+
+        if let Ok(root) = app.world_mut().get_entity_mut(root) {
+            root.despawn();
+        }
+        follow_settled(&mut app, reader, view);
+    }
 }
