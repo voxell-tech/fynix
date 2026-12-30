@@ -132,9 +132,11 @@ where
                     Ok(())
                 }),
             );
+            describe(cx.world, node, |described| {
+                described.set_role(Role::CheckBox);
+            });
             cx.effect(node, self.checked, |world, node, &checked| {
                 describe(world, node, |described| {
-                    described.set_role(Role::CheckBox);
                     described.set_toggled(Toggled::from(checked));
                 });
                 let Ok(mut entity) = world.get_entity_mut(node)

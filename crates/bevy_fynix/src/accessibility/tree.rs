@@ -217,6 +217,7 @@ fn says_anything(described: &accesskit::Node) -> bool {
         || !described.labelled_by().is_empty()
         || described.supports_action(Action::Click)
         || described.supports_action(Action::SetValue)
+        || described.supports_action(Action::ShowContextMenu)
 }
 
 /// Whether `part` floats over what opened it.
@@ -305,7 +306,11 @@ fn build(
     });
     // The texts directly in a control are its name, or what it is set
     // to.
-    let takes_name = name.is_empty() && is_named_by_content(role);
+    let is_row_of_texts = role == Role::Group
+        && described.supports_action(Action::ShowContextMenu)
+        && children.iter().all(Accessible::is_text);
+    let takes_name = name.is_empty()
+        && (is_named_by_content(role) || is_row_of_texts);
     let takes_value = value.is_none() && role == Role::ComboBox;
     if takes_name || takes_value {
         let mut texts = Vec::new();
