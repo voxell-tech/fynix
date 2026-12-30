@@ -162,6 +162,7 @@ impl Plugin for CorePlugin {
                 views::sync_text_inputs,
                 views::track_edits,
                 leave::clear_entering,
+                views::pass_presses_through,
             )
                 .chain()
                 .in_set(FynixSystems::PostMount),

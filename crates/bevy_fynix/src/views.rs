@@ -84,8 +84,10 @@ pub use stack::{
 };
 pub use text_input::{TextHistory, TextInput, TextInputProps};
 pub(crate) use text_input::{sync_text_inputs, track_edits};
-pub(crate) use tooltip::tick as tick_tooltips;
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
+pub(crate) use tooltip::{
+    pass_presses_through, tick as tick_tooltips,
+};
 pub(crate) use virtual_list::plugin as virtual_list_plugin;
 pub use virtual_list::{
     RowSlot, RowSpan, VirtualList, VirtualListView, virtual_list,

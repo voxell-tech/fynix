@@ -5,8 +5,9 @@ use core::time::Duration;
 
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::observer::On;
-use bevy::ecs::query::Has;
+use bevy::ecs::query::{Added, Has, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, Res};
 use bevy::math::Vec2;
@@ -14,14 +15,13 @@ use bevy::picking::Pickable;
 use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerLocation;
 use bevy::time::Time;
-use bevy::ui::{OverrideClip, UiRect, UiScale, px};
+use bevy::ui::{Node, OverrideClip, UiRect, UiScale, px};
 use bevy::ui_widgets::popover::{
     Popover, PopoverAlign, PopoverPlacement, PopoverSide,
 };
 use fynix::Condition;
 
 use crate::accessibility::{AccessibleExt, Role};
-use crate::leave::ignore_pointer;
 use crate::prop::component;
 use crate::state::{Hovered, State};
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
@@ -93,6 +93,10 @@ pub(crate) struct Source {
     /// It was pressed, and the pointer has not left since.
     is_pressed: bool,
 }
+
+/// On the surface of a tooltip that is shown.
+#[derive(Component)]
+pub(crate) struct Surface;
 
 /// On a source node while its tooltip is shown: where the pointer was
 /// when it showed, in logical pixels.
@@ -205,13 +209,36 @@ where
                     described.set_role(Role::Tooltip);
                 }),
         );
-        ignore_pointer(cx.world, node);
-        cx.world.entity_mut(node).insert(Pickable {
-            should_block_lower: false,
-            is_hoverable: true,
-        });
+        cx.world.entity_mut(node).insert((
+            Surface,
+            Pickable {
+                should_block_lower: false,
+                is_hoverable: true,
+            },
+        ));
         node
     })
+}
+
+/// Lets a press through what is on a shown tooltip, also what was
+/// added after it showed.
+pub(crate) fn pass_presses_through(
+    surfaces: Query<(), With<Surface>>,
+    added: Query<Entity, Added<Node>>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    if surfaces.is_empty() {
+        return;
+    }
+    for node in &added {
+        if parents
+            .iter_ancestors(node)
+            .any(|parent| surfaces.contains(parent))
+        {
+            commands.entity(node).insert(Pickable::IGNORE);
+        }
+    }
 }
 
 impl<T, V, F, W> View<Bevy, T> for Tooltip<V, F, W>
@@ -413,13 +440,21 @@ mod tests {
             app.update();
         }
         let surface = children(&app, anchor)[0];
-        let blocks = |node| {
+        let blocks = |app: &App, node| {
             app.world()
                 .get::<Pickable>(node)
                 .is_none_or(|pickable| pickable.should_block_lower)
         };
-        assert!(!blocks(surface));
-        assert!(!blocks(children(&app, surface)[0]));
+        assert!(!blocks(&app, surface));
+        let shown = children(&app, surface)[0];
+        assert!(!blocks(&app, shown));
+        // As a view in it that rebuilds spawns one.
+        let later = app
+            .world_mut()
+            .spawn((Node::default(), ChildOf(shown)))
+            .id();
+        app.update();
+        assert!(!blocks(&app, later));
 
         pointer_press(
             &mut app,
