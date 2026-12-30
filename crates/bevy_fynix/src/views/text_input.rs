@@ -102,7 +102,7 @@ type Snapshot = (String, (usize, usize));
 /// A key with no step to take propagates, so an app may observe it at
 /// the window for its own undo.
 #[derive(Component, Default)]
-#[component(on_add = answer_keys)]
+#[component(on_add = start_history)]
 pub struct TextHistory {
     steps: History<Snapshot>,
     last: String,
@@ -328,6 +328,28 @@ fn change_of(before: &str, text: &str) -> Change {
     Change::Other
 }
 
+/// Whether `text` is `before` with something typed at its caret, `at`
+/// before and `now` after. It is not when the caret moved in the same
+/// frame.
+fn is_typed_at(
+    at: (usize, usize),
+    now: (usize, usize),
+    before: &str,
+    text: &str,
+) -> bool {
+    let caret = at.1;
+    let Some(added) = text.len().checked_sub(before.len()) else {
+        return false;
+    };
+    at.0 == caret
+        && now == (caret + added, caret + added)
+        && before.split_at_checked(caret).is_some_and(
+            |(start, end)| {
+                text.starts_with(start) && text.ends_with(end)
+            },
+        )
+}
+
 /// The selection of `field` as the byte of its anchor and of its
 /// caret.
 fn selection_of(field: &EditableText) -> (usize, usize) {
@@ -376,6 +398,9 @@ fn track(world: &mut World, node: Entity) {
         false => change_of(&before, &text),
     };
     history.composed = false;
+    if !is_typed_at(before_selection, selection, &before, &text) {
+        history.steps.break_run();
+    }
     history
         .steps
         .record((before, before_selection), change, now);
@@ -483,11 +508,20 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
 /// Bevy's own observer of the keys of a text input says whether they
 /// propagate, and it observes them everywhere. Only an observer on
 /// the node always runs after it.
-fn answer_keys(mut world: DeferredWorld, context: HookContext) {
-    world
-        .commands()
-        .entity(context.entity)
-        .observe(step_history);
+fn start_history(mut world: DeferredWorld, context: HookContext) {
+    let node = context.entity;
+    world.commands().entity(node).observe(step_history);
+    let Some((text, selection)) =
+        world.get::<EditableText>(node).map(|field| {
+            (field.value().to_string(), selection_of(field))
+        })
+    else {
+        return;
+    };
+    if let Some(mut history) = world.get_mut::<TextHistory>(node) {
+        history.last = text;
+        history.selection = selection;
+    }
 }
 
 /// Steps through the [`TextHistory`] of the focused node on the undo
@@ -864,5 +898,23 @@ mod tests {
         track(&mut world, node);
         step(&mut world, node, Direction::Undo);
         assert_eq!(shown(&world, node), ("abc".into(), (0, 0)));
+        // The caret moves and a letter is typed in one frame.
+        retype(&mut world, node, "eabc", (1, 1));
+        track(&mut world, node);
+        retype(&mut world, node, "eabcf", (5, 5));
+        track(&mut world, node);
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(shown(&world, node).0, "eabc");
+    }
+
+    #[test]
+    fn a_history_starts_from_the_text_that_is_there() {
+        let (mut world, node) = world_with("hello", 5);
+        let mut entity = world.entity_mut(node);
+        entity.remove::<TextHistory>();
+        entity.insert(TextHistory::default());
+        let history = entity.get::<TextHistory>().unwrap();
+        assert!(!history.can_step(Direction::Undo, "hello"));
+        assert_eq!(history.selection, (5, 5));
     }
 }
