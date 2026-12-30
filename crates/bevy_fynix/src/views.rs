@@ -64,10 +64,10 @@ pub(crate) use menu::{
 };
 pub(crate) use number_field::Unit;
 pub use number_field::{Number, NumberField, number_field};
-pub(crate) use popup::plugin as popup_plugin;
 pub use popup::{
     DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
 };
+pub(crate) use popup::{open_order, plugin as popup_plugin};
 pub use rich::{
     ItalicFaces, LineColor, Rich, RichAtoms, RichProps, Span,
     SpanStyle, Spans, rich,

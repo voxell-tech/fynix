@@ -52,6 +52,14 @@ struct DismissHandler {
     open_order: u64,
 }
 
+/// The place of the popup whose root is `node` among the popups
+/// opened, if it is one.
+pub(crate) fn open_order(world: &World, node: Entity) -> Option<u64> {
+    world
+        .get::<DismissHandler>(node)
+        .map(|dismiss| dismiss.open_order)
+}
+
 /// How many popups have been opened.
 #[derive(Resource, Default)]
 struct OpenCount(u64);

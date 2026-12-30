@@ -24,6 +24,7 @@ use super::{
     requested_state,
 };
 use crate::scroll::{ScrollGoal, overflow};
+use crate::views::open_order;
 
 /// How much of what an area shows it scrolls by.
 const PAGE: f32 = 0.9;
@@ -169,7 +170,7 @@ fn check(
         return Err(Refused::Gone(node));
     }
     let tree = read(world);
-    let control = first_of(&tree, &[node])
+    let control = first_of(&tree, node)
         .unwrap_or_else(|| format!("the control {node}"));
     if action != Action::ScrollIntoView
         && world
@@ -178,28 +179,53 @@ fn check(
     {
         return Err(Refused::Disabled { control });
     }
-    let dialogs = world
-        .query::<(Entity, &AccessibilityNode)>()
-        .iter(world)
-        .filter(|(_, described)| described.is_modal())
-        .map(|(dialog, _)| dialog)
-        .collect::<Vec<_>>();
-    if !dialogs.is_empty()
-        && !dialogs.iter().any(|dialog| ancestors.contains(dialog))
-        && let Some(dialog) = first_of(&tree, &dialogs)
-    {
+    if let Some(dialog) = dialog_over(world, &tree, &ancestors) {
         return Err(Refused::Behind { control, dialog });
     }
     Ok(control)
 }
 
-/// The first of `nodes` in `tree`, as an outline writes it.
-fn first_of(tree: &[Accessible], nodes: &[Entity]) -> Option<String> {
+/// The dialog in `tree` that has to be answered before the node with
+/// these `ancestors`, as an outline writes it: the one opened last,
+/// which is also what Escape dismisses.
+fn dialog_over(
+    world: &mut World,
+    tree: &[Accessible],
+    ancestors: &[Entity],
+) -> Option<String> {
+    let mut dialogs = world
+        .query::<(Entity, &AccessibilityNode)>()
+        .iter(world)
+        .filter(|(_, described)| described.is_modal())
+        .filter_map(|(dialog, _)| {
+            Some((dialog, first_of(tree, dialog)?))
+        })
+        .collect::<Vec<_>>();
+    let around = ancestors.iter().find(|ancestor| {
+        dialogs.iter().any(|(dialog, _)| dialog == *ancestor)
+    });
+    dialogs.sort_by_key(|(dialog, _)| open_order(world, *dialog));
+    let (newest, control) = dialogs.pop()?;
+    let is_over = match around {
+        None => true,
+        Some(_) if ancestors.contains(&newest) => false,
+        // When an app's own dialog was opened is not known, unless
+        // the newest is in it.
+        Some(&around) => {
+            open_order(world, around).is_some()
+                || self::ancestors(world, newest).contains(&around)
+        }
+    };
+    is_over.then_some(control)
+}
+
+/// `node` in `tree`, as an outline writes it.
+fn first_of(tree: &[Accessible], node: Entity) -> Option<String> {
     tree.iter().find_map(|part| {
-        if nodes.contains(&part.node) {
+        if part.node == node {
             Some(part.to_string())
         } else {
-            first_of(&part.children, nodes)
+            first_of(&part.children, node)
         }
     })
 }

@@ -429,7 +429,22 @@ fn what_is_behind_a_dialog_waits_for_it() {
     let refused = perform(app.world_mut(), burn, Action::Click, None);
     assert!(matches!(refused, Err(Refused::Behind { .. })));
     act(&mut app, "Close", Action::Click, None).unwrap();
-    perform(app.world_mut(), open, Action::Collapse, None).unwrap();
+
+    // Of several, the one opened last is answered first.
+    let newer = mount::<Plain>(
+        app.world_mut(),
+        popup(
+            Rect::default(),
+            (button(label("Sure")).on_activate(|_| {}),),
+        ),
+    );
+    app.update();
+    let mut request =
+        |node, action| perform(app.world_mut(), node, action, None);
+    let refused = request(open, Action::Collapse);
+    assert!(matches!(refused, Err(Refused::Behind { .. })));
+    request(newer, Action::Collapse).unwrap();
+    request(open, Action::Collapse).unwrap();
     perform(app.world_mut(), burn, Action::Click, None).unwrap();
 }
 
