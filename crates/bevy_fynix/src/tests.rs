@@ -18,6 +18,7 @@ mod rich_field;
 mod screen_reader;
 mod structure;
 mod support;
+mod text_input;
 mod virtual_list;
 
 pub(crate) use support::{

@@ -281,8 +281,7 @@ fn make_accessible(
             }
             write_over(world, input, |world, input| {
                 write_number(world, input, spec.clamp(value));
-            });
-            Ok(())
+            })
         }),
     );
     for (action, steps) in
@@ -300,8 +299,7 @@ fn make_accessible(
                 let value = spec.clamp(value + steps * spec.step);
                 write_over(world, input, |world, input| {
                     write_number(world, input, value);
-                });
-                Ok(())
+                })
             }),
         );
     }

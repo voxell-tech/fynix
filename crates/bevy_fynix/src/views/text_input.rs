@@ -11,7 +11,7 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::observer::On;
-use bevy::ecs::query::Changed;
+use bevy::ecs::query::{Changed, Has};
 use bevy::ecs::system::{Commands, Query, Res};
 use bevy::ecs::world::{DeferredWorld, World};
 use bevy::input::ButtonInput;
@@ -22,9 +22,10 @@ use bevy::input_focus::{
 };
 use bevy::text::{
     EditableText, FontCx, LayoutCx, LineBreak, TextEdit, TextLayout,
+    TextReadWriteMode,
 };
 use bevy::time::{Real, Time};
-use bevy::ui::{Node, px};
+use bevy::ui::{InteractionDisabled, Node, px};
 use bevy::window::SystemCursorIcon;
 use fynix::element;
 
@@ -280,6 +281,17 @@ pub(super) fn is_editing(world: &World, node: Entity) -> bool {
         || world.get::<Entry>(node).is_some_and(|entry| entry.editing)
 }
 
+/// Whether the text of `node` may be changed, given its mode and
+/// whether interaction with it is disabled.
+fn is_editable(
+    mode: Option<&TextReadWriteMode>,
+    disabled: bool,
+) -> bool {
+    !disabled
+        && mode
+            .is_none_or(|mode| *mode == TextReadWriteMode::Editable)
+}
+
 /// Writes what `node` shows when nobody is editing it into its
 /// display.
 pub(super) fn refresh_display(world: &mut World, node: Entity) {
@@ -518,15 +530,23 @@ fn restart_history(mut world: DeferredWorld, node: Entity) {
 /// and redo keys.
 fn step_history(
     mut key: On<FocusedInput<KeyboardInput>>,
-    texts: Query<(&EditableText, &TextHistory)>,
+    texts: Query<(
+        &EditableText,
+        &TextHistory,
+        Option<&TextReadWriteMode>,
+        Has<InteractionDisabled>,
+    )>,
     keys: Option<Res<ButtonInput<Key>>>,
     mut commands: Commands,
 ) {
     let node = key.focused_entity;
-    let Ok((text, history)) = texts.get(node) else {
+    let Ok((text, history, mode, disabled)) = texts.get(node) else {
         return;
     };
-    if !key.input.state.is_pressed() || text.is_composing() {
+    if !key.input.state.is_pressed()
+        || text.is_composing()
+        || !is_editable(mode, disabled)
+    {
         return;
     }
     let mac = cfg!(target_os = "macos");
@@ -633,17 +653,21 @@ pub(super) fn write_number(
 
 /// Runs `write` on `node` for whoever requests a value without typing
 /// it, and displays the resulting value in place of what is being
-/// typed.
+/// typed. An error says why it cannot be written.
 pub(super) fn write_over(
     world: &mut World,
     node: Entity,
     write: impl FnOnce(&mut World, Entity),
-) {
+) -> Result<(), String> {
+    if !is_editable(world.get::<TextReadWriteMode>(node), false) {
+        return Err("it is read-only".into());
+    }
     write(world, node);
     refresh(world, node);
     refresh_display(world, node);
     // Nor can a draft be put back that is the value already.
     restart_history(world.into(), node);
+    Ok(())
 }
 
 /// Passes what was typed in `node` to its handler, if it differs from
@@ -927,7 +951,7 @@ mod tests {
         // Nor is a draft put back over a value requested since.
         retype(&mut world, node, "hello!", (6, 6));
         track(&mut world, node);
-        write_over(&mut world, node, |_, _| {});
+        write_over(&mut world, node, |_, _| {}).unwrap();
         let history = world.get::<TextHistory>(node).unwrap();
         assert!(!history.can_step(Direction::Undo, "hello!"));
     }

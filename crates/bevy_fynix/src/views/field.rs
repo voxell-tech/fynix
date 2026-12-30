@@ -167,8 +167,7 @@ where
                 let text = requested_text(data)?;
                 write_over(world, input, |world, input| {
                     write_text(world, input, text);
-                });
-                Ok(())
+                })
             }),
         );
         // A press on the frame outside the text focuses it too.
