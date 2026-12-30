@@ -75,7 +75,7 @@ pub(crate) fn leave(world: &mut World, node: Entity) {
 
 /// Stops `node` and every node under it from being picked, and
 /// returns what each had been set to.
-fn ignore_pointer(
+pub(crate) fn ignore_pointer(
     world: &mut World,
     node: Entity,
 ) -> Vec<(Entity, Option<Pickable>)> {

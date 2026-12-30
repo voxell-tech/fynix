@@ -5,10 +5,13 @@ use core::time::Duration;
 
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
+use bevy::ecs::observer::On;
 use bevy::ecs::query::Has;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, Res};
 use bevy::math::Vec2;
+use bevy::picking::Pickable;
+use bevy::picking::events::PointerPress;
 use bevy::picking::pointer::PointerLocation;
 use bevy::time::Time;
 use bevy::ui::{OverrideClip, UiRect, UiScale, px};
@@ -18,6 +21,7 @@ use bevy::ui_widgets::popover::{
 use fynix::Condition;
 
 use crate::accessibility::{AccessibleExt, Role};
+use crate::leave::ignore_pointer;
 use crate::prop::component;
 use crate::state::{Hovered, State};
 use crate::tokens::{MotionTokens, SpacingTokens, SurfaceTokens};
@@ -58,6 +62,8 @@ pub trait TooltipExt: Sized {
     /// [`TooltipTiming::show_delay`]. It stays while the pointer is
     /// on this view or on the tooltip, and fades out
     /// [`TooltipTiming::hide_delay`] after the pointer is on neither.
+    /// A press goes through the tooltip to the view under it, and
+    /// hides it until the pointer leaves.
     /// `build` runs each time the tooltip shows.
     ///
     /// ```ignore
@@ -84,6 +90,8 @@ pub(crate) struct Source {
     anchor: Entity,
     hovered_for: Duration,
     unhovered_for: Duration,
+    /// It was pressed, and the pointer has not left since.
+    is_pressed: bool,
 }
 
 /// On a source node while its tooltip is shown: where the pointer was
@@ -113,7 +121,13 @@ pub(crate) fn tick(
 
     for (node, mut source, shown) in &mut sources {
         let over = hovered(node);
-        if !shown {
+        if source.is_pressed {
+            source.is_pressed = over || hovered(source.anchor);
+            source.hovered_for = Duration::ZERO;
+            if shown {
+                commands.entity(node).remove::<ShownAt>();
+            }
+        } else if !shown {
             if !over {
                 source.hovered_for = Duration::ZERO;
                 continue;
@@ -166,7 +180,7 @@ where
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
         let padding = cx.theme().menu_padding();
         let window_margin = cx.theme().menu_margin();
-        cx.build(
+        let node = cx.build(
             row((content,))
                 .padding(UiRect::axes(px(padding * 2.0), px(padding)))
                 .z(Some(TOOLTIP_Z))
@@ -190,7 +204,13 @@ where
                 .describing(|described| {
                     described.set_role(Role::Tooltip);
                 }),
-        )
+        );
+        ignore_pointer(cx.world, node);
+        cx.world.entity_mut(node).insert(Pickable {
+            should_block_lower: false,
+            is_hoverable: true,
+        });
+        node
     })
 }
 
@@ -225,11 +245,20 @@ where
             <State<Hovered> as Condition<Bevy>>::watch(
                 cx.world, node,
             );
+            cx.world.entity_mut(node).observe(
+                move |_: On<PointerPress>,
+                      mut sources: Query<&mut Source>| {
+                    if let Ok(mut source) = sources.get_mut(source) {
+                        source.is_pressed = true;
+                    }
+                },
+            );
         }
         cx.world.entity_mut(source).insert(Source {
             anchor,
             hovered_for: Duration::ZERO,
             unhovered_for: Duration::ZERO,
+            is_pressed: false,
         });
         source
     }
@@ -239,12 +268,12 @@ where
 mod tests {
     use bevy::app::App;
     use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::pointer::Location;
+    use bevy::picking::pointer::{Location, PointerButton};
     use bevy::ui::widget::Text;
 
     use super::*;
     use crate::mount;
-    use crate::tests::{self, Plain, children, hover};
+    use crate::tests::{self, Plain, children, hover, pointer_press};
     use crate::views::label;
 
     fn app() -> App {
@@ -371,6 +400,45 @@ mod tests {
             app.update();
         }
         assert!(app.world().get::<ShownAt>(source).is_none());
+    }
+
+    #[test]
+    fn a_press_goes_through_it_and_hides_it_until_the_pointer_leaves()
+    {
+        let mut app = app();
+        let source = source(&mut app);
+        let anchor = anchor(&app, source);
+        hover(&mut app, source, true);
+        for _ in 0..3 {
+            app.update();
+        }
+        let surface = children(&app, anchor)[0];
+        let blocks = |node| {
+            app.world()
+                .get::<Pickable>(node)
+                .is_none_or(|pickable| pickable.should_block_lower)
+        };
+        assert!(!blocks(surface));
+        assert!(!blocks(children(&app, surface)[0]));
+
+        pointer_press(
+            &mut app,
+            source,
+            PointerButton::Primary,
+            Vec2::ZERO,
+        );
+        for _ in 0..12 {
+            app.update();
+        }
+        assert!(children(&app, anchor).is_empty());
+
+        hover(&mut app, source, false);
+        app.update();
+        hover(&mut app, source, true);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(children(&app, anchor).len(), 1);
     }
 
     #[test]
