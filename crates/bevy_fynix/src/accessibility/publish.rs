@@ -16,7 +16,7 @@ use bevy::ecs::world::World;
 use bevy::time::{Real, Time};
 
 use super::tree::{
-    entity_of, given_name, given_value, is_given_action,
+    entity_of, given_name, given_role, given_value, is_given_action,
 };
 use super::{Accessible, perform, read};
 
@@ -27,9 +27,30 @@ const PERIOD: Duration = Duration::from_millis(200);
 /// what it answers. Its own description has none of it.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Published {
+    pub(super) role: Option<Role>,
     pub(super) name: Option<String>,
     pub(super) value: Option<String>,
     pub(super) actions: Vec<Action>,
+}
+
+impl Published {
+    /// Whether `described` has all of it.
+    fn is_in(&self, described: &accesskit::Node) -> bool {
+        let Self {
+            role,
+            name,
+            value,
+            actions,
+        } = self;
+        role.is_none_or(|role| described.role() == role)
+            && (name.is_none()
+                || described.label() == name.as_deref())
+            && (value.is_none()
+                || described.value() == value.as_deref())
+            && actions
+                .iter()
+                .all(|&action| described.supports_action(action))
+    }
 }
 
 /// Whether there is assistive technology to publish for.
@@ -58,9 +79,10 @@ pub(super) fn answer_requests(
     }
 }
 
-/// Publishes the name and the value of each control that has them
-/// from its content, the actions it answers without a handler, and
-/// each text, which assistive technology reads nowhere else.
+/// Publishes what a control is read as and its description does not
+/// say: its role, its name and value from its content, and the
+/// actions it answers without a handler. Each text is published too.
+/// Assistive technology passes over what has no role.
 pub(super) fn publish(
     world: &mut World,
     mut last: Local<Option<Duration>>,
@@ -83,7 +105,7 @@ pub(super) fn publish(
         .filter(|node| !shown.contains(node))
         .collect::<Vec<_>>();
     for node in gone {
-        set_published(world, node, Role::Label, Published::default());
+        set_published(world, node, Published::default());
     }
 }
 
@@ -103,6 +125,9 @@ fn publish_part(
         .get::<AccessibilityNode>()
         .map(|described| &described.0);
     let is_text = part.is_text();
+    let role = described
+        .is_none_or(|node| given_role(&entity, node).is_none())
+        .then_some(part.role);
     let name = Some(part.name.as_str())
         .filter(|name| !is_text && !name.is_empty())
         .filter(|_| {
@@ -129,33 +154,40 @@ fn publish_part(
         .filter(|&action| !is_given_action(&entity, action))
         .collect();
     let published = Published {
+        role,
         name,
         value,
         actions,
     };
-    set_published(world, part.node, part.role, published);
+    set_published(world, part.node, published);
 }
 
-/// Publishes `new` for `node`, whose role is `role` if it has no
-/// description yet, in place of what was published for it before.
-/// What it was given itself since then stays.
-fn set_published(
-    world: &mut World,
-    node: Entity,
-    role: Role,
-    new: Published,
-) {
+/// Publishes `new` for `node`, in place of what was published for it
+/// before. What it was given itself since then stays.
+fn set_published(world: &mut World, node: Entity, new: Published) {
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;
     };
     let old = entity.get::<Published>().cloned().unwrap_or_default();
-    if old == new {
+    let described = entity.get::<AccessibilityNode>();
+    // An app may have inserted another description since.
+    if old == new
+        && described.is_none_or(|described| new.is_in(described))
+    {
         return;
     }
-    let mut described = entity
-        .get::<AccessibilityNode>()
+    let mut described = described
         .map(|described| described.0.clone())
-        .unwrap_or_else(|| accesskit::Node::new(role));
+        .unwrap_or_else(|| {
+            accesskit::Node::new(Role::GenericContainer)
+        });
+    match new.role {
+        Some(role) => described.set_role(role),
+        None if Some(described.role()) == old.role => {
+            described.set_role(Role::GenericContainer);
+        }
+        None => {}
+    }
     match &new.name {
         Some(name) => described.set_label(name.as_str()),
         None if described.label() == old.name.as_deref() => {

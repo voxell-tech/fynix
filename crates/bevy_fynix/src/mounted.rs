@@ -109,6 +109,10 @@ fn fan_out(world: &mut World) {
 /// Has `node` follow what its bound values are now, ahead of the next
 /// update. Nothing happens while an update runs.
 pub(crate) fn refresh(world: &mut World, node: Entity) {
+    // A despawned node keeps its effects until the next update.
+    if world.get_entity(node).is_err() {
+        return;
+    }
     let themes = world
         .get_resource::<Themes>()
         .map(|themes| themes.0.clone())

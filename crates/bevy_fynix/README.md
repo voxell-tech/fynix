@@ -203,9 +203,11 @@ let burn = find(world, "Burn")?;
 perform(world, burn.node, Action::Click, None)?;
 ```
 
-Neither the pointer nor the focus is involved, so several can use one
-interface at once. What cannot be done says what can: a misspelled
-name lists the ones there are, and a value out of range its range.
+The pointer is not involved, so several can use one interface at once.
+The focus moves only when a control moves it: a menu takes it when it
+opens, also from a text that somebody types in, and does not return
+it. What cannot be done says what can: a misspelled name lists the
+ones there are, and a value out of range its range.
 
 The controls of this crate describe themselves. A control without
 words needs a name, `icon_view.named("Close")`, and a name on a frame

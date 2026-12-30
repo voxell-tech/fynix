@@ -1,9 +1,12 @@
 //! The interface as whoever does not look at it reads and uses it.
 
+use std::process::Command;
+
 use bevy::a11y::{AccessibilityNode, AccessibilityRequested};
 use bevy::app::App;
 use bevy::asset::Handle;
 use bevy::camera::{Camera, Camera2d, RenderTarget, Viewport};
+use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::With;
@@ -18,21 +21,24 @@ use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
 use bevy::window::{PrimaryWindow, Window, WindowRef};
 use lenz::Lenz;
 
-use super::Plain;
 use super::layout::{laid_out, laid_out_at};
+use super::{Plain, children};
 use crate::accessibility::{
     AccessibleExt, Action, ActionData, NotFound, Refused, Role,
-    accesskit, changes, find, find_for, find_group_in, find_in,
-    outline, perform, read,
+    accesskit, allowed, changes, describe, find, find_for,
+    find_group_in, find_in, label_with, on_action, outline, perform,
+    read,
 };
-use crate::interact::InteractExt;
+use crate::interact::{InteractExt, Interactive};
 use crate::views::{
     ContextMenuExt, FrameProps, button, checkbox, column, dropdown,
     field_row, foldable, frame, label, menu_button, menu_item,
     number_field, open_context_menu, popup, row, scroll, segmented,
     slider, text_field,
 };
-use crate::{View, ViewExt, bind_resource, mount, resource};
+use crate::{
+    Bevy, Cx, Prop, View, ViewExt, bind_resource, mount, resource,
+};
 
 #[derive(Resource, Lenz, Default)]
 struct Torch {
@@ -58,7 +64,7 @@ fn app() -> App {
     app
 }
 
-fn form() -> impl View<crate::Bevy, Plain> {
+fn form() -> impl View<Bevy, Plain> {
     column((
         label(resource::<Torch, _>(|torch| {
             format!("Burnt {}", torch.burnt)
@@ -341,6 +347,74 @@ fn what_cannot_be_done_says_what_can() {
 }
 
 #[test]
+fn whether_an_action_is_allowed_is_what_performing_it_says() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            button(label("Burn")).on_activate(|_| {}),
+            label("Again").answering(
+                Action::Click,
+                |world, node, _| {
+                    let click = Action::Click;
+                    let allowed = allowed(world, node, click);
+                    let done = perform(world, node, click, None);
+                    assert!(allowed.is_err());
+                    assert_eq!(allowed, done);
+                    Ok(())
+                },
+            ),
+        )),
+    );
+    app.update();
+    for name in ["Burn", "Again"] {
+        let node = find(app.world_mut(), name).unwrap().node;
+        for action in
+            [Action::Click, Action::SetValue, Action::ScrollIntoView]
+        {
+            let allowed = allowed(app.world_mut(), node, action);
+            let done = perform(app.world_mut(), node, action, None);
+            assert_eq!(allowed, done);
+        }
+    }
+}
+
+/// A button with an effect of its own.
+struct Marking;
+
+#[derive(Component)]
+struct Marked;
+
+impl View<Bevy, Plain> for Marking {
+    fn build(self, cx: &mut Cx<'_, Bevy, Plain>) -> Entity {
+        let node = cx.build(button(label("Burn")));
+        let burnt = resource::<Torch, _>(|torch| torch.burnt);
+        cx.effect(node, Prop::from(burnt), |world, node, _: &u32| {
+            world.entity_mut(node).insert(Marked);
+        });
+        node
+    }
+}
+
+#[test]
+fn a_node_despawned_in_this_frame_is_gone_to_every_request() {
+    let mut app = app();
+    let node = mount::<Plain>(app.world_mut(), Marking);
+    app.update();
+    let world = app.world_mut();
+    world.entity_mut(node).despawn();
+    world.resource_mut::<Torch>().burnt = 1;
+    let done = perform(world, node, Action::Click, None);
+    assert_eq!(done, Err(Refused::Gone(node)));
+    // Nor is it described or activated.
+    <Bevy as Interactive>::on_activate(
+        world,
+        node,
+        Box::new(|_: &mut World| {}),
+    );
+}
+
+#[test]
 fn of_controls_called_the_same_it_says_where_each_is() {
     let mut app = app();
     let card = |name: &str| {
@@ -554,6 +628,150 @@ fn of_controls_called_the_same_the_action_says_which() {
     let rules = find_group_in(&tree, &"Rules".into()).unwrap();
     assert_eq!(rules.role, Role::Group);
     assert_eq!(rules.children.len(), 2);
+}
+
+#[test]
+fn a_text_with_a_description_keeps_its_words() {
+    let mut app = app();
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            label("More").on_activate(|_| {}),
+            label("Chapter")
+                .describing(|text| text.set_role(Role::Heading)),
+            label("3").named("Count".to_string()),
+            label("Oak").named("Oak".to_string()),
+            frame().describing(|drawn| {
+                drawn.set_role(Role::Label);
+                drawn.set_label("60 fps");
+            }),
+            label("Pine")
+                .describing(|text| text.set_role(Role::Label)),
+        )),
+    );
+    app.update();
+    let before = shown(&mut app);
+    assert_eq!(
+        before,
+        "\
+- button \"More\"
+- heading \"Chapter\"
+- group \"Count\": 3
+- group \"Oak\"
+- text: 60 fps
+- text: Pine
+"
+    );
+    settle(&mut app);
+    assert_eq!(shown(&mut app), before);
+}
+
+#[test]
+fn a_password_is_neither_read_nor_published() {
+    let mut app = app();
+    let field = mount::<Plain>(
+        app.world_mut(),
+        text_field(bind_resource(Torch::cursor().name())),
+    );
+    let input = children(&app, field)[0];
+    describe(app.world_mut(), input, |input| {
+        input.set_role(Role::PasswordInput);
+        input.set_label("Password");
+    });
+    settle(&mut app);
+    let dots = "\u{2022}".repeat("Wall torch".len());
+    assert_eq!(
+        shown(&mut app),
+        format!("- textbox \"Password\": {dots}\n")
+    );
+    assert_eq!(published(&app, input).1, Some(dots));
+}
+
+/// The variable that says how the labels of the test below lead back
+/// to their control.
+const LABELS: &str = "FYNIX_TEST_LABELS";
+
+/// Runs in a process of its own, which a stack overflow aborts.
+#[test]
+#[ignore = "run by labels_that_lead_back_to_their_control_are_read"]
+fn read_labels_that_lead_back() {
+    let mut app = app();
+    let world = app.world_mut();
+    let go = mount::<Plain>(world, button(label("Go")));
+    let expected = match std::env::var(LABELS).as_deref() {
+        Ok("its row") => {
+            let form = mount::<Plain>(
+                world,
+                row((label("Name"), button(label("")))),
+            );
+            let control = children(&app, form)[1];
+            label_with(app.world_mut(), control, form);
+            "- button \"Go\"\n- text: Name\n- button \"Name\"\n"
+        }
+        Ok("itself") => {
+            label_with(world, go, go);
+            "- button \"Go\"\n"
+        }
+        Ok("each other") => {
+            let other = mount::<Plain>(world, button(label("")));
+            label_with(world, go, other);
+            label_with(world, other, go);
+            "- button \"Go\"\n- button \"Go\"\n"
+        }
+        Ok("accesskit") => {
+            let id = accesskit::NodeId(go.to_bits());
+            describe(world, go, |go| go.set_labelled_by([id]));
+            "- button \"Go\"\n"
+        }
+        other => panic!("{other:?}"),
+    };
+    app.update();
+    assert_eq!(shown(&mut app), expected);
+}
+
+#[test]
+fn labels_that_lead_back_to_their_control_are_read() {
+    let test = "tests::accessibility::read_labels_that_lead_back";
+    for labels in ["its row", "itself", "each other", "accesskit"] {
+        let read = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--ignored"])
+            .env(LABELS, labels)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&read.stdout);
+        assert!(read.status.success(), "{labels}: {said}");
+        assert!(said.contains("1 passed"), "{labels}: {said}");
+    }
+}
+
+#[test]
+fn an_action_of_an_app_is_listed_and_performed() {
+    let mut app = app();
+    let page = mount::<Plain>(app.world_mut(), row((label("Oak"),)));
+    let select = Action::SetTextSelection;
+    on_action(
+        app.world_mut(),
+        page,
+        select,
+        Box::new(|_, _, _| Ok(())),
+    );
+    app.update();
+    let part = read(app.world_mut()).remove(0);
+    assert_eq!((part.node, part.actions), (page, vec![select]));
+    assert_eq!(perform(app.world_mut(), page, select, None), Ok(()));
+}
+
+#[test]
+fn views_are_read_in_the_order_they_were_mounted() {
+    let mut app = app();
+    for name in ["Oak", "Pine", "Birch"] {
+        mount::<Plain>(app.world_mut(), label(name));
+    }
+    app.update();
+    assert_eq!(
+        shown(&mut app),
+        "- text: Oak\n- text: Pine\n- text: Birch\n"
+    );
 }
 
 #[test]
@@ -808,6 +1026,36 @@ fn a_place_is_in_the_pixels_of_the_pointer_at_any_scale() {
     assert!(is_near(popup.min, at * 2.0), "{popup:?} not at {at}");
 }
 
+#[test]
+fn a_place_is_in_the_window_of_a_camera_with_a_viewport() {
+    let mut app = app();
+    let world = app.world_mut();
+    let mut camera = world.query::<&mut Camera>();
+    camera.single_mut(world).unwrap().viewport = Some(Viewport {
+        physical_position: UVec2::new(500, 20),
+        physical_size: UVec2::new(500, 500),
+        ..Viewport::default()
+    });
+    let size = Vec2::new(100.0, 20.0);
+    mount::<Plain>(
+        app.world_mut(),
+        frame()
+            .width(px(size.x))
+            .height(px(size.y))
+            .named("Torch".to_string()),
+    );
+    (0..3).for_each(|_| app.update());
+    let at = Vec2::new(500.0, 20.0);
+    let rect = Rect::from_corners(at, at + size);
+    assert_eq!(read(app.world_mut())[0].rect, rect);
+}
+
+/// Has everything published for a screen reader.
+fn settle(app: &mut App) {
+    app.world().resource::<AccessibilityRequested>().set(true);
+    (0..30).for_each(|_| app.update());
+}
+
 /// The label and the value assistive technology reads on `node`.
 fn published(
     app: &App,
@@ -884,6 +1132,42 @@ fn what_is_published_goes_with_the_text() {
     assert_eq!(rename(""), (None, None));
     assert_eq!(rename("New"), (some("New"), some("New")));
     assert_eq!(published(&app, given), (some("Wood"), some("Oak")));
+}
+
+#[test]
+fn what_is_described_after_it_was_published_is_read() {
+    let mut app = app();
+    let [burn, count] = ["Burn", "3"]
+        .map(|text| mount::<Plain>(app.world_mut(), label(text)));
+    settle(&mut app);
+    <Bevy as Interactive>::on_activate(
+        app.world_mut(),
+        burn,
+        Box::new(|_: &mut World| {}),
+    );
+    describe(app.world_mut(), count, |count| {
+        count.set_label("Count");
+    });
+    let expected = "- button \"Burn\"\n- group \"Count\": 3\n";
+    assert_eq!(shown(&mut app), expected);
+    settle(&mut app);
+    assert_eq!(shown(&mut app), expected);
+}
+
+#[test]
+fn a_description_inserted_again_is_published_again() {
+    let mut app = app();
+    let oak = mount::<Plain>(app.world_mut(), row((label("Oak"),)));
+    let some = |text: &str| Some(text.to_string());
+    for is_selected in [false, true] {
+        let mut item = accesskit::Node::new(Role::ListItem);
+        item.set_selected(is_selected);
+        app.world_mut()
+            .entity_mut(oak)
+            .insert(AccessibilityNode(item));
+        settle(&mut app);
+        assert_eq!(published(&app, oak), (some("Oak"), None));
+    }
 }
 
 #[test]

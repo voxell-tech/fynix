@@ -83,7 +83,9 @@ pub(crate) fn add_activate(
     node: Entity,
     handler: Handler,
 ) {
-    let mut entity = world.entity_mut(node);
+    let Ok(mut entity) = world.get_entity_mut(node) else {
+        return;
+    };
     match entity.get_mut::<ActivateHandlers>() {
         Some(mut existing) => existing.0.push(handler),
         None => {

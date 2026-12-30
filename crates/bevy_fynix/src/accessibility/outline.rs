@@ -156,7 +156,9 @@ pub(super) fn role_name(role: Role) -> &'static str {
         Role::Switch => "switch",
         Role::Slider => "slider",
         Role::SpinButton => "spinbutton",
-        Role::TextInput | Role::MultilineTextInput => "textbox",
+        Role::TextInput
+        | Role::MultilineTextInput
+        | Role::PasswordInput => "textbox",
         Role::SearchInput => "searchbox",
         Role::ComboBox | Role::EditableComboBox => "combobox",
         Role::Label => "text",

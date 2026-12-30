@@ -10,8 +10,9 @@
 //! - [`find`] returns the control a [`Locator`] names, such as
 //!   `Details > Position > x`.
 //! - [`perform()`] runs an [`Action`] of a control: a press, a new
-//!   value. Neither the pointer nor the focus is involved, so several
-//!   can use one interface at the same time.
+//!   value. The pointer is not involved, and neither is the focus
+//!   unless the control moves it, as a menu does that opens. So
+//!   several can use one interface at the same time.
 //! - A request from a screen reader runs the same way.
 //!
 //! A control of an app's own describes itself with [`describe`] and
@@ -40,6 +41,7 @@ pub use locate::{
 pub use outline::{changes, outline};
 pub use perform::{Refused, allowed, perform};
 use publish::Published;
+use tree::given_role;
 pub use tree::{Accessible, read, read_under};
 
 use crate::prop::Prop;
@@ -163,13 +165,14 @@ pub fn on_action(
 /// Says that `node` is activated by a press, as a button is unless it
 /// was given another role.
 pub(crate) fn describe_activation(world: &mut World, node: Entity) {
-    let is_button = world.get::<Button>(node).is_some();
+    let is_button = world.get_entity(node).is_ok_and(|entity| {
+        entity.contains::<Button>()
+            && entity.get::<AccessibilityNode>().is_none_or(
+                |described| given_role(&entity, described).is_none(),
+            )
+    });
     describe(world, node, |described| {
-        let has_role = !matches!(
-            described.role(),
-            Role::GenericContainer | Role::Unknown
-        );
-        if is_button && !has_role {
+        if is_button {
             described.set_role(Role::Button);
         }
         described.add_action(Action::Click);

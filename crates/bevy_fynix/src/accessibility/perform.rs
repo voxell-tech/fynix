@@ -22,12 +22,11 @@ use bevy::window::PrimaryWindow;
 
 use super::locate::part_of;
 use super::tree::{
-    is_disabled, is_focusable, is_given_action, is_out_of_layout,
-    is_shown,
+    actions, is_disabled, is_focusable, is_out_of_layout, is_shown,
 };
 use super::{
-    Accessible, ActionHandlers, read, read_under, requested_option,
-    requested_state,
+    Accessible, ActionHandlers, Answer, read, read_under,
+    requested_option, requested_state,
 };
 use crate::mounted::refresh;
 use crate::scroll::{ScrollGoal, overflow};
@@ -120,21 +119,27 @@ pub fn perform(
         Some(done) => {
             done.map_err(|why| Refused::Failed { control, why })
         }
-        None if is_answering(world, node, action) => {
-            let why = format!("its handler of {action:?} is running");
-            Err(Refused::Failed { control, why })
-        }
-        None => {
-            let actions = read_under(world, node)
-                .first()
-                .map(|control| control.actions.clone())
-                .unwrap_or_default();
-            Err(Refused::Unsupported {
-                control,
-                action,
-                actions,
-            })
-        }
+        None => Err(unanswered(world, node, action, control)),
+    }
+}
+
+/// Why nothing answers `action` of `node`, which an outline writes as
+/// `control`.
+fn unanswered(
+    world: &World,
+    node: Entity,
+    action: Action,
+    control: String,
+) -> Refused {
+    let node = world.get_entity(node).ok();
+    if node.is_some_and(|node| handler(&node, action).is_some()) {
+        let why = format!("its handler of {action:?} is running");
+        return Refused::Failed { control, why };
+    }
+    Refused::Unsupported {
+        control,
+        action,
+        actions: node.map(|node| actions(&node)).unwrap_or_default(),
     }
 }
 
@@ -167,23 +172,40 @@ fn answered(
     Some(done)
 }
 
-/// Whether the handler of `node` for `action` is running.
-fn is_answering(world: &World, node: Entity, action: Action) -> bool {
-    world.get::<ActionHandlers>(node).is_some_and(|handlers| {
-        handlers.0.iter().any(|answer| {
-            answer.action == action && answer.is_running
-        })
-    })
+/// The handler of `node` for `action`.
+fn handler<'a>(
+    node: &EntityRef<'a>,
+    action: Action,
+) -> Option<&'a Answer> {
+    node.get::<ActionHandlers>()?
+        .0
+        .iter()
+        .find(|answer| answer.action == action)
 }
 
-/// Whether `action` of `node` can be requested now, for whoever does
-/// it themselves. Why not is what [`perform`] would say.
+/// Whether [`perform`] would run `action` of `node` now, or else what
+/// it would refuse it with. Only a handler knows whether it accepts
+/// the data.
+///
+/// Whoever does the action themselves, on a control that does not
+/// answer it, may go on after [`Refused::Unsupported`], but not after
+/// the others.
 pub fn allowed(
     world: &mut World,
     node: Entity,
     action: Action,
 ) -> Result<(), Refused> {
-    check(world, node, action).map(|_| ())
+    let control = check(world, node, action)?;
+    let is_answered = world.get_entity(node).is_ok_and(|node| {
+        is_inherent(&node, action)
+            || handler(&node, action)
+                .is_some_and(|answer| !answer.is_running)
+    });
+    if is_answered {
+        Ok(())
+    } else {
+        Err(unanswered(world, node, action, control))
+    }
 }
 
 /// `node` as an outline writes it, unless nothing can be requested of
@@ -304,8 +326,13 @@ fn ancestors(world: &World, node: Entity) -> Vec<Entity> {
     found
 }
 
+/// Whether `node` answers `action`.
+pub(super) fn answers(node: &EntityRef, action: Action) -> bool {
+    is_inherent(node, action) || handler(node, action).is_some()
+}
+
 /// Whether `node` answers `action` with no handler for it.
-pub(super) fn is_inherent(node: &EntityRef, action: Action) -> bool {
+fn is_inherent(node: &EntityRef, action: Action) -> bool {
     let scrolls = |x: bool| {
         node.contains::<ScrollPosition>()
             && node.get::<Node>().is_some_and(|node| {
@@ -349,7 +376,7 @@ fn described<'a>(
 fn is_clicked(node: &EntityRef) -> bool {
     node.contains::<Button>()
         || node.contains::<MenuItem>()
-        || is_given_action(node, Action::Click)
+        || handler(node, Action::Click).is_some()
 }
 
 /// Has `node` switched on or off, or the option of a group chosen, by

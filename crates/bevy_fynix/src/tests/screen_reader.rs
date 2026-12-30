@@ -3,9 +3,10 @@
 
 use core::time::Duration;
 
-use accesskit::{Node, NodeId, Role, Tree, TreeId, TreeUpdate};
+use accesskit::{Live, Node, NodeId, Role, Tree, TreeId, TreeUpdate};
 use accesskit_consumer::{
-    Node as Read, Tree as Reader, TreeChangeHandler,
+    FilterResult, Node as Read, Tree as Reader, TreeChangeHandler,
+    common_filter,
 };
 use bevy::a11y::{
     AccessibilityNode, AccessibilityRequested, ActionRequest,
@@ -111,12 +112,13 @@ fn tree_of(world: &mut World) -> TreeUpdate {
     }
 }
 
-/// The role and the name of each node a screen reader finds as it
-/// goes through the window.
+/// The role of each node a screen reader finds as it goes through the
+/// window, and its name or what else it says.
 fn read_by(reader: &Reader) -> Vec<(Role, Option<String>)> {
     fn visit(node: Read, found: &mut Vec<(Role, Option<String>)>) {
-        found.push((node.role(), node.label()));
-        for child in node.children() {
+        let said = node.label().or_else(|| node.value());
+        found.push((node.role(), said));
+        for child in node.filtered_children(common_filter) {
             visit(child, found);
         }
     }
@@ -220,6 +222,17 @@ fn a_request_of_a_screen_reader_runs() {
     let oak = Some(ActionData::Value("Oak".into()));
     assert_eq!(request("Name", Action::SetValue, oak), "Oak");
     assert_eq!(request("Burn", Action::Click, None), "Oak burnt");
+}
+
+#[test]
+fn a_text_or_a_frame_with_a_description_is_read() {
+    let (mut app, _) = mounted(column((
+        label("12:03").describing(|clock| clock.set_live(Live::Off)),
+        row((label("Oak"), label("Pine"))).named("Wood".to_string()),
+    )));
+    let read = read_settled(&mut app);
+    assert!(read.contains(&named(Role::Label, "12:03")), "{read:?}");
+    assert!(read.contains(&named(Role::Group, "Wood")), "{read:?}");
 }
 
 /// Every exported view, each showing something of the [`Torch`].
@@ -419,6 +432,12 @@ fn check(app: &mut App, reader: &Reader, view: &str) {
             .or_else(|| node.placeholder().map(str::to_string))
             .unwrap_or_default();
         assert_eq!(name, control.name, "{view}: {control}");
+        assert_eq!(node.role(), control.role, "{view}: {control}");
+        assert_ne!(
+            common_filter(&node),
+            FilterResult::ExcludeNode,
+            "{view}: {control}"
+        );
         for &action in &control.actions {
             assert!(
                 node.data().supports_action(action),
