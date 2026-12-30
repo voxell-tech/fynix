@@ -70,13 +70,38 @@ fn one_line(text: &str) -> String {
     text.replace('\n', "\\n")
 }
 
+/// `name` in quotes and on one line, as [`unquoted`] reads it.
+pub(super) fn quoted(name: &str) -> String {
+    let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{}\"", one_line(&escaped))
+}
+
+/// The name a [`quoted`] one says, read from after its first quote,
+/// and the text after its last. `None` when it has no last quote.
+pub(super) fn unquoted(text: &str) -> Option<(String, &str)> {
+    let mut name = String::new();
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' => return Some((name, &text[at + 1..])),
+            '\\' => match chars.next()?.1 {
+                'n' => name.push('\n'),
+                c @ ('"' | '\\') => name.push(c),
+                c => name.extend(['\\', c]),
+            },
+            c => name.push(c),
+        }
+    }
+    None
+}
+
 /// Its line without what it is set to: its role, name, states and
 /// ref.
 impl fmt::Display for Accessible {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(role_name(self.role))?;
         if !self.name.is_empty() {
-            write!(f, " \"{}\"", self.name.replace('"', "\\\""))?;
+            write!(f, " {}", quoted(&self.name))?;
         }
         match self.toggled {
             Some(Toggled::True) if self.role == Role::Button => {

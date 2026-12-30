@@ -4,20 +4,25 @@ use core::fmt;
 use core::str::FromStr;
 
 use accesskit::Action;
-use bevy::ecs::entity::{Entity, EntityGeneration, EntityIndex};
+use bevy::ecs::entity::{
+    Entity, EntityGeneration, EntityHashSet, EntityIndex,
+};
 use bevy::ecs::world::World;
 
-use super::outline::role_name;
+use super::outline::{quoted, role_name, unquoted};
 use super::{Accessible, read};
 
 /// How many controls an error lists.
 const LISTED: usize = 12;
 
+/// What is between the names of a path.
+const SEPARATOR: &str = " > ";
+
 /// Names a control, as a user would tell another which one.
 ///
 /// It is written as a path of names, `Details > Position > x`, each
 /// in what the one before it names, with whatever is between them
-/// left out. A name can be preceded by a role, as an
+/// left out. A name can be quoted and preceded by a role, as an
 /// [`outline`](super::outline()) writes them: `button "Save"`. A `ref` of
 /// an outline, `31v0`, names that one control for as long as it is
 /// there.
@@ -47,8 +52,53 @@ impl From<&str> for Locator {
         if let Some(node) = parse_ref(text) {
             return Self::Ref(node);
         }
-        Self::Path(text.split(" > ").map(Step::from).collect())
+        let mut path = Vec::new();
+        let mut rest = Some(text);
+        while let Some(text) = rest {
+            let (step, after) = split_step(text);
+            path.push(step);
+            rest = after;
+        }
+        Self::Path(path)
     }
+}
+
+/// The first step of the path `text`, and the path after it.
+fn split_step(text: &str) -> (Step, Option<&str>) {
+    if let Some((step, after)) = quoted_step(text) {
+        if after.trim().is_empty() {
+            return (step, None);
+        }
+        if let Some(after) = after.strip_prefix(SEPARATOR) {
+            return (step, Some(after));
+        }
+    }
+    let (name, after) = match text.split_once(SEPARATOR) {
+        Some((name, after)) => (name, Some(after)),
+        None => (text, None),
+    };
+    let step = Step {
+        role: None,
+        name: name.trim().into(),
+    };
+    (step, after)
+}
+
+/// The quoted name `text` starts with and the role before it, and
+/// the text after them.
+fn quoted_step(text: &str) -> Option<(Step, &str)> {
+    let (role, name) = text.trim_start().split_once('"')?;
+    let role = match role.strip_suffix(' ') {
+        Some(role)
+            if role.chars().all(|c| c.is_ascii_lowercase()) =>
+        {
+            Some(role.into())
+        }
+        None if role.is_empty() => None,
+        _ => return None,
+    };
+    let (name, after) = unquoted(name)?;
+    Some((Step { role, name }, after))
 }
 
 impl FromStr for Locator {
@@ -59,31 +109,12 @@ impl FromStr for Locator {
     }
 }
 
-impl From<&str> for Step {
-    fn from(text: &str) -> Self {
-        let text = text.trim();
-        if let Some((role, name)) = text.split_once(" \"")
-            && role.chars().all(|c| c.is_ascii_lowercase())
-            && let Some(name) = name.strip_suffix('"')
-        {
-            return Self {
-                role: Some(role.into()),
-                name: name.replace("\\\"", "\""),
-            };
-        }
-        Self {
-            role: None,
-            name: text.into(),
-        }
-    }
-}
-
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(role) = &self.role {
             write!(f, "{role} ")?;
         }
-        write!(f, "{:?}", self.name)
+        f.write_str(&quoted(&self.name))
     }
 }
 
@@ -218,6 +249,9 @@ fn locate<'a>(
         for (scope, within) in &scopes {
             collect(scope, within, &mut there);
         }
+        // One scope can be in another.
+        let mut seen = EntityHashSet::default();
+        there.retain(|found| seen.insert(found.part.node));
         let mut found = matching(
             &there,
             step,
