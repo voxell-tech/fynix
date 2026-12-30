@@ -142,6 +142,11 @@ impl TextHistory {
     }
 }
 
+/// On a node with the observer of the undo and redo keys, which stays
+/// when the node's [`TextHistory`] is removed.
+#[derive(Component)]
+struct AnswersKeys;
+
 /// How a number is read and written. On the node of an input that
 /// holds one.
 #[derive(Component, Clone, Copy, Debug)]
@@ -305,49 +310,20 @@ pub(super) fn refresh_display(world: &mut World, node: Entity) {
     }
 }
 
-/// What a text change from `before` to `text` was: typing when it
-/// added one character, else a step of its own.
-fn change_of(before: &str, text: &str) -> Change {
-    let at = before
-        .chars()
-        .zip(text.chars())
-        .take_while(|(a, b)| a == b)
-        .map(|(a, _)| a.len_utf8())
-        .sum::<usize>();
-    if text.chars().count() == before.chars().count() + 1
-        && let Some(added) = text[at..].chars().next()
-        && format!(
-            "{}{}",
-            &text[..at],
-            &text[at + added.len_utf8()..]
-        ) == before
-    {
-        return history::typing(&before[..at], &added.to_string())
-            .unwrap_or(Change::Other);
-    }
-    Change::Other
-}
-
-/// Whether `text` is `before` with something typed at its caret, `at`
-/// before and `now` after. It is not when the caret moved in the same
-/// frame.
-fn is_typed_at(
-    at: (usize, usize),
+/// The typing of one character that made `before` into `text`, with
+/// the selection `now`, and the caret it was typed at. `None` for any
+/// other change.
+fn typing_of(
     now: (usize, usize),
     before: &str,
     text: &str,
-) -> bool {
-    let caret = at.1;
-    let Some(added) = text.len().checked_sub(before.len()) else {
-        return false;
-    };
-    at.0 == caret
-        && now == (caret + added, caret + added)
-        && before.split_at_checked(caret).is_some_and(
-            |(start, end)| {
-                text.starts_with(start) && text.ends_with(end)
-            },
-        )
+) -> Option<(usize, Change)> {
+    let added = text.len().checked_sub(before.len())?;
+    let caret = now.1.checked_sub(added)?;
+    let (start, end) = before.split_at_checked(caret)?;
+    let typed = text.strip_prefix(start)?.strip_suffix(end)?;
+    let change = history::typing(start, typed)?;
+    (now.0 == now.1).then_some((caret, change))
 }
 
 /// The selection of `field` as the byte of its anchor and of its
@@ -391,19 +367,23 @@ fn track(world: &mut World, node: Entity) {
         return;
     }
     let before = core::mem::replace(&mut history.last, text.clone());
-    let before_selection =
+    let mut at =
         core::mem::replace(&mut history.selection, selection);
-    let change = match history.composed || history.clipped {
-        true => Change::Other,
-        false => change_of(&before, &text),
-    };
+    let typing = typing_of(selection, &before, &text)
+        .filter(|_| !history.composed && !history.clipped);
     history.composed = false;
-    if !is_typed_at(before_selection, selection, &before, &text) {
-        history.steps.break_run();
-    }
-    history
-        .steps
-        .record((before, before_selection), change, now);
+    let change = match typing {
+        Some((caret, change)) => {
+            // The caret moved in the same frame.
+            if at != (caret, caret) {
+                at = (caret, caret);
+                history.steps.break_run();
+            }
+            change
+        }
+        None => Change::Other,
+    };
+    history.steps.record((before, at), change, now);
 }
 
 /// Has each input whose text changed note it in its history.
@@ -510,7 +490,18 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
 /// the node always runs after it.
 fn start_history(mut world: DeferredWorld, context: HookContext) {
     let node = context.entity;
-    world.commands().entity(node).observe(step_history);
+    if world.get::<AnswersKeys>(node).is_none() {
+        world
+            .commands()
+            .entity(node)
+            .insert(AnswersKeys)
+            .observe(step_history);
+    }
+    restart_history(world, node);
+}
+
+/// Has the history of `node` start from the text that is there.
+fn restart_history(mut world: DeferredWorld, node: Entity) {
     let Some((text, selection)) =
         world.get::<EditableText>(node).map(|field| {
             (field.value().to_string(), selection_of(field))
@@ -519,8 +510,7 @@ fn start_history(mut world: DeferredWorld, context: HookContext) {
         return;
     };
     if let Some(mut history) = world.get_mut::<TextHistory>(node) {
-        history.last = text;
-        history.selection = selection;
+        history.reset(&text, selection);
     }
 }
 
@@ -652,6 +642,8 @@ pub(super) fn write_over(
     write(world, node);
     refresh(world, node);
     refresh_display(world, node);
+    // Nor can a draft be put back that is the value already.
+    restart_history(world.into(), node);
 }
 
 /// Passes what was typed in `node` to its handler, if it differs from
@@ -700,15 +692,22 @@ mod tests {
 
     #[test]
     fn a_text_change_is_typing_only_when_it_adds_one_character() {
-        let typing = |starts_word| Change::Typing { starts_word };
-        assert_eq!(change_of("", "a"), typing(true));
-        assert_eq!(change_of("a", "ab"), typing(false));
-        assert_eq!(change_of("a b", "a bc"), typing(false));
-        assert_eq!(change_of("a ", "a b"), typing(true));
-        assert_eq!(change_of("ac", "abc"), typing(false));
-        assert_eq!(change_of("ab", "a"), Change::Other);
-        assert_eq!(change_of("abc", "xyz"), Change::Other);
-        assert_eq!(change_of("a", "abc"), Change::Other);
+        let caret_at = |now, before, text| {
+            let typing = typing_of((now, now), before, text);
+            typing.map(|(caret, change)| {
+                let starts = Change::Typing { starts_word: true };
+                (caret, change == starts)
+            })
+        };
+        assert_eq!(caret_at(1, "", "a"), Some((0, true)));
+        assert_eq!(caret_at(2, "a", "ab"), Some((1, false)));
+        assert_eq!(caret_at(3, "a ", "a b"), Some((2, true)));
+        assert_eq!(caret_at(2, "ac", "abc"), Some((1, false)));
+        // Before the same letter, where the word starts.
+        assert_eq!(caret_at(3, "a a", "a aa"), Some((2, true)));
+        assert_eq!(caret_at(1, "ab", "a"), None);
+        assert_eq!(caret_at(3, "abc", "xyz"), None);
+        assert_eq!(caret_at(3, "a", "abc"), None);
     }
 
     const INTER: &[u8] =
@@ -835,6 +834,9 @@ mod tests {
                     EditableText::default(),
                     TextHistory::default(),
                 ))
+                // Attached again, a key still takes one step.
+                .remove::<TextHistory>()
+                .insert(TextHistory::default())
                 .id();
             if !is_first {
                 app.add_observer(leave_to_ancestors);
@@ -862,13 +864,18 @@ mod tests {
                 key_down(app, KeyCode::KeyZ, z);
                 app.world().resource::<Reached>().0
             };
-            app.world_mut()
-                .get_mut::<EditableText>(node)
-                .unwrap()
-                .editor_mut()
-                .set_text("a");
-            assert_eq!(undo(&mut app), 0, "the field took it");
-            assert_eq!(shown(app.world(), node).0, "");
+            for text in ["a", "ab"] {
+                app.world_mut()
+                    .get_mut::<EditableText>(node)
+                    .unwrap()
+                    .editor_mut()
+                    .set_text(text);
+                app.update();
+            }
+            for text in ["a", ""] {
+                assert_eq!(undo(&mut app), 0, "the field took it");
+                assert_eq!(shown(app.world(), node).0, text);
+            }
             assert_eq!(undo(&mut app), 1, "nothing is left to undo");
         }
     }
@@ -904,7 +911,7 @@ mod tests {
         retype(&mut world, node, "eabcf", (5, 5));
         track(&mut world, node);
         step(&mut world, node, Direction::Undo);
-        assert_eq!(shown(&world, node).0, "eabc");
+        assert_eq!(shown(&world, node), ("eabc".into(), (4, 4)));
     }
 
     #[test]
@@ -916,5 +923,12 @@ mod tests {
         let history = entity.get::<TextHistory>().unwrap();
         assert!(!history.can_step(Direction::Undo, "hello"));
         assert_eq!(history.selection, (5, 5));
+
+        // Nor is a draft put back over a value requested since.
+        retype(&mut world, node, "hello!", (6, 6));
+        track(&mut world, node);
+        write_over(&mut world, node, |_, _| {});
+        let history = world.get::<TextHistory>(node).unwrap();
+        assert!(!history.can_step(Direction::Undo, "hello!"));
     }
 }
