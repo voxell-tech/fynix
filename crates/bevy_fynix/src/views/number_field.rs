@@ -187,9 +187,7 @@ impl<N: Number> NumberField<N> {
         self.spec.max = max.to_f64();
         self
     }
-}
 
-impl<N: Number> NumberField<N> {
     /// What the value is measured in, shown dim after it.
     pub fn unit(mut self, unit: impl Into<String>) -> Self {
         self.unit = unit.into();

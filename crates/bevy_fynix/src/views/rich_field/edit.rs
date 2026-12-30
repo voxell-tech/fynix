@@ -519,30 +519,19 @@ pub(super) fn edit_for(
     let shortcut = |letter, code| {
         held == command && is_shortcut(input, letter, code)
     };
+    let is_command = held & !SHIFT == command;
+    if let Some(way) =
+        history::direction(input, is_command, shift, mac)
+    {
+        return Some(match way {
+            Direction::Undo => Edit::Undo,
+            Direction::Redo => Edit::Redo,
+        });
+    }
     match &input.logical_key {
         Key::Copy if held == NONE => Some(Edit::Copy),
         Key::Cut if held == NONE => Some(Edit::Cut),
         Key::Paste if held == NONE => Some(Edit::Paste),
-        Key::Character(_)
-            if history::direction(
-                input,
-                held & !SHIFT == command,
-                shift,
-                mac,
-            )
-            .is_some() =>
-        {
-            history::direction(
-                input,
-                held & !SHIFT == command,
-                shift,
-                mac,
-            )
-            .map(|way| match way {
-                Direction::Undo => Edit::Undo,
-                Direction::Redo => Edit::Redo,
-            })
-        }
         Key::Character(_) if shortcut("a", KeyCode::KeyA) => {
             Some(Edit::SelectAll)
         }

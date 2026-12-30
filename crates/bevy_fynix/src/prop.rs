@@ -128,12 +128,12 @@ pub fn component<C: Component, T>(
     )
 }
 
-/// What runs with a value the user asked for, to write it into the
+/// What runs with a value the user chose, to write it into the
 /// world.
 pub type Write<T> = Box<dyn Fn(&mut World, T) + Send + Sync>;
 
 /// A value a control both shows and writes: what it shows, and what
-/// runs when the user asks for another. See [`bind_resource`].
+/// runs when the user chooses another. See [`bind_resource`].
 pub struct Binding<T> {
     pub value: Prop<T>,
     pub write: Write<T>,
@@ -141,7 +141,7 @@ pub struct Binding<T> {
 
 impl<T: 'static> Binding<T> {
     /// A binding showing `value` and running `write` with what the
-    /// user asks for, for a write that does more than set one field.
+    /// user chooses, for a write that does more than set one field.
     pub fn new(
         value: impl Into<Prop<T>>,
         write: impl Fn(&mut World, T) + Send + Sync + 'static,
@@ -153,7 +153,7 @@ impl<T: 'static> Binding<T> {
     }
 
     /// This, shown as a `U`: `to` converts its value into what is
-    /// shown, and `from` converts what the user asks for back.
+    /// shown, and `from` converts what the user chooses back.
     pub fn map<U>(
         self,
         to: impl Fn(T) -> U + Send + Sync + 'static,

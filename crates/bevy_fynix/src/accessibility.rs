@@ -50,7 +50,10 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<bevy::a11y::AccessibilityRequested>()
         .add_systems(
             PostUpdate,
-            (publish::answer_requests, publish::publish)
+            (
+                publish::answer_requests,
+                publish::publish.run_if(publish::is_requested),
+            )
                 .chain()
                 .before(bevy::a11y::AccessibilitySystems::Update),
         );
@@ -206,7 +209,7 @@ pub fn requested_number(
     }
 }
 
-/// Whether `data` asks for on or off, for a handler of
+/// The state `data` requests, on or off, for a handler of
 /// [`Action::SetValue`].
 pub fn requested_state(
     data: Option<&ActionData>,
@@ -219,7 +222,7 @@ pub fn requested_state(
     }
 }
 
-/// The index in `options` of the one `data` asks for, for a handler
+/// The index in `options` of the one `data` requests, for a handler
 /// of [`Action::SetValue`]. It matches as it is written, or else in
 /// any case.
 pub fn requested_option(

@@ -11,7 +11,7 @@ use bevy::ecs::entity::{Entity, EntityHashSet};
 use bevy::ecs::error::warn;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::query::With;
-use bevy::ecs::system::{Commands, Local};
+use bevy::ecs::system::{Commands, Local, Res};
 use bevy::ecs::world::World;
 use bevy::time::{Real, Time};
 
@@ -30,6 +30,13 @@ pub(super) struct Published {
     pub(super) name: Option<String>,
     pub(super) value: Option<String>,
     pub(super) actions: Vec<Action>,
+}
+
+/// Whether there is assistive technology to publish for.
+pub(super) fn is_requested(
+    requested: Res<AccessibilityRequested>,
+) -> bool {
+    requested.get()
 }
 
 /// Runs what assistive technology requested of the controls.
@@ -53,15 +60,11 @@ pub(super) fn answer_requests(
 
 /// Publishes the name and the value of each control that has them
 /// from its content, the actions it answers without a handler, and
-/// each text, which assistive technology reads nowhere else. Nothing
-/// runs while there is no assistive technology.
+/// each text, which assistive technology reads nowhere else.
 pub(super) fn publish(
     world: &mut World,
     mut last: Local<Option<Duration>>,
 ) {
-    if !world.resource::<AccessibilityRequested>().get() {
-        return;
-    }
     let now = world
         .get_resource::<Time<Real>>()
         .map_or(Duration::ZERO, Time::elapsed);

@@ -825,7 +825,7 @@ fn published(
 }
 
 #[test]
-fn a_screen_reader_is_told_the_names_and_the_texts() {
+fn names_and_texts_are_published_for_a_screen_reader() {
     let mut app = app();
     mount::<Plain>(app.world_mut(), form());
     app.update();
@@ -841,7 +841,7 @@ fn a_screen_reader_is_told_the_names_and_the_texts() {
     assert_eq!(published(&app, wood), (some("Wood"), some("Pine")));
     assert_eq!(published(&app, burnt), (None, some("Burnt 0")));
 
-    // What it was told is not taken for what a control was given.
+    // What is published is not read back as the control's own.
     app.world_mut().resource_mut::<Torch>().wood = 0;
     for _ in 0..30 {
         app.update();
@@ -853,7 +853,7 @@ fn a_screen_reader_is_told_the_names_and_the_texts() {
 }
 
 #[test]
-fn what_a_screen_reader_was_told_goes_with_the_text() {
+fn what_is_published_goes_with_the_text() {
     let mut app = app();
     let name = || resource::<Torch, _>(|torch| torch.name.clone());
     mount::<Plain>(

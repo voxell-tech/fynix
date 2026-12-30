@@ -144,7 +144,7 @@ impl fmt::Display for Accessible {
     }
 }
 
-/// `role` by the name the web gives it.
+/// The name of `role` on the web.
 pub(super) fn role_name(role: Role) -> &'static str {
     match role {
         Role::Button | Role::DefaultButton => "button",
