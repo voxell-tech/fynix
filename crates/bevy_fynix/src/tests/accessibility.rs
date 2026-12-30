@@ -572,3 +572,31 @@ fn a_screen_reader_is_told_the_names_and_the_texts() {
     assert_eq!(found.role, Role::ComboBox);
     assert_eq!(found.value, some("Oak"));
 }
+
+#[test]
+fn what_a_screen_reader_was_told_goes_with_the_text() {
+    let mut app = app();
+    let name = || resource::<Torch, _>(|torch| torch.name.clone());
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            label(name()),
+            button(label(name())).on_activate(|_| {}),
+        )),
+    );
+    app.update();
+    let tree = read(app.world_mut());
+    let [said, pressed] = [tree[0].node, tree[1].node];
+    app.world().resource::<AccessibilityRequested>().set(true);
+    let mut rename = |name: &str| {
+        app.world_mut().resource_mut::<Torch>().name = name.into();
+        for _ in 0..30 {
+            app.update();
+        }
+        (published(&app, said).1, published(&app, pressed).0)
+    };
+    let some = |text: &str| Some(text.to_string());
+    assert_eq!(rename("Old"), (some("Old"), some("Old")));
+    assert_eq!(rename(""), (None, None));
+    assert_eq!(rename("New"), (some("New"), some("New")));
+}

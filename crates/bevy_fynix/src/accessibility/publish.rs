@@ -2,12 +2,15 @@
 
 use core::time::Duration;
 
+use accesskit::Role;
 use bevy::a11y::{
     AccessibilityNode, AccessibilityRequested, ActionRequest,
 };
 use bevy::ecs::component::Component;
+use bevy::ecs::entity::{Entity, EntityHashSet};
 use bevy::ecs::error::warn;
 use bevy::ecs::message::MessageReader;
+use bevy::ecs::query::With;
 use bevy::ecs::system::{Commands, Local};
 use bevy::ecs::world::World;
 use bevy::time::{Real, Time};
@@ -62,16 +65,31 @@ pub(super) fn publish(
         return;
     }
     *last = Some(now);
+    let mut shown = EntityHashSet::default();
     for part in read(world) {
-        publish_part(world, &part);
+        publish_part(world, &part, &mut shown);
+    }
+    // A text that became empty is in the tree no more.
+    let gone = world
+        .query_filtered::<Entity, With<Published>>()
+        .iter(world)
+        .filter(|node| !shown.contains(node))
+        .collect::<Vec<_>>();
+    for node in gone {
+        set_published(world, node, Role::Label, Published::default());
     }
 }
 
-fn publish_part(world: &mut World, part: &Accessible) {
+fn publish_part(
+    world: &mut World,
+    part: &Accessible,
+    shown: &mut EntityHashSet,
+) {
+    shown.insert(part.node);
     for child in &part.children {
-        publish_part(world, child);
+        publish_part(world, child, shown);
     }
-    let Ok(mut entity) = world.get_entity_mut(part.node) else {
+    let Ok(entity) = world.get_entity(part.node) else {
         return;
     };
     let described = entity
@@ -82,7 +100,7 @@ fn publish_part(world: &mut World, part: &Accessible) {
         .filter(|name| !is_text && !name.is_empty())
         .filter(|_| {
             described.is_none_or(|described| {
-                given_name(&entity.as_readonly(), described).is_none()
+                given_name(&entity, described).is_none()
             })
         })
         .map(str::to_string);
@@ -95,17 +113,42 @@ fn publish_part(world: &mut World, part: &Accessible) {
         })
     };
     let published = Published { name, value };
-    if entity.get::<Published>() == Some(&published) {
+    set_published(world, part.node, part.role, published);
+}
+
+/// Publishes `new` for `node`, whose role is `role` if it has no
+/// description yet, in place of what was published for it before.
+/// What it was given itself since then stays.
+fn set_published(
+    world: &mut World,
+    node: Entity,
+    role: Role,
+    new: Published,
+) {
+    let Ok(mut entity) = world.get_entity_mut(node) else {
+        return;
+    };
+    let old = entity.get::<Published>().cloned().unwrap_or_default();
+    if old == new {
         return;
     }
-    let mut node = described
-        .cloned()
-        .unwrap_or_else(|| accesskit::Node::new(part.role));
-    if let Some(name) = &published.name {
-        node.set_label(name.as_str());
+    let mut described = entity
+        .get::<AccessibilityNode>()
+        .map(|described| described.0.clone())
+        .unwrap_or_else(|| accesskit::Node::new(role));
+    match &new.name {
+        Some(name) => described.set_label(name.as_str()),
+        None if described.label() == old.name.as_deref() => {
+            described.clear_label();
+        }
+        None => {}
     }
-    if let Some(value) = &published.value {
-        node.set_value(value.as_str());
+    match &new.value {
+        Some(value) => described.set_value(value.as_str()),
+        None if described.value() == old.value.as_deref() => {
+            described.clear_value();
+        }
+        None => {}
     }
-    entity.insert((AccessibilityNode(node), published));
+    entity.insert((AccessibilityNode(described), new));
 }
