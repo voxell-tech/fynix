@@ -390,15 +390,18 @@ impl RichField {
         }
     }
 
-    /// Whether `edit` replaces some of the content. An empty one has
-    /// nothing to erase.
+    /// Whether `edit` replaces some of the content.
     fn is_changed_by(&self, edit: &Edit) -> bool {
         match edit {
-            Edit::Insert(_)
-            | Edit::Commit(_)
-            | Edit::InsertAtom(_)
-            | Edit::RemoveAtom(_)
-            | Edit::Paste => true,
+            Edit::Insert(text) | Edit::Commit(text) => {
+                !text.is_empty()
+            }
+            Edit::RemoveAtom(key) => self
+                .content
+                .atoms()
+                .iter()
+                .any(|(_, atom)| atom.key() == *key),
+            Edit::InsertAtom(_) | Edit::Paste => true,
             Edit::Erase(_) | Edit::Cut => {
                 !self.content.text().is_empty()
             }
@@ -822,8 +825,13 @@ mod tests {
         let typed = Edit::Insert("e".into());
         let mut field = field();
         let empty = &mut RichField::new(Entity::PLACEHOLDER, []);
-        let erased = Edit::Erase(Erase::BackWord);
-        assert_eq!(steps(empty, vec![erased]), [false, false]);
+        for unchanged in [
+            Edit::Erase(Erase::BackWord),
+            Edit::Commit(String::new()),
+            Edit::RemoveAtom("b".into()),
+        ] {
+            assert_eq!(steps(empty, vec![unchanged]), [false, false]);
+        }
         assert_eq!(steps(&mut field, vec![moved]), [false, false]);
         assert_eq!(
             steps(&mut field, vec![typed.clone()]),
