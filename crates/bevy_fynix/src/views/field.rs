@@ -413,6 +413,7 @@ mod tests {
 
     use super::fixtures::*;
     use super::*;
+    use crate::accessibility::{ActionData, perform};
     use crate::{mount, resource};
 
     #[derive(Resource)]
@@ -469,6 +470,21 @@ mod tests {
             "bob",
             "the world's value"
         );
+    }
+
+    #[test]
+    fn a_requested_text_replaces_what_is_being_typed() {
+        let mut app = app();
+        let root = field(&mut app);
+        let input = input_of(&app, root);
+        type_into(&mut app, input, "typing");
+
+        let text = Some(ActionData::Value("eve".into()));
+        perform(app.world_mut(), input, Action::SetValue, text)
+            .unwrap();
+        assert_eq!(displayed_text(&app, input), "eve");
+        blur(&mut app);
+        assert_eq!(commits(&app), ["eve"]);
     }
 
     #[test]
