@@ -5,17 +5,21 @@ use bevy::app::App;
 use bevy::asset::Handle;
 use bevy::camera::{Camera, Camera2d, RenderTarget, Viewport};
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::world::World;
-use bevy::math::{Rect, UVec2};
-use bevy::ui::{UiRect, UiTargetCamera, px};
+use bevy::math::{Rect, UVec2, Vec2};
+use bevy::ui::{
+    ComputedNode, UiGlobalTransform, UiRect, UiScale, UiTargetCamera,
+    px,
+};
 use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
 use bevy::window::{PrimaryWindow, Window, WindowRef};
 use lenz::Lenz;
 
 use super::Plain;
-use super::layout::laid_out;
+use super::layout::{laid_out, laid_out_at};
 use crate::accessibility::{
     AccessibleExt, Action, ActionData, NotFound, Refused, Role,
     accesskit, changes, find, find_for, find_group_in, find_in,
@@ -25,7 +29,8 @@ use crate::interact::InteractExt;
 use crate::views::{
     ContextMenuExt, FrameProps, button, checkbox, column, dropdown,
     field_row, foldable, frame, label, menu_button, menu_item,
-    number_field, popup, row, scroll, segmented, slider, text_field,
+    number_field, open_context_menu, popup, row, scroll, segmented,
+    slider, text_field,
 };
 use crate::{View, ViewExt, bind_resource, mount, resource};
 
@@ -758,6 +763,49 @@ fn what_is_scrolled_to_is_clear_of_the_padding() {
         let row = rect(&mut app, name);
         assert!(shown.contains(row.min) && shown.contains(row.max));
     }
+}
+
+#[test]
+fn a_place_is_in_the_pixels_of_the_pointer_at_any_scale() {
+    let mut app = laid_out_at(2.0);
+    app.add_plugins(MenuPlugin).insert_resource(UiScale(1.5));
+    mount::<Plain>(
+        app.world_mut(),
+        column((
+            label("Above"),
+            button(label("Burn"))
+                .context_menu(|| (menu_item(label("Delete")),)),
+        )),
+    );
+    app.update();
+    let burn = find(app.world_mut(), "Burn").unwrap();
+    // In physical pixels, of which the window has two in a logical
+    // one.
+    let drawn = |app: &App, node| {
+        let size = app.world().get::<ComputedNode>(node);
+        let at = app.world().get::<UiGlobalTransform>(node);
+        Rect::from_center_size(
+            at.unwrap().translation,
+            size.unwrap().size(),
+        )
+    };
+    let on_window = Rect {
+        min: burn.rect.min * 2.0,
+        max: burn.rect.max * 2.0,
+    };
+    let is_near = |a: Vec2, b: Vec2| a.distance(b) < 1.0;
+    let burnt = drawn(&app, burn.node);
+    assert!(is_near(on_window.min, burnt.min), "{on_window:?}");
+    assert!(is_near(on_window.max, burnt.max), "{on_window:?}");
+
+    let at = burn.rect.max;
+    open_context_menu(app.world_mut(), burn.node, at);
+    app.update();
+    app.update();
+    let menu = find(app.world_mut(), "Delete").unwrap().node;
+    let popup = app.world().get::<ChildOf>(menu).unwrap().parent();
+    let popup = drawn(&app, popup);
+    assert!(is_near(popup.min, at * 2.0), "{popup:?} not at {at}");
 }
 
 /// The label and the value assistive technology reads on `node`.

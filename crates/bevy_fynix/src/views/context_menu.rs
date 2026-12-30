@@ -7,7 +7,7 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::hierarchy::Children;
 use bevy::ecs::observer::On;
-use bevy::ecs::system::{Commands, Query, Res};
+use bevy::ecs::system::{Commands, Query};
 use bevy::ecs::world::World;
 use bevy::input_focus::tab_navigation::NavAction;
 use bevy::math::Vec2;
@@ -28,7 +28,8 @@ use crate::views::popup::corners;
 use crate::{AnyView, Bevy, Cx, View, ViewSeq};
 
 /// On a node with a context menu while it is open: where it was
-/// opened, in logical pixels, and which opening of the node it is.
+/// opened, in the pixels of a [`Val`](bevy::ui::Val), and which
+/// opening of the node it is.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OpenAt {
     position: Vec2,
@@ -95,33 +96,34 @@ pub trait ContextMenuExt: Sized {
 
 impl<V> ContextMenuExt for V {}
 
-fn open(
-    mut press: On<PointerPress>,
-    scale: Option<Res<UiScale>>,
-    mut commands: Commands,
-) {
+fn open(mut press: On<PointerPress>, mut commands: Commands) {
     if press.button != PointerButton::Secondary {
         return;
     }
     press.propagate(false);
-    let scale = scale.map_or(1.0, |scale| scale.0);
     let source = press.event_target();
-    let position = press.pointer.position / scale;
+    let position = press.pointer.position;
     commands.queue(move |world: &mut World| {
-        open_at(world, source, position);
+        open_context_menu(world, source, position);
     });
 }
 
 /// Opens the context menu of the view whose root node is `source` at
-/// `position`, in logical pixels of its window.
+/// `position`, in logical pixels of its window, as the position of a
+/// pointer and [`Accessible::rect`](crate::accessibility::Accessible)
+/// are.
 pub fn open_context_menu(
     world: &mut World,
     source: Entity,
     position: Vec2,
 ) {
-    open_at(world, source, position);
+    let scale =
+        world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0);
+    open_at(world, source, position / scale);
 }
 
+/// Opens the context menu of `source` at `position`, in the pixels a
+/// [`Val`](bevy::ui::Val) is in, which the [`UiScale`] applies to.
 fn open_at(world: &mut World, source: Entity, position: Vec2) {
     let Ok(mut entity) = world.get_entity_mut(source) else {
         return;
@@ -136,7 +138,7 @@ fn open_at(world: &mut World, source: Entity, position: Vec2) {
         .remove::<Pressed>();
 }
 
-/// The middle of `node`, in logical pixels.
+/// The middle of `node`, in the pixels of a [`Val`](bevy::ui::Val).
 fn centre(world: &World, node: Entity) -> Vec2 {
     let (Some(computed), Some(transform)) = (
         world.get::<ComputedNode>(node),

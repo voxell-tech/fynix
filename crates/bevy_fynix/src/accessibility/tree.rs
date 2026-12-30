@@ -14,7 +14,7 @@ use bevy::text::{EditableText, TextSpan};
 use bevy::ui::widget::Text;
 use bevy::ui::{
     CalculatedClip, ComputedNode, Display, InteractionDisabled, Node,
-    UiGlobalTransform,
+    UiGlobalTransform, UiScale,
 };
 
 use super::perform::is_inherent;
@@ -53,7 +53,8 @@ pub struct Accessible {
     pub is_ticking: bool,
     /// The keys that do the same.
     pub shortcut: Option<String>,
-    /// Where it is in its window, in logical pixels.
+    /// Where it is in its window, in the logical pixels a pointer's
+    /// position is in, whatever the [`UiScale`] is.
     pub rect: Rect,
     /// Whether any of it shows, as what is scrolled out of its list
     /// does not.
@@ -417,7 +418,7 @@ fn build(
             only.name.clone_from(&name);
         }
     }
-    let (rect, is_in_view) = place(node);
+    let (rect, is_in_view) = place(world, node);
     found.push(Accessible {
         node: entity,
         role,
@@ -441,7 +442,7 @@ fn build(
 
 /// A text that belongs to no control.
 fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
-    let (rect, is_in_view) = place(node);
+    let (rect, is_in_view) = place(world, node);
     let mut leaf = Accessible::new(node.id(), Role::Label, "");
     if node.contains::<EditableText>() {
         leaf.role = Role::TextInput;
@@ -638,13 +639,16 @@ pub(super) fn is_focusable(node: &EntityRef) -> bool {
 
 /// Where `node` is in its window, in logical pixels, and whether any
 /// of it is in view. What has not been laid out is taken to be.
-fn place(node: &EntityRef) -> (Rect, bool) {
+fn place(world: &World, node: &EntityRef) -> (Rect, bool) {
     let (Some(computed), Some(transform)) =
         (node.get::<ComputedNode>(), node.get::<UiGlobalTransform>())
     else {
         return (Rect::default(), true);
     };
-    let scale = computed.inverse_scale_factor();
+    // The scale of a node is that of the window and the interface.
+    let ui_scale =
+        world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0);
+    let scale = computed.inverse_scale_factor() * ui_scale;
     let centre = transform.affine().translation;
     let size = computed.size();
     let rect = Rect::from_center_size(centre * scale, size * scale);
