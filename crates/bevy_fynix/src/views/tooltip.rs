@@ -5,9 +5,9 @@ use core::time::Duration;
 
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
-use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::hierarchy::Children;
 use bevy::ecs::observer::On;
-use bevy::ecs::query::{Added, Has, With};
+use bevy::ecs::query::{Has, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, Res};
 use bevy::math::Vec2;
@@ -220,23 +220,22 @@ where
     })
 }
 
-/// Lets a press through what is on a shown tooltip, also what was
-/// added after it showed.
+/// Lets a press through what is on a shown tooltip, whenever it was
+/// added. What fades in gets the `Pickable` back that it had before,
+/// so what is there already is looked at as well.
 pub(crate) fn pass_presses_through(
-    surfaces: Query<(), With<Surface>>,
-    added: Query<Entity, Added<Node>>,
-    parents: Query<&ChildOf>,
+    surfaces: Query<Entity, With<Surface>>,
+    children: Query<&Children>,
+    nodes: Query<Option<&Pickable>, With<Node>>,
     mut commands: Commands,
 ) {
-    if surfaces.is_empty() {
-        return;
-    }
-    for node in &added {
-        if parents
-            .iter_ancestors(node)
-            .any(|parent| surfaces.contains(parent))
-        {
-            commands.entity(node).insert(Pickable::IGNORE);
+    for surface in &surfaces {
+        for node in children.iter_descendants(surface) {
+            if nodes.get(node).is_ok_and(|pickable| {
+                pickable != Some(&Pickable::IGNORE)
+            }) {
+                commands.entity(node).insert(Pickable::IGNORE);
+            }
         }
     }
 }
@@ -295,6 +294,7 @@ where
 mod tests {
     use bevy::app::App;
     use bevy::camera::NormalizedRenderTarget;
+    use bevy::ecs::hierarchy::ChildOf;
     use bevy::picking::pointer::{Location, PointerButton};
     use bevy::ui::widget::Text;
 
@@ -436,7 +436,8 @@ mod tests {
         let source = source(&mut app);
         let anchor = anchor(&app, source);
         hover(&mut app, source, true);
-        for _ in 0..3 {
+        // Until it has faded in: what fades in ignores the pointer.
+        for _ in 0..12 {
             app.update();
         }
         let surface = children(&app, anchor)[0];
