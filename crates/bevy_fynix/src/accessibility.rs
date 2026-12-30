@@ -18,6 +18,8 @@
 //! answers actions with [`on_action`], or as a view with
 //! [`AccessibleExt`].
 
+use std::sync::Arc;
+
 mod locate;
 mod outline;
 mod perform;
@@ -72,9 +74,16 @@ pub type ActionHandler = Box<
         + Sync,
 >;
 
-/// The handlers of a node, by the action each answers.
+/// The handlers of a node.
 #[derive(Component, Default)]
-struct ActionHandlers(Vec<(Action, ActionHandler)>);
+struct ActionHandlers(Vec<Answer>);
+
+/// What answers `action` of a node.
+struct Answer {
+    action: Action,
+    handler: Arc<ActionHandler>,
+    is_running: bool,
+}
 
 /// Edits the description of `node`, which gets one if it has none.
 pub fn describe(
@@ -121,6 +130,10 @@ struct LabelledBy(Vec<Entity>);
 
 /// Runs `handler` when `action` is requested of `node`, instead of
 /// the handler it had for it.
+///
+/// The handler may [`perform`](perform()) any action, of `node` as
+/// well. `action` itself then does what it does without a handler,
+/// such as the press of a button.
 pub fn on_action(
     world: &mut World,
     node: Entity,
@@ -131,11 +144,14 @@ pub fn on_action(
     let Ok(mut entity) = world.get_entity_mut(node) else {
         return;
     };
-    let mut handlers =
-        entity.take::<ActionHandlers>().unwrap_or_default();
-    handlers.0.retain(|(answered, _)| *answered != action);
-    handlers.0.push((action, handler));
-    entity.insert(handlers);
+    let mut handlers = entity.entry::<ActionHandlers>().or_default();
+    let mut handlers = handlers.get_mut();
+    handlers.0.retain(|answer| answer.action != action);
+    handlers.0.push(Answer {
+        action,
+        handler: Arc::new(handler),
+        is_running: false,
+    });
     if let Some(mut published) = entity.get_mut::<Published>() {
         published.actions.retain(|&other| other != action);
     }

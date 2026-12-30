@@ -1,6 +1,7 @@
 //! Running an action of a control.
 
 use core::fmt;
+use std::sync::Arc;
 
 use accesskit::{Action, ActionData, Role, Toggled};
 use bevy::a11y::AccessibilityNode;
@@ -108,33 +109,15 @@ pub fn perform(
     data: Option<ActionData>,
 ) -> Result<(), Refused> {
     let control = check(world, node, action)?;
-    let handlers = world
-        .get_entity_mut(node)
-        .ok()
-        .and_then(|mut entity| entity.take::<ActionHandlers>());
-    let mut done = None;
-    if let Some(mut handlers) = handlers {
-        done = handlers
-            .0
-            .iter()
-            .find(|(answered, _)| *answered == action)
-            .map(|(_, handler)| handler(world, node, data.as_ref()));
-        if let Ok(mut entity) = world.get_entity_mut(node) {
-            // What it was given while the handler ran is newer.
-            if let Some(added) = entity.take::<ActionHandlers>() {
-                handlers.0.retain(|(kept, _)| {
-                    added.0.iter().all(|(new, _)| new != kept)
-                });
-                handlers.0.extend(added.0);
-            }
-            entity.insert(handlers);
-        }
-    }
-    let done =
-        done.or_else(|| inherent(world, node, action, data.as_ref()));
+    let done = answered(world, node, action, data.as_ref())
+        .or_else(|| inherent(world, node, action, data.as_ref()));
     match done {
         Some(done) => {
             done.map_err(|why| Refused::Failed { control, why })
+        }
+        None if is_answering(world, node, action) => {
+            let why = format!("its handler of {action:?} is running");
+            Err(Refused::Failed { control, why })
         }
         None => {
             let actions = read_under(world, node)
@@ -148,6 +131,44 @@ pub fn perform(
             })
         }
     }
+}
+
+/// Runs the handler of `node` for `action`, unless it has none or the
+/// handler is what performs it.
+fn answered(
+    world: &mut World,
+    node: Entity,
+    action: Action,
+    data: Option<&ActionData>,
+) -> Option<Result<(), String>> {
+    let mut handlers = world.get_mut::<ActionHandlers>(node)?;
+    let answer = handlers
+        .0
+        .iter_mut()
+        .find(|answer| answer.action == action)
+        .filter(|answer| !answer.is_running)?;
+    answer.is_running = true;
+    let handler = Arc::clone(&answer.handler);
+    let done = handler(world, node, data);
+    // The node may be gone, or have another handler.
+    if let Some(mut handlers) = world.get_mut::<ActionHandlers>(node)
+        && let Some(answer) = handlers
+            .0
+            .iter_mut()
+            .find(|answer| Arc::ptr_eq(&answer.handler, &handler))
+    {
+        answer.is_running = false;
+    }
+    Some(done)
+}
+
+/// Whether the handler of `node` for `action` is running.
+fn is_answering(world: &World, node: Entity, action: Action) -> bool {
+    world.get::<ActionHandlers>(node).is_some_and(|handlers| {
+        handlers.0.iter().any(|answer| {
+            answer.action == action && answer.is_running
+        })
+    })
 }
 
 /// Whether `action` of `node` can be requested now, for whoever does

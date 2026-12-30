@@ -5,6 +5,7 @@ use bevy::app::App;
 use bevy::asset::Handle;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::resource::Resource;
+use bevy::ecs::world::World;
 use bevy::math::Rect;
 use bevy::ui::{UiRect, px};
 use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
@@ -418,6 +419,37 @@ fn a_request_sees_what_the_one_before_it_wrote() {
     app.update();
     let place = find(app.world_mut(), "Place").unwrap();
     assert_eq!(place.expanded, Some(false));
+}
+
+#[test]
+fn a_handler_performs_other_actions_of_its_control() {
+    let mut app = app();
+    let answer = |action| {
+        move |world: &mut World, node, _: Option<&ActionData>| {
+            perform(world, node, action, None)
+                .map_err(|why| why.to_string())
+        }
+    };
+    mount::<Plain>(
+        app.world_mut(),
+        button(label("Burn"))
+            .on_activate(|world| {
+                world.resource_mut::<Torch>().burnt += 1;
+            })
+            .answering(Action::Click, answer(Action::Click))
+            .answering(Action::Increment, answer(Action::Click))
+            .answering(Action::Decrement, answer(Action::Decrement)),
+    );
+    app.update();
+    // A press performs a press, which the button answers itself.
+    act(&mut app, "Burn", Action::Click, None).unwrap();
+    act(&mut app, "Burn", Action::Increment, None).unwrap();
+    assert_eq!(app.world().resource::<Torch>().burnt, 2);
+    let why = "its handler of Decrement is running";
+    for _ in 0..2 {
+        let refused = act(&mut app, "Burn", Action::Decrement, None);
+        assert!(refused.unwrap_err().ends_with(why));
+    }
 }
 
 #[test]
