@@ -37,6 +37,7 @@ use bevy::ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy::ecs::world::World;
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{InputFocus, InputFocusSystems};
+use bevy::text::EditableTextSystems;
 use bevy::ui_widgets::MenuFocusSystem;
 pub use cursor::{CursorPlugin, EntityCursor, OverrideCursor};
 pub use fynix::{
@@ -175,6 +176,10 @@ impl Plugin for CorePlugin {
                 .after(VisibilitySystems::VisibilityPropagate)
                 .before(MenuFocusSystem)
                 .before(InputFocusSystems::FocusChangeEvents),
+        )
+        .add_systems(
+            PostUpdate,
+            views::track_each_edit.before(EditableTextSystems),
         )
         .add_systems(Update, views::despawn_orphans);
     }

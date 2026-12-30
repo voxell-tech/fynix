@@ -105,7 +105,7 @@ type Snapshot = (String, (usize, usize));
 ///
 /// The steps of a [`TextInput`] are kept while something other than a
 /// text has the focus, such as a menu that undoes. They end with
-/// Enter and Escape, and when another text is edited.
+/// Enter and Escape, and when another one gets the focus.
 #[derive(Component, Default)]
 #[component(on_add = start_history)]
 pub struct TextHistory {
@@ -133,6 +133,14 @@ impl TextHistory {
         self.selection = selection;
         self.composed = false;
         self.clipped = false;
+    }
+
+    /// Has `text` in place of what was typed, as the handler wrote
+    /// it, with the same steps to undo.
+    fn rewrite(&mut self, text: String) {
+        self.last = text;
+        self.selection = (0, 0);
+        self.steps.break_run();
     }
 
     /// Goes back one step before the next layout, as the undo key
@@ -167,13 +175,28 @@ impl TextHistory {
             || field
                 .pending_edits
                 .iter()
-                .any(TextEdit::is_destructive)
+                .any(|edit| is_changed_by(field, edit))
             || field.value() != self.last.as_str();
         match way {
             Direction::Undo => is_edited || self.steps.can_step(way),
             Direction::Redo => !is_edited && self.steps.can_step(way),
         }
     }
+}
+
+/// Whether `edit` replaces some of the text of `field`. An empty one
+/// has nothing to erase.
+fn is_changed_by(field: &EditableText, edit: &TextEdit) -> bool {
+    let erases = matches!(
+        edit,
+        TextEdit::Backspace
+            | TextEdit::BackspaceWord
+            | TextEdit::Delete
+            | TextEdit::DeleteWord
+            | TextEdit::Cut
+    );
+    let is_empty = field.editor().raw_text().is_empty();
+    edit.is_destructive() && !(erases && is_empty)
 }
 
 /// On a node with the observer of the undo and redo keys, which stays
@@ -328,31 +351,35 @@ fn is_editable(
 /// Writes what `node` shows when nobody is editing it into its
 /// display.
 pub(super) fn refresh_display(world: &mut World, node: Entity) {
+    if let Some(shown) = display(world, node)
+        && let Some(mut history) = world.get_mut::<TextHistory>(node)
+    {
+        // What is put there from outside is not an edit to undo.
+        history.reset(&shown, (0, 0));
+    }
+}
+
+/// [`refresh_display`] without a change of the history. Returns the
+/// text if it is another one.
+fn display(world: &mut World, node: Entity) -> Option<String> {
     let is_edited = is_editing(world, node);
-    let Ok(mut entity) = world.get_entity_mut(node) else {
-        return;
-    };
-    let Some(entry) = entity.get::<Entry>() else {
-        return;
-    };
+    let mut entity = world.get_entity_mut(node).ok()?;
+    let entry = entity.get::<Entry>()?;
     let shown = entry.display_text(entity.get::<NumberSpec>());
     if entry.displayed != shown
         && let Some(mut entry) = entity.get_mut::<Entry>()
     {
         entry.displayed.clone_from(&shown);
     }
-    if let Some(mut text) = entity.get_mut::<EditableText>()
-        && text.value().to_string() != shown
-    {
-        text.editor_mut().set_text(&shown);
-        if is_edited {
-            text.queue_edit(TextEdit::TextEnd(false));
-        }
-        // What is put there from outside is not an edit to undo.
-        if let Some(mut history) = entity.get_mut::<TextHistory>() {
-            history.reset(&shown, (0, 0));
-        }
+    let mut text = entity.get_mut::<EditableText>()?;
+    if text.value().to_string() == shown {
+        return None;
     }
+    text.editor_mut().set_text(&shown);
+    if is_edited {
+        text.queue_edit(TextEdit::TextEnd(false));
+    }
+    Some(shown)
 }
 
 /// The typing of one character that made `before` into `text`, with
@@ -478,6 +505,21 @@ pub(crate) fn track_edits(
     }
 }
 
+/// Applies several edits of one frame ahead of Bevy, which would make
+/// one change of them.
+pub(crate) fn track_each_edit(
+    fields: Query<(Entity, &EditableText), With<TextHistory>>,
+    mut commands: Commands,
+) {
+    for (node, field) in &fields {
+        if field.pending_edits.len() > 1 {
+            commands.queue(move |world: &mut World| {
+                apply_edits(world, node);
+            });
+        }
+    }
+}
+
 /// Takes the steps requested of the history of `node`.
 fn step_requested(world: &mut World, node: Entity) {
     let requested = world
@@ -561,6 +603,16 @@ fn cancel_edit(world: &mut World, node: Entity) -> bool {
         None => field.pending_paste = None,
     }
     true
+}
+
+/// Drops the paste that `node` waits for, and the edits after it, as
+/// its text is no longer edited.
+fn drop_paste(world: &mut World, node: Entity) {
+    if let Some(mut field) = world.get_mut::<EditableText>(node)
+        && field.pending_paste.take().is_some()
+    {
+        field.pending_edits.clear();
+    }
 }
 
 /// Goes back or forward one step in the text of `node`.
@@ -659,6 +711,7 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
     commands.queue(move |world: &mut World| {
         if world.get::<Entry>(node).is_some_and(|e| e.editing) {
             apply_edits(world, node);
+            drop_paste(world, node);
             commit(world, node, false);
         }
     });
@@ -773,6 +826,7 @@ fn key(
     };
     commands.queue(move |world: &mut World| {
         apply_edits(world, node);
+        drop_paste(world, node);
         if enter {
             commit(world, node, true);
         } else {
@@ -828,6 +882,7 @@ pub(super) fn write_over(
         return Err("it is read-only".into());
     }
     apply_edits(world, node);
+    drop_paste(world, node);
     write(world, node);
     refresh(world, node);
     refresh_display(world, node);
@@ -849,7 +904,8 @@ fn commit(world: &mut World, node: Entity, always: bool) {
     let Some(entry) = world.get::<Entry>(node) else {
         return;
     };
-    let unchanged = typed == entry.displayed;
+    let before = entry.displayed.clone();
+    let unchanged = typed == before;
     match world.get::<NumberSpec>(node).copied() {
         None if always || !unchanged => {
             write_text(world, node, typed);
@@ -862,10 +918,19 @@ fn commit(world: &mut World, node: Entity, always: bool) {
         }
         _ => {}
     }
+    refresh(world, node);
     if let Some(mut entry) = world.get_mut::<Entry>(node) {
         entry.editing = false;
     }
-    refresh_display(world, node);
+    if let Some(shown) = display(world, node)
+        && let Some(mut history) = world.get_mut::<TextHistory>(node)
+    {
+        if shown == before {
+            history.reset(&shown, (0, 0));
+        } else {
+            history.rewrite(shown);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -996,6 +1061,14 @@ mod tests {
         step(&mut world, node, Direction::Undo);
         assert!(!can(&world, Direction::Undo));
         assert!(can(&world, Direction::Redo));
+
+        // An empty text has nothing to erase.
+        let (mut world, node) = world_with("", 0);
+        let mut field = world.get_mut::<EditableText>(node).unwrap();
+        field.queue_edit(TextEdit::BackspaceWord);
+        let field = world.get::<EditableText>(node).unwrap();
+        let history = world.get::<TextHistory>(node).unwrap();
+        assert!(!history.can_step(Direction::Undo, field));
     }
 
     /// As Bevy's own observer does with a key it has no use for.

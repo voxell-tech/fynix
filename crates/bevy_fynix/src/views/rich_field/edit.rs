@@ -364,16 +364,46 @@ impl RichField {
         }
     }
 
-    /// Whether `edit` has a step of the history to take. An edit that
-    /// is no undo or redo always has, and so does an undo while edits
-    /// are pending.
+    /// Whether `edit` has a step of the history to take once the
+    /// pending edits are applied. One that is no undo or redo always
+    /// has.
     pub(super) fn can_step(&self, edit: &Edit) -> bool {
-        let way = match edit {
-            Edit::Undo => Direction::Undo,
-            Edit::Redo => Direction::Redo,
-            _ => return true,
-        };
-        !self.pending.is_empty() || self.history.can_step(way)
+        let is_pasting = self.paste.is_some();
+        let mut can_undo =
+            is_pasting || self.history.can_step(Direction::Undo);
+        let mut can_redo =
+            !is_pasting && self.history.can_step(Direction::Redo);
+        for pending in &self.pending {
+            match pending {
+                Edit::Undo => can_redo |= can_undo,
+                Edit::Redo => can_undo |= can_redo,
+                _ if self.is_changed_by(pending) => {
+                    (can_undo, can_redo) = (true, false);
+                }
+                _ => {}
+            }
+        }
+        match edit {
+            Edit::Undo => can_undo,
+            Edit::Redo => can_redo,
+            _ => true,
+        }
+    }
+
+    /// Whether `edit` replaces some of the content. An empty one has
+    /// nothing to erase.
+    fn is_changed_by(&self, edit: &Edit) -> bool {
+        match edit {
+            Edit::Insert(_)
+            | Edit::Commit(_)
+            | Edit::InsertAtom(_)
+            | Edit::RemoveAtom(_)
+            | Edit::Paste => true,
+            Edit::Erase(_) | Edit::Cut => {
+                !self.content.text().is_empty()
+            }
+            _ => false,
+        }
     }
 
     /// Replaces `range` with `with`, and moves the caret after it.
@@ -779,6 +809,30 @@ mod tests {
         field.set_content([Piece::Text("new".into())]);
         edit(&mut field, Edit::Undo);
         assert_eq!(text(&field), "new");
+    }
+
+    #[test]
+    fn a_key_counts_the_edits_before_it_in_its_frame() {
+        // Whether an undo and a redo have a step after `pending`.
+        let steps = |field: &mut RichField, pending: Vec<Edit>| {
+            field.pending = pending;
+            [Edit::Undo, Edit::Redo].map(|way| field.can_step(&way))
+        };
+        let moved = Edit::Move(Motion::Left, false);
+        let typed = Edit::Insert("e".into());
+        let mut field = field();
+        let empty = &mut RichField::new(Entity::PLACEHOLDER, []);
+        let erased = Edit::Erase(Erase::BackWord);
+        assert_eq!(steps(empty, vec![erased]), [false, false]);
+        assert_eq!(steps(&mut field, vec![moved]), [false, false]);
+        assert_eq!(
+            steps(&mut field, vec![typed.clone()]),
+            [true, false]
+        );
+        assert_eq!(
+            steps(&mut field, vec![typed, Edit::Undo]),
+            [true, true]
+        );
     }
 
     #[test]

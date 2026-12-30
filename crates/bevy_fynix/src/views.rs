@@ -85,7 +85,9 @@ pub use stack::{
     RootComponents, Stack, column, overlay, row, scroll,
 };
 pub use text_input::{TextHistory, TextInput, TextInputProps};
-pub(crate) use text_input::{sync_text_inputs, track_edits};
+pub(crate) use text_input::{
+    sync_text_inputs, track_each_edit, track_edits,
+};
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
 pub(crate) use tooltip::{
     pass_presses_through, tick as tick_tooltips,

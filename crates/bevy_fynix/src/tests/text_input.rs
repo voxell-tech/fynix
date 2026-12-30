@@ -1,8 +1,12 @@
 //! Typing into a text field with the keys, through Bevy's own text
 //! input.
 
+use std::sync::{Arc, Mutex};
+
 use bevy::app::App;
 use bevy::asset::{AssetId, Assets};
+use bevy::clipboard::ClipboardRead;
+use bevy::color::Alpha;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::resource::Resource;
 use bevy::input::ButtonState;
@@ -11,8 +15,10 @@ use bevy::input_focus::{
     InputDispatchPlugin, InputFocus, InputFocusPlugin,
 };
 use bevy::text::{
-    EditableText, Font, TextEdit, TextPlugin, TextReadWriteMode,
+    EditableText, Font, TextColor, TextEdit, TextPlugin,
+    TextReadWriteMode,
 };
+use bevy::ui::widget::Text;
 use bevy::ui_widgets::TextInputPlugin;
 use bevy::window::{Ime, PrimaryWindow, Window};
 use lenz::Lenz;
@@ -20,8 +26,8 @@ use lenz::Lenz;
 use super::layout::laid_out;
 use super::{Plain, children};
 use crate::accessibility::{Action, ActionData, Refused, perform};
-use crate::views::{TextHistory, text_field};
-use crate::{bind_resource, mount};
+use crate::views::{TextHistory, number_field, text_field};
+use crate::{Bevy, View, bind_resource, mount};
 
 const INTER: &[u8] =
     include_bytes!("../../../../assets/fonts/Inter.ttf");
@@ -29,6 +35,7 @@ const INTER: &[u8] =
 #[derive(Resource, Lenz, Default)]
 struct Torch {
     name: String,
+    height: f64,
 }
 
 /// A text field with the focus, and the keyboard that types into it.
@@ -41,6 +48,16 @@ struct Typed {
 impl Typed {
     /// A field holding `text`, with the caret at its end.
     fn new(text: &str) -> Self {
+        let torch = Torch {
+            name: text.into(),
+            ..Torch::default()
+        };
+        let name = bind_resource(Torch::cursor().name());
+        Self::into(text_field(name).placeholder("Name"), torch)
+    }
+
+    /// `field`, with the caret at its end.
+    fn into(field: impl View<Bevy, Plain>, torch: Torch) -> Self {
         let mut app = laid_out();
         app.add_plugins((
             TextPlugin,
@@ -49,7 +66,7 @@ impl Typed {
             TextInputPlugin,
         ))
         .add_message::<Ime>()
-        .insert_resource(Torch { name: text.into() });
+        .insert_resource(torch);
         app.world_mut()
             .resource_mut::<Assets<Font>>()
             .insert(
@@ -61,10 +78,7 @@ impl Typed {
             .world_mut()
             .spawn((Window::default(), PrimaryWindow))
             .id();
-        let field = mount::<Plain>(
-            app.world_mut(),
-            text_field(bind_resource(Torch::cursor().name())),
-        );
+        let field = mount::<Plain>(app.world_mut(), field);
         let input = children(&app, field)[0];
         app.update();
         let mut typed = Self { app, window, input };
@@ -136,6 +150,23 @@ impl Typed {
         self.down(KeyCode::KeyZ, Key::Character("z".into()));
         self.wait(1);
         self.command(ButtonState::Released);
+        self.wait(1);
+    }
+
+    /// Undoes a step as a menu does.
+    fn step_back(&mut self) {
+        let world = self.app.world_mut();
+        world.get_mut::<TextHistory>(self.input).unwrap().undo();
+        self.wait(1);
+    }
+
+    /// Has the input method compose `value`.
+    fn compose(&mut self, value: &str) {
+        self.app.world_mut().write_message(Ime::Preedit {
+            window: self.window,
+            value: value.into(),
+            cursor: Some((value.len(), value.len())),
+        });
         self.wait(1);
     }
 
@@ -273,16 +304,8 @@ fn an_edit_menu_steps_through_the_text_edited_last() {
 fn what_an_input_method_commits_is_one_step() {
     let mut typed = Typed::new("ab");
     let window = typed.window;
-    let preedit = |typed: &mut Typed, value: &str| {
-        typed.app.world_mut().write_message(Ime::Preedit {
-            window,
-            value: value.into(),
-            cursor: Some((value.len(), value.len())),
-        });
-        typed.app.update();
-    };
     for part in ["n", "ni", "nih", "niha", "nihao"] {
-        preedit(&mut typed, part);
+        typed.compose(part);
         assert_eq!(typed.shown(), "ab");
         typed.undo();
         assert_eq!(typed.shown(), "ab");
@@ -291,7 +314,7 @@ fn what_an_input_method_commits_is_one_step() {
         window,
         value: "\u{4f60}\u{597d}".into(),
     });
-    preedit(&mut typed, "");
+    typed.compose("");
     typed.write(["x"]);
     assert_eq!(typed.shown(), "ab\u{4f60}\u{597d}x");
     for left in ["ab\u{4f60}\u{597d}", "ab"] {
@@ -315,5 +338,114 @@ fn a_letter_of_several_characters_is_undone_whole() {
         assert_eq!(typed.shown(), parts.concat());
         typed.undo();
         assert_eq!(typed.shown(), "");
+    }
+}
+
+#[test]
+fn a_placeholder_hides_while_an_input_method_composes() {
+    let mut typed = Typed::new("");
+    let opacity = |typed: &mut Typed| {
+        let world = typed.app.world_mut();
+        let mut texts = world.query::<(&Text, &TextColor)>();
+        let mut texts = texts.iter(world);
+        let shown = texts.find(|(text, _)| text.0 == "Name").unwrap();
+        shown.1.0.alpha()
+    };
+    assert!(opacity(&mut typed) > 0.0);
+    typed.compose("ni");
+    typed.wait(1);
+    assert_eq!(opacity(&mut typed), 0.0);
+}
+
+#[test]
+fn an_edit_menu_undoes_a_typed_number() {
+    let height = bind_resource(Torch::cursor().height());
+    let mut typed =
+        Typed::into(number_field(height), Torch::default());
+    let leave = |typed: &mut Typed| {
+        typed.app.world_mut().resource_mut::<InputFocus>().clear();
+        typed.wait(2);
+        let height = typed.app.world().resource::<Torch>().height;
+        (typed.shown(), height)
+    };
+    // It is shown as numbers are written.
+    typed.write(["5"]);
+    assert_eq!(typed.shown(), "05");
+    assert_eq!(leave(&mut typed), ("5".into(), 5.0));
+    typed.step_back();
+    assert_eq!(leave(&mut typed), ("0".into(), 0.0));
+
+    // What is no number is dropped, with its steps.
+    typed.focus();
+    typed.write(["x"]);
+    assert_eq!(leave(&mut typed), ("0".into(), 0.0));
+    let world = typed.app.world();
+    let history = world.get::<TextHistory>(typed.input).unwrap();
+    assert!(!history.can_undo());
+}
+
+#[test]
+fn each_edit_of_a_frame_is_a_change_of_its_own() {
+    let mut typed = Typed::new("");
+    typed.write(["o"]);
+    for letter in ["a", "k"] {
+        typed.down(KeyCode::KeyA, Key::Character(letter.into()));
+    }
+    typed.wait(2);
+    typed.write(["s"]);
+    // A selection is made and erased, after some erasing.
+    typed.queue(TextEdit::Backspace);
+    typed.wait(2);
+    typed.queue(TextEdit::Left(true));
+    typed.queue(TextEdit::Backspace);
+    typed.wait(2);
+    assert_eq!(typed.shown(), "oa");
+    for left in ["oak", "oaks", ""] {
+        typed.step_back();
+        assert_eq!(typed.shown(), left);
+    }
+}
+
+/// What ends the edit of a text field.
+type End = fn(&mut Typed);
+
+#[test]
+fn a_paste_that_arrives_after_the_edit_ended_is_dropped() {
+    let enter = |typed: &mut Typed| {
+        typed.down(KeyCode::Enter, Key::Enter);
+    };
+    let escape = |typed: &mut Typed| {
+        typed.down(KeyCode::Escape, Key::Escape);
+    };
+    let blur = |typed: &mut Typed| {
+        typed.app.world_mut().resource_mut::<InputFocus>().clear();
+    };
+    let request = |typed: &mut Typed| {
+        let pine = Some(ActionData::Value("pine".into()));
+        let world = typed.app.world_mut();
+        perform(world, typed.input, Action::SetValue, pine).unwrap();
+    };
+    let ends: [(End, &str); 4] = [
+        (enter, "oak"),
+        (escape, "oak"),
+        (blur, "oak"),
+        (request, "pine"),
+    ];
+    for (end, left) in ends {
+        let mut typed = Typed::new("oak");
+        let world = typed.app.world_mut();
+        let clipboard = Arc::new(Mutex::new(None));
+        let mut field =
+            world.get_mut::<EditableText>(typed.input).unwrap();
+        field.pending_paste =
+            Some(ClipboardRead::Pending(clipboard.clone()));
+        field.queue_edit(TextEdit::Insert("s".into()));
+        typed.wait(1);
+        end(&mut typed);
+        typed.wait(2);
+        *clipboard.lock().unwrap() = Some(Ok("pasted".into()));
+        typed.wait(2);
+        assert_eq!(typed.shown(), left);
+        assert_eq!(typed.app.world().resource::<Torch>().name, left);
     }
 }

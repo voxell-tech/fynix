@@ -200,7 +200,9 @@ fn build_placeholder<T>(
     T: TextTokens + SpacingTokens + Send + Sync + 'static,
 {
     let opacity = component::<EditableText, _>(input, |input| {
-        let is_empty = input.is_none_or(|input| input.value() == "");
+        // With what an input method composes, which is drawn too.
+        let is_empty = input
+            .is_none_or(|input| input.editor().raw_text().is_empty());
         if is_empty { 1.0 } else { 0.0 }
     });
     // Laid out where the text begins, and over it.
