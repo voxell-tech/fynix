@@ -3,12 +3,15 @@
 use bevy::a11y::{AccessibilityNode, AccessibilityRequested};
 use bevy::app::App;
 use bevy::asset::Handle;
+use bevy::camera::{Camera, Camera2d, RenderTarget, Viewport};
 use bevy::ecs::entity::Entity;
+use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::world::World;
-use bevy::math::Rect;
-use bevy::ui::{UiRect, px};
+use bevy::math::{Rect, UVec2};
+use bevy::ui::{UiRect, UiTargetCamera, px};
 use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
+use bevy::window::{PrimaryWindow, Window, WindowRef};
 use lenz::Lenz;
 
 use super::Plain;
@@ -571,6 +574,68 @@ fn what_is_behind_a_dialog_waits_for_it() {
     request(newer, Action::Collapse).unwrap();
     request(open, Action::Collapse).unwrap();
     perform(app.world_mut(), burn, Action::Click, None).unwrap();
+}
+
+#[test]
+fn a_dialog_is_over_what_is_drawn_where_it_is() {
+    let mut app = app();
+    mount::<Plain>(app.world_mut(), form());
+    let dialog = mount::<Plain>(
+        app.world_mut(),
+        popup(
+            Rect::default(),
+            (button(label("Close")).on_activate(|_| {}),),
+        ),
+    );
+    let main = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    let other = app.world_mut().spawn(Window::default()).id();
+    let camera = app
+        .world_mut()
+        .query_filtered::<Entity, With<Camera>>()
+        .single(app.world())
+        .unwrap();
+    let computed =
+        app.world().get::<Camera>(camera).unwrap().computed.clone();
+    let half = |left| {
+        Some(Viewport {
+            physical_position: UVec2::new(left, 0),
+            physical_size: UVec2::new(500, 1000),
+            ..Viewport::default()
+        })
+    };
+    app.world_mut().get_mut::<Camera>(camera).unwrap().viewport =
+        half(0);
+    let mut is_over = |window, left| {
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera2d,
+                Camera {
+                    computed: computed.clone(),
+                    viewport: half(left),
+                    order: 1,
+                    ..Camera::default()
+                },
+                RenderTarget::Window(WindowRef::Entity(window)),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(dialog)
+            .insert(UiTargetCamera(camera));
+        app.update();
+        app.update();
+        let burn = find(app.world_mut(), "Burn").unwrap().node;
+        let done =
+            perform(app.world_mut(), burn, Action::Click, None);
+        matches!(done, Err(Refused::Behind { .. }))
+    };
+    // Its camera draws over that of the button, in the same window.
+    assert!(is_over(main, 0));
+    assert!(!is_over(main, 500), "the other half of the screen");
+    assert!(!is_over(other, 0), "another window");
 }
 
 #[test]

@@ -5,17 +5,20 @@ use std::sync::Arc;
 
 use accesskit::{Action, ActionData, Role, Toggled};
 use bevy::a11y::AccessibilityNode;
+use bevy::camera::{Camera, RenderTarget};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::query::With;
 use bevy::ecs::world::{EntityRef, World};
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::math::{Rect, Vec2};
 use bevy::text::EditableText;
 use bevy::ui::{
-    ComputedNode, Node, OverflowAxis, ScrollPosition,
-    UiGlobalTransform,
+    ComputedNode, ComputedUiTargetCamera, Node, OverflowAxis,
+    ScrollPosition, UiGlobalTransform,
 };
 use bevy::ui_widgets::{Activate, Button, MenuItem};
+use bevy::window::PrimaryWindow;
 
 use super::tree::{
     is_disabled, is_focusable, is_given_action, is_out_of_layout,
@@ -39,7 +42,7 @@ pub enum Refused {
     Gone(Entity),
     /// It is disabled.
     Disabled { control: String },
-    /// A dialog has to be answered before it.
+    /// A dialog drawn where it is has to be answered before it.
     Behind { control: String, dialog: String },
     /// It does not do that, but these.
     Unsupported {
@@ -221,8 +224,8 @@ fn check(
 }
 
 /// The dialog in `tree` that has to be answered before the node with
-/// these `ancestors`, as an outline writes it: the one opened last,
-/// which is also what Escape dismisses.
+/// these `ancestors`, as an outline writes it: of those drawn where
+/// the node is, the one opened last.
 fn dialog_over(
     world: &mut World,
     tree: &[Accessible],
@@ -236,6 +239,10 @@ fn dialog_over(
             Some((dialog, first_of(tree, dialog)?))
         })
         .collect::<Vec<_>>();
+    let node = ancestors.first().copied();
+    dialogs.retain(|(dialog, _)| {
+        node.is_none_or(|node| !is_apart(world, *dialog, node))
+    });
     let around = ancestors.iter().find(|ancestor| {
         dialogs.iter().any(|(dialog, _)| dialog == *ancestor)
     });
@@ -252,6 +259,30 @@ fn dialog_over(
         }
     };
     is_over.then_some(control)
+}
+
+/// Whether `one` and `other` are drawn to different windows, or to
+/// parts of one that do not overlap, as the halves of a split screen.
+/// What has not been laid out is not apart from anything.
+fn is_apart(world: &mut World, one: Entity, other: Entity) -> bool {
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .iter(world)
+        .next();
+    let drawn_to = |node| {
+        let camera =
+            world.get::<ComputedUiTargetCamera>(node)?.get()?;
+        let target =
+            world.get::<RenderTarget>(camera)?.normalize(window)?;
+        let camera = world.get::<Camera>(camera)?;
+        Some((target, camera.physical_viewport_rect()?))
+    };
+    match (drawn_to(one), drawn_to(other)) {
+        (Some((one, area)), Some((other, other_area))) => {
+            one != other || area.intersect(other_area).is_empty()
+        }
+        _ => false,
+    }
 }
 
 /// `node` in `tree`, as an outline writes it.
