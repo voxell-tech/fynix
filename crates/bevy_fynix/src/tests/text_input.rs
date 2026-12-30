@@ -166,6 +166,39 @@ fn an_undo_key_leaves_a_read_only_text() {
 }
 
 #[test]
+fn a_key_applies_the_edits_of_its_frame_first() {
+    // What is pasted, and the key after it, in one slow frame.
+    let paste = |typed: &mut Typed| {
+        typed
+            .app
+            .world_mut()
+            .get_mut::<EditableText>(typed.input)
+            .unwrap()
+            .queue_edit(TextEdit::Insert("pasted".into()));
+    };
+    let mut typed = Typed::new("");
+    typed.write(["o", "a", "k"]);
+    paste(&mut typed);
+    typed.undo();
+    assert_eq!(typed.shown(), "oak");
+    typed.undo();
+    assert_eq!(typed.shown(), "");
+
+    paste(&mut typed);
+    typed.down(KeyCode::Escape, Key::Escape);
+    typed.wait(2);
+    assert_eq!(typed.shown(), "");
+
+    let mut typed = Typed::new("ab");
+    paste(&mut typed);
+    typed.down(KeyCode::Enter, Key::Enter);
+    typed.wait(2);
+    assert_eq!(typed.shown(), "abpasted");
+    let torch = typed.app.world().resource::<Torch>();
+    assert_eq!(torch.name, "abpasted");
+}
+
+#[test]
 fn what_an_input_method_commits_is_one_step() {
     let mut typed = Typed::new("ab");
     let window = typed.window;

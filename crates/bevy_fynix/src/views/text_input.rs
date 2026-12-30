@@ -22,7 +22,7 @@ use bevy::input_focus::{
 };
 use bevy::text::{
     EditableText, FontCx, LayoutCx, LineBreak, TextEdit, TextLayout,
-    TextReadWriteMode,
+    TextReadWriteMode, apply_text_edits,
 };
 use bevy::time::{Real, Time};
 use bevy::ui::{InteractionDisabled, Node, px};
@@ -129,16 +129,19 @@ impl TextHistory {
     }
 
     /// Whether there is a step to go in the direction `way`, given
-    /// the `text` the node holds now.
-    fn can_step(&self, way: Direction, text: &str) -> bool {
+    /// the `field` on its node.
+    fn can_step(&self, way: Direction, field: &EditableText) -> bool {
+        // An edit that is not tracked yet, or not applied, is a step
+        // to undo.
+        let is_edited = field.pending_paste.is_some()
+            || field
+                .pending_edits
+                .iter()
+                .any(TextEdit::is_destructive)
+            || field.value() != self.last.as_str();
         match way {
-            // An edit that is not tracked yet is a step to undo.
-            Direction::Undo => {
-                self.last != text || self.steps.can_step(way)
-            }
-            Direction::Redo => {
-                self.last == text && self.steps.can_step(way)
-            }
+            Direction::Undo => is_edited || self.steps.can_step(way),
+            Direction::Redo => !is_edited && self.steps.can_step(way),
         }
     }
 }
@@ -408,11 +411,77 @@ pub(crate) fn track_edits(
     }
 }
 
+/// Applies the edits of `node` that Bevy has yet to apply, each as a
+/// change of its own in the history. What comes after a paste that
+/// the clipboard has yet to return stays pending.
+fn apply_edits(world: &mut World, node: Entity) {
+    track(world, node);
+    let Some(mut field) = world.get_mut::<EditableText>(node) else {
+        return;
+    };
+    let mut edits =
+        core::mem::take(&mut field.pending_edits).into_iter();
+    while let Some(edit) = edits.next() {
+        let clips = matches!(edit, TextEdit::Cut | TextEdit::Paste);
+        if let Some(mut field) = world.get_mut::<EditableText>(node) {
+            field.queue_edit(edit);
+        }
+        set_clipped(world, node, clips);
+        // Bevy's own system, for the filter of the field.
+        let applied = world.run_system_cached(apply_text_edits);
+        let Some(mut field) = world.get_mut::<EditableText>(node)
+        else {
+            return;
+        };
+        if applied.is_err() || field.pending_paste.is_some() {
+            field.pending_edits.extend(edits);
+            return;
+        }
+        track(world, node);
+    }
+    set_clipped(world, node, false);
+}
+
+/// Notes whether the changes of `node` from now on are pasted or cut.
+fn set_clipped(world: &mut World, node: Entity, clips: bool) {
+    track(world, node);
+    if let Some(mut history) = world.get_mut::<TextHistory>(node)
+        && history.clipped != clips
+    {
+        history.clipped = clips;
+    }
+}
+
+/// Cancels the last edit of `node` that waits for the clipboard, or
+/// the paste it waits for. Returns whether there was one.
+fn cancel_edit(world: &mut World, node: Entity) -> bool {
+    let Some(mut field) = world.get_mut::<EditableText>(node) else {
+        return false;
+    };
+    if field.pending_paste.is_none() {
+        return false;
+    }
+    let last = field
+        .pending_edits
+        .iter()
+        .rposition(TextEdit::is_destructive);
+    match last {
+        Some(last) => field.pending_edits.truncate(last),
+        None => field.pending_paste = None,
+    }
+    true
+}
+
 /// Goes back or forward one step in the text of `node`.
 fn step(world: &mut World, node: Entity, way: Direction) {
-    track(world, node);
-    let Some(current) =
-        world.get::<EditableText>(node).map(|field| {
+    apply_edits(world, node);
+    if way == Direction::Undo && cancel_edit(world, node) {
+        return;
+    }
+    let Some(current) = world
+        .get::<EditableText>(node)
+        .filter(|field| !field.is_composing())
+        .map(|field| {
             (field.value().to_string(), selection_of(field))
         })
     else {
@@ -492,6 +561,7 @@ fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
     let node = lost.event_target();
     commands.queue(move |world: &mut World| {
         if world.get::<Entry>(node).is_some_and(|e| e.editing) {
+            apply_edits(world, node);
             commit(world, node, false);
         }
     });
@@ -570,11 +640,7 @@ fn step_history(
     };
     if clips != history.clipped {
         commands.queue(move |world: &mut World| {
-            if let Some(mut history) =
-                world.get_mut::<TextHistory>(node)
-            {
-                history.clipped = clips;
-            }
+            set_clipped(world, node, clips);
         });
     }
     let Some(way) = history::direction(
@@ -585,7 +651,7 @@ fn step_history(
     ) else {
         return;
     };
-    if history.can_step(way, &text.value().to_string()) {
+    if history.can_step(way, text) {
         key.propagate(false);
         commands
             .queue(move |world: &mut World| step(world, node, way));
@@ -609,6 +675,7 @@ fn key(
         _ => return,
     };
     commands.queue(move |world: &mut World| {
+        apply_edits(world, node);
         if enter {
             commit(world, node, true);
         } else {
@@ -662,6 +729,7 @@ pub(super) fn write_over(
     if !is_editable(world.get::<TextReadWriteMode>(node), false) {
         return Err("it is read-only".into());
     }
+    apply_edits(world, node);
     write(world, node);
     refresh(world, node);
     refresh_display(world, node);
@@ -705,6 +773,7 @@ fn commit(world: &mut World, node: Entity, always: bool) {
 #[cfg(test)]
 mod tests {
     use bevy::app::App;
+    use bevy::clipboard::ClipboardRead;
     use bevy::ecs::query::With;
     use bevy::ecs::resource::Resource;
     use bevy::ecs::system::ResMut;
@@ -818,10 +887,9 @@ mod tests {
     fn a_key_with_no_step_to_take_is_left_to_the_app() {
         let (mut world, node) = world_with("a", 1);
         let can = |world: &World, way| {
-            world
-                .get::<TextHistory>(node)
-                .unwrap()
-                .can_step(way, &shown(world, node).0)
+            let field = world.get::<EditableText>(node).unwrap();
+            let history = world.get::<TextHistory>(node).unwrap();
+            history.can_step(way, field)
         };
         assert!(!can(&world, Direction::Undo));
         // Typed, and not tracked yet.
@@ -939,13 +1007,32 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_cancels_what_waits_for_the_clipboard() {
+        let (mut world, node) = world_with("a", 1);
+        let mut field = world.get_mut::<EditableText>(node).unwrap();
+        field.pending_paste =
+            Some(ClipboardRead::Pending(Default::default()));
+        field.queue_edit(TextEdit::Insert("b".into()));
+        let waits = |world: &World| {
+            let field = world.get::<EditableText>(node).unwrap();
+            (field.pending_paste.is_some(), field.pending_edits.len())
+        };
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(waits(&world), (true, 0));
+        step(&mut world, node, Direction::Undo);
+        assert_eq!(waits(&world), (false, 0));
+        assert_eq!(shown(&world, node).0, "a");
+    }
+
+    #[test]
     fn a_history_starts_from_the_text_that_is_there() {
         let (mut world, node) = world_with("hello", 5);
         let mut entity = world.entity_mut(node);
         entity.remove::<TextHistory>();
         entity.insert(TextHistory::default());
         let history = entity.get::<TextHistory>().unwrap();
-        assert!(!history.can_step(Direction::Undo, "hello"));
+        assert!(!history.steps.can_step(Direction::Undo));
+        assert_eq!(history.last, "hello");
         assert_eq!(history.selection, (5, 5));
 
         // Nor is a draft put back over a value requested since.
@@ -953,6 +1040,6 @@ mod tests {
         track(&mut world, node);
         write_over(&mut world, node, |_, _| {}).unwrap();
         let history = world.get::<TextHistory>(node).unwrap();
-        assert!(!history.can_step(Direction::Undo, "hello!"));
+        assert!(!history.steps.can_step(Direction::Undo));
     }
 }
