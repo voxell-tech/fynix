@@ -43,6 +43,7 @@ pub type Action<B> =
 
 /// What a node is to assistive technology.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Semantics {
     pub role: Option<Role>,
     /// What it is called, when its role and content do not say.

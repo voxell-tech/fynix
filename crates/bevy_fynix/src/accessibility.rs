@@ -35,7 +35,7 @@ use bevy::ecs::schedule::IntoScheduleConfigs;
 use bevy::ecs::world::World;
 use bevy::ui_widgets::Button;
 pub use locate::{
-    Locator, NotFound, find, find_for, find_group_in, find_in,
+    Locator, NotFound, Step, find, find_for, find_group_in, find_in,
 };
 pub use outline::{changes, outline};
 pub use perform::{Refused, allowed, perform};

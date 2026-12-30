@@ -25,6 +25,7 @@ use crate::views::{RichField, Unit, VirtualList};
 
 /// A control, a group of them, or a text, as [`read`] returns it.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Accessible {
     pub node: Entity,
     /// [`Role::Label`] for a text that belongs to no control.
@@ -63,6 +64,34 @@ pub struct Accessible {
 }
 
 impl Accessible {
+    /// A part with nothing but a role and a name, in view at no size,
+    /// for a tree that lists more than [`read`] finds.
+    pub fn new(
+        node: Entity,
+        role: Role,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            node,
+            role,
+            name: name.into(),
+            description: None,
+            value: None,
+            toggled: None,
+            selected: None,
+            level: None,
+            expanded: None,
+            is_disabled: false,
+            is_focused: false,
+            is_ticking: false,
+            shortcut: None,
+            rect: Rect::default(),
+            is_in_view: true,
+            actions: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+
     pub(super) fn is_text(&self) -> bool {
         self.role == Role::Label && self.actions.is_empty()
     }
@@ -413,33 +442,19 @@ fn build(
 /// A text that belongs to no control.
 fn leaf(world: &World, node: &EntityRef, text: String) -> Accessible {
     let (rect, is_in_view) = place(node);
-    let is_field = node.contains::<EditableText>();
+    let mut leaf = Accessible::new(node.id(), Role::Label, "");
+    if node.contains::<EditableText>() {
+        leaf.role = Role::TextInput;
+        leaf.value = Some(text);
+        leaf.actions = actions(node);
+    } else {
+        leaf.name = text;
+    }
     Accessible {
-        node: node.id(),
-        role: if is_field {
-            Role::TextInput
-        } else {
-            Role::Label
-        },
-        name: if is_field {
-            String::new()
-        } else {
-            text.clone()
-        },
-        description: None,
-        value: is_field.then_some(text),
-        toggled: None,
-        selected: None,
-        level: None,
-        expanded: None,
-        is_disabled: false,
         is_focused: is_focused(world, node.id()),
-        is_ticking: false,
-        shortcut: None,
         rect,
         is_in_view,
-        actions: if is_field { actions(node) } else { Vec::new() },
-        children: Vec::new(),
+        ..leaf
     }
 }
 

@@ -140,6 +140,7 @@ fn parse_ref(text: &str) -> Option<Entity> {
 
 /// Why no control was found. Its text says what there is instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NotFound {
     /// The control a ref named is gone, or not shown.
     Gone(Entity),

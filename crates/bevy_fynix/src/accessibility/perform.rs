@@ -38,6 +38,7 @@ const PAGE: f32 = 0.9;
 
 /// Why an action was not performed. Its text says what to do instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Refused {
     /// The control is not there, or not shown.
     Gone(Entity),
