@@ -1,6 +1,8 @@
 //! The tree as text, for whoever reads rather than sees.
 
 use core::fmt::{self, Write as _};
+use core::iter;
+use std::collections::HashMap;
 
 use accesskit::{Role, Toggled};
 
@@ -200,21 +202,95 @@ pub(super) fn role_name(role: Role) -> &'static str {
 pub fn changes(before: &str, after: &str) -> String {
     let before = before.lines().collect::<Vec<_>>();
     let after = after.lines().collect::<Vec<_>>();
-    let same_start = before
-        .iter()
-        .zip(&after)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let same_end = before[same_start..]
+    let mut text = String::new();
+    write_changes(&before, &after, &mut text);
+    text
+}
+
+/// The most pairs of lines that are compared with each other.
+const MOST_PAIRS: usize = 1 << 20;
+
+fn write_changes(old: &[&str], new: &[&str], text: &mut String) {
+    let same_start =
+        old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let (old, new) = (&old[same_start..], &new[same_start..]);
+    let same_end = old
         .iter()
         .rev()
-        .zip(after[same_start..].iter().rev())
+        .zip(new.iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
-    let old = &before[same_start..before.len() - same_end];
-    let new = &after[same_start..after.len() - same_end];
-    // The longest common subsequence, by how much of it follows each
-    // pair of lines.
+    let old = &old[..old.len() - same_end];
+    let new = &new[..new.len() - same_end];
+    if (old.len() + 1) * (new.len() + 1) <= MOST_PAIRS {
+        write_fewest_changes(old, new, text);
+        return;
+    }
+    let anchors = anchors(old, new);
+    if anchors.is_empty() {
+        old.iter().for_each(|line| write_change('-', line, text));
+        new.iter().for_each(|line| write_change('+', line, text));
+        return;
+    }
+    let (mut i, mut j) = (0, 0);
+    for (old_at, new_at) in anchors {
+        write_changes(&old[i..old_at], &new[j..new_at], text);
+        (i, j) = (old_at + 1, new_at + 1);
+    }
+    write_changes(&old[i..], &new[j..], text);
+}
+
+/// The lines that `old` and `new` have once each, as their indices in
+/// both: the most of them that are in the same order.
+fn anchors(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let new_at = once(new);
+    let mut pairs = once(old)
+        .into_iter()
+        .filter_map(|(line, at)| Some((at?, (*new_at.get(line)?)?)))
+        .collect::<Vec<_>>();
+    pairs.sort_unstable();
+    // The longest increasing subsequence of the indices in `new`:
+    // the pair that ends the one of each length, and the pair before
+    // each.
+    let mut ends = Vec::<usize>::new();
+    let mut before = Vec::with_capacity(pairs.len());
+    for (at, pair) in pairs.iter().enumerate() {
+        let length =
+            ends.partition_point(|&end| pairs[end].1 < pair.1);
+        before.push(length.checked_sub(1).map(|last| ends[last]));
+        match ends.get_mut(length) {
+            Some(end) => *end = at,
+            None => ends.push(at),
+        }
+    }
+    let mut found =
+        iter::successors(ends.last().copied(), |&at| before[at])
+            .map(|at| pairs[at])
+            .collect::<Vec<_>>();
+    found.reverse();
+    found
+}
+
+/// The index of each line that `lines` has once, and `None` for the
+/// others.
+fn once<'a>(lines: &[&'a str]) -> HashMap<&'a str, Option<usize>> {
+    let mut found = HashMap::new();
+    for (at, &line) in lines.iter().enumerate() {
+        found
+            .entry(line)
+            .and_modify(|at| *at = None)
+            .or_insert(Some(at));
+    }
+    found
+}
+
+/// Writes the changes around the longest common subsequence.
+fn write_fewest_changes(
+    old: &[&str],
+    new: &[&str],
+    text: &mut String,
+) {
+    // Its length in what follows each pair of lines.
     let width = new.len() + 1;
     let mut follows = vec![0_u32; (old.len() + 1) * width];
     for i in (0..old.len()).rev() {
@@ -227,7 +303,6 @@ pub fn changes(before: &str, after: &str) -> String {
             };
         }
     }
-    let mut text = String::new();
     let (mut i, mut j) = (0, 0);
     while i < old.len() || j < new.len() {
         if i < old.len() && j < new.len() && old[i] == new[j] {
@@ -237,17 +312,18 @@ pub fn changes(before: &str, after: &str) -> String {
                 && follows[(i + 1) * width + j]
                     >= follows[i * width + j + 1]
         {
-            let _ = writeln!(text, "- {}", unlisted(old[i]));
+            write_change('-', old[i], text);
             i += 1;
         } else {
-            let _ = writeln!(text, "+ {}", unlisted(new[j]));
+            write_change('+', new[j], text);
             j += 1;
         }
     }
-    text
 }
 
-/// A line of an outline without the dash that starts it.
-fn unlisted(line: &str) -> &str {
-    line.trim_start().trim_start_matches("- ")
+/// Writes `line` of an outline after `sign`, without the dash that
+/// starts it.
+fn write_change(sign: char, line: &str, text: &mut String) {
+    let line = line.trim_start().trim_start_matches("- ");
+    let _ = writeln!(text, "{sign} {line}");
 }

@@ -885,3 +885,35 @@ fn what_is_published_goes_with_the_text() {
     assert_eq!(rename("New"), (some("New"), some("New")));
     assert_eq!(published(&app, given), (some("Wood"), some("Oak")));
 }
+
+#[test]
+fn the_changes_of_a_long_outline_are_the_lines_that_differ() {
+    // Far more pairs of lines than can be compared, a few of which
+    // are in the outline more than once.
+    let lines = (0..30_000)
+        .map(|at| match at % 100 {
+            0 => "- text: Row\n".into(),
+            _ => format!("- button \"Row {at}\"\n"),
+        })
+        .collect::<Vec<String>>();
+    let mut changed = lines.clone();
+    changed[1] = "- button \"First\"\n".into();
+    changed[29_999] = "- button \"Last\"\n".into();
+    let moved = changed.remove(10_001);
+    changed.insert(20_001, moved);
+    assert_eq!(
+        changes(&lines.concat(), &changed.concat()),
+        "\
+- button \"Row 1\"
++ button \"First\"
+- button \"Row 10001\"
++ button \"Row 10001\"
+- button \"Row 29999\"
++ button \"Last\"
+"
+    );
+    // No line of one is in the other.
+    let other = lines.concat().replace("Row", "Column");
+    let changed = changes(&lines.concat(), &other);
+    assert_eq!(changed.lines().count(), 60_000);
+}
