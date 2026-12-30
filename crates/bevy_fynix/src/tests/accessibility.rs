@@ -6,7 +6,7 @@ use bevy::asset::Handle;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::resource::Resource;
 use bevy::math::Rect;
-use bevy::ui::px;
+use bevy::ui::{UiRect, px};
 use bevy::ui_widgets::{ButtonPlugin, CheckboxPlugin, MenuPlugin};
 use lenz::Lenz;
 
@@ -503,6 +503,30 @@ fn what_is_scrolled_out_says_so_until_it_is_scrolled_to() {
     act(&mut app, "Row 1", Action::ScrollIntoView, None).unwrap();
     assert!(is_in_view(&mut app, "Row 1"));
     assert!(!is_in_view(&mut app, "Row 7"));
+}
+
+#[test]
+fn what_is_scrolled_to_is_clear_of_the_padding() {
+    let mut app = app();
+    let rows = (0..10)
+        .map(|at| {
+            button(frame().height(px(8.0)).width(px(50.0)))
+                .shrink(0.0)
+                .on_activate(|_| {})
+                .named(format!("Row {at}"))
+                .boxed()
+        })
+        .collect::<Vec<_>>();
+    let area = scroll(rows).height(px(60.0)).gap(0.0);
+    mount::<Plain>(
+        app.world_mut(),
+        area.padding(UiRect::all(px(10.0))),
+    );
+    app.update();
+    for name in ["Row 7", "Row 1"] {
+        act(&mut app, name, Action::ScrollIntoView, None).unwrap();
+        assert!(find(app.world_mut(), name).unwrap().is_in_view);
+    }
 }
 
 /// The label and the value assistive technology reads on `node`.

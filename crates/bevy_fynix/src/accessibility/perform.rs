@@ -8,7 +8,7 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::world::{EntityRef, World};
 use bevy::input_focus::{FocusCause, InputFocus};
-use bevy::math::Vec2;
+use bevy::math::{Rect, Vec2};
 use bevy::text::EditableText;
 use bevy::ui::{
     ComputedNode, Node, OverflowAxis, ScrollPosition,
@@ -420,16 +420,25 @@ fn scroll_by(world: &mut World, area: Entity, delta: Vec2) -> Vec2 {
 
 /// Scrolls each area `node` is in, as little as shows all of it.
 fn scroll_into_view(world: &mut World, node: Entity) {
-    let rect = |world: &World, node: Entity| {
-        let computed = world.get::<ComputedNode>(node)?;
-        let transform = world.get::<UiGlobalTransform>(node)?;
-        let scale = computed.inverse_scale_factor();
-        Some(bevy::math::Rect::from_center_size(
-            transform.affine().translation * scale,
-            computed.size() * scale,
-        ))
-    };
-    let Some(mut target) = rect(world, node) else {
+    // `part` of a node, from its centre in physical pixels, where
+    // that is in its window in logical ones.
+    let place =
+        |world: &World,
+         node: Entity,
+         part: fn(&ComputedNode, &Node) -> Rect| {
+            let computed = world.get::<ComputedNode>(node)?;
+            let transform = world.get::<UiGlobalTransform>(node)?;
+            let part = part(computed, world.get::<Node>(node)?);
+            let centre = transform.affine().translation;
+            let scale = computed.inverse_scale_factor();
+            Some(Rect {
+                min: (part.min + centre) * scale,
+                max: (part.max + centre) * scale,
+            })
+        };
+    let Some(mut target) =
+        place(world, node, |computed, _| computed.border_box())
+    else {
         return;
     };
     for area in ancestors(world, node).into_iter().skip(1) {
@@ -445,7 +454,12 @@ fn scroll_into_view(world: &mut World, node: Entity) {
         if scrolls == Vec2::ZERO {
             continue;
         }
-        let Some(view) = rect(world, area) else {
+        let Some(view) = place(world, area, |computed, node| {
+            computed.resolve_clip_rect(
+                node.overflow,
+                node.overflow_clip_margin,
+            )
+        }) else {
             continue;
         };
         // Its start stays in view when it does not fit.
