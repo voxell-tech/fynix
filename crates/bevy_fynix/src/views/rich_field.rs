@@ -36,7 +36,7 @@ use bevy::math::{Rect, Vec2};
 use bevy::text::TextLayoutInfo;
 use bevy::time::{Real, Time};
 use bevy::ui::{
-    FlexDirection, Node, Overflow, PositionType, UiRect, Val, px,
+    FlexDirection, Node, Overflow, PositionType, UiRect, px,
 };
 use bevy::window::SystemCursorIcon;
 use content::Content;
@@ -129,7 +129,8 @@ pub struct RichField {
     paste: Option<ClipboardRead>,
     /// What an input method is composing at the caret.
     preedit: Option<String>,
-    /// The box of the placeholder, as high as its lines.
+    /// The text of the placeholder, as high as its lines, in a box
+    /// of its own.
     placeholder: Entity,
     /// The text node, whose layout the selection is over.
     text: Entity,
@@ -600,13 +601,14 @@ where
                 })
                 .map(|blank| if blank { 1.0 } else { 0.0 });
             let (holder, placeholder) = cx.under(body, |cx| {
+                // A column, so the text is as wide as the box.
+                // `scroll::limit_height` sets how high the box is.
                 let holder = cx.build(
-                    frame().position(PositionType::Absolute).inset(
-                        UiRect {
-                            bottom: Val::Auto,
-                            ..UiRect::all(px(0.0))
-                        },
-                    ),
+                    frame()
+                        .position(PositionType::Absolute)
+                        .direction(FlexDirection::Column)
+                        .overflow(Overflow::clip())
+                        .inset(UiRect::all(px(0.0))),
                 );
                 let shown = cx.under(holder, |cx| {
                     cx.build(
@@ -618,12 +620,17 @@ where
                 });
                 (holder, shown)
             });
+            if let Some(mut node) =
+                cx.world.get_mut::<Node>(placeholder)
+            {
+                node.flex_shrink = 0.0;
+            }
             let caret = paint::spawn_caret(cx.world, body);
             let shapes = paint::spawn_shapes(cx.world, body);
 
             let mut entity = cx.world.entity_mut(root);
             if let Some(mut field) = entity.get_mut::<RichField>() {
-                field.placeholder = holder;
+                field.placeholder = placeholder;
                 field.text = text;
                 field.caret = caret;
                 field.selection_shapes = shapes;

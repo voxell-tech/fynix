@@ -298,6 +298,33 @@ fn an_empty_field_is_as_high_as_its_placeholder() {
 }
 
 #[test]
+fn a_field_with_a_text_does_not_scroll_over_its_placeholder() {
+    let mut app = laid_out();
+    app.add_plugins(bevy::text::TextPlugin);
+    app.world_mut()
+        .resource_mut::<Assets<Font>>()
+        .insert(AssetId::default(), Font::from_bytes(INTER.to_vec()))
+        .unwrap();
+    let long = "Write anything here, or ask somebody to write it";
+    let field = rich_field().placeholder(long.to_owned());
+    let field = field.max_lines(1).width(px(200.0));
+    let root = mount::<Plain>(app.world_mut(), field);
+    let overflow = |app: &mut App| {
+        for _ in 0..4 {
+            app.update();
+        }
+        let world = app.world();
+        let body = world.get::<Children>(root).unwrap()[0];
+        let node = world.get::<ComputedNode>(body).unwrap();
+        crate::scroll::overflow(node).y
+    };
+    assert!(overflow(&mut app) > 10.0, "all of it can be read");
+    let mut field = app.world_mut().get_mut::<RichField>(root);
+    field.as_mut().unwrap().insert_text("x");
+    assert_eq!(overflow(&mut app), 0.0);
+}
+
+#[test]
 fn a_focused_field_at_rest_changes_only_when_its_caret_blinks() {
     #[derive(Resource, Default)]
     struct Changes(usize);
