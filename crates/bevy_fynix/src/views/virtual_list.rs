@@ -85,6 +85,9 @@ pub struct VirtualListView<R> {
 /// reused for another row instead, so `row` builds the view of a
 /// [`RowSlot`] and binds its content to [`RowSlot::index`]. Any other
 /// state of the row, such as hover or focus, stays with the slot.
+/// A row with transitions passes the item it shows to
+/// [`identity`](super::BehaviorExt::identity), or a reused row
+/// transitions from the look of the row before.
 ///
 /// A row is clipped to the height it is known to have, so on the
 /// frame a row first shows, before it is laid out, it shows only as

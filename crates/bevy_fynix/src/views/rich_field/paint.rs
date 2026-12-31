@@ -2,6 +2,7 @@
 //! its text, and where the input method positions its candidates.
 
 use core::ops::Range;
+use core::time::Duration;
 
 use bevy::camera::visibility::{InheritedVisibility, Visibility};
 use bevy::color::{Alpha, Color};
@@ -35,7 +36,7 @@ use crate::views::overlay::{DrawnLayout, set_rect, set_visible};
 use crate::views::rich::rounded_line_height;
 
 /// The caret is on for this long and off for as long.
-const BLINK: f32 = 0.5;
+const BLINK: Duration = Duration::from_millis(500);
 
 /// How wide the caret is, in the font's size.
 const CARET_WIDTH: f32 = 0.2;
@@ -245,6 +246,7 @@ pub(super) fn paint(
 ) {
     for (mut field, focused) in &mut fields {
         let field = field.bypass_change_detection();
+        field.next_blink = None;
         let Ok((
             drawn_layout,
             info,
@@ -276,12 +278,16 @@ pub(super) fn paint(
                     _ => 0.0,
                 };
                 let width = CARET_WIDTH * size / scale;
-                let since = time.as_ref().map_or(0.0, |time| {
-                    time.elapsed()
-                        .saturating_sub(field.caret_moved_at)
-                        .as_secs_f32()
-                });
-                if since % (2.0 * BLINK) < BLINK {
+                let since =
+                    time.as_ref().map_or(Duration::ZERO, |time| {
+                        time.elapsed()
+                            .saturating_sub(field.caret_moved_at)
+                    });
+                let blinks =
+                    (since.as_nanos() / BLINK.as_nanos()) as u32;
+                field.next_blink =
+                    Some(field.caret_moved_at + BLINK * (blinks + 1));
+                if blinks.is_multiple_of(2) {
                     let mut rect = rect_of(caret_box(
                         &selection.focus(),
                         layout,

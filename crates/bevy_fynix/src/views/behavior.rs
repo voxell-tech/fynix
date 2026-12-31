@@ -6,12 +6,15 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::observer::On;
-use bevy::ecs::system::Commands;
+use bevy::ecs::query::With;
+use bevy::ecs::system::{Commands, Query};
 use bevy::ecs::world::World;
 use bevy::ui_widgets::Activate;
 
 use crate::backend::SpawnHooks;
 use crate::interactive::activate_with;
+use crate::mounted::ChangedIdentities;
+use crate::prop::Signal;
 use crate::tokens::Tone;
 use crate::views::{Icon, Label, Rich};
 use crate::{Bevy, Cx, View};
@@ -23,7 +26,7 @@ pub(crate) type Handler =
 
 /// The handlers a node runs on [`Activate`], in the order given.
 #[derive(Component)]
-struct ActivateHandlers(Vec<Handler>);
+pub(crate) struct ActivateHandlers(Vec<Handler>);
 
 /// A view whose root node runs a handler with itself when activated.
 pub struct OnActivateWith<V> {
@@ -44,6 +47,13 @@ pub struct SpawnedWith<V, N> {
     bundle: N,
 }
 
+/// A view that skips its transitions when its identity changes. See
+/// [`BehaviorExt::identity`].
+pub struct Identified<V, I> {
+    inner: V,
+    identity: Signal<I>,
+}
+
 /// A view built under set rules setting a default tone on every
 /// [`Label`], [`Rich`] and [`Icon`] in it.
 pub struct Toned<V> {
@@ -51,8 +61,15 @@ pub struct Toned<V> {
     tone: Tone,
 }
 
-fn activated(activate: On<Activate>, mut commands: Commands) {
+pub(crate) fn activated(
+    activate: On<Activate>,
+    handled: Query<(), With<ActivateHandlers>>,
+    mut commands: Commands,
+) {
     let node = activate.event_target();
+    if !handled.contains(node) {
+        return;
+    }
     commands.queue(move |world: &mut World| {
         let Some(handlers) =
             world.get_entity_mut(node).ok().and_then(|mut entity| {
@@ -89,9 +106,7 @@ pub(crate) fn add_activate(
     match entity.get_mut::<ActivateHandlers>() {
         Some(mut existing) => existing.0.push(handler),
         None => {
-            entity
-                .insert(ActivateHandlers(vec![handler]))
-                .observe(activated);
+            entity.insert(ActivateHandlers(vec![handler]));
         }
     }
 }
@@ -128,6 +143,31 @@ where
         let node = self.inner.build(cx);
         // If the view spawned nothing, no other node receives it.
         cx.world.resource_mut::<SpawnHooks>().clear();
+        node
+    }
+}
+
+impl<T: 'static, V, I> View<Bevy, T> for Identified<V, I>
+where
+    V: View<Bevy, T>,
+    I: PartialEq + Clone + Send + Sync + 'static,
+{
+    fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
+        let node = self.inner.build(cx);
+        let mut is_built = false;
+        cx.effect(
+            node,
+            self.identity.into(),
+            move |world, node, _: &I| {
+                // The first run is for the identity it is built with.
+                if core::mem::replace(&mut is_built, true) {
+                    world
+                        .resource_mut::<ChangedIdentities>()
+                        .0
+                        .push(node);
+                }
+            },
+        );
         node
     }
 }
@@ -180,6 +220,31 @@ pub trait BehaviorExt: Sized {
         SpawnedWith {
             inner: self,
             bundle,
+        }
+    }
+
+    /// This view, identified by the value of `identity`, such as the
+    /// item a row of a list shows. When it changes, the view shows
+    /// something else, which is not a change to animate: what changes
+    /// in the view in the same update is written without its
+    /// transition, what the view builds or drops then appears and
+    /// disappears at once, and a transition in progress finishes.
+    ///
+    /// The view is kept and follows its signals, where a
+    /// [`keyed`](crate::keyed) view is dropped and built again when
+    /// its key changes. That suits a view that shows one item after
+    /// another, such as a row of a
+    /// [`virtual_list`](crate::views::virtual_list()).
+    ///
+    /// ```ignore
+    /// row_view(slot).identity(resource(move |files: &Files| {
+    ///     files.shown.get(slot).map(|file| file.path.clone())
+    /// }))
+    /// ```
+    fn identity<I>(self, identity: Signal<I>) -> Identified<Self, I> {
+        Identified {
+            inner: self,
+            identity,
         }
     }
 

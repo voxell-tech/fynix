@@ -209,6 +209,12 @@ fn a_seeded_state_rule_applies_to_the_first_write() {
     use crate::views::BehaviorExt;
 
     let mut app = themed_app(Warm);
+    let plain = mount::<Warm>(
+        app.world_mut(),
+        label("a").when::<Hovered, Warm>(|label, _| {
+            label.tone(Tone::Accent)
+        }),
+    );
     let seeded = mount::<Warm>(
         app.world_mut(),
         label("a")
@@ -216,12 +222,6 @@ fn a_seeded_state_rule_applies_to_the_first_write() {
                 label.tone(Tone::Accent)
             })
             .spawned_with(Hovered),
-    );
-    let plain = mount::<Warm>(
-        app.world_mut(),
-        label("a").when::<Hovered, Warm>(|label, _| {
-            label.tone(Tone::Accent)
-        }),
     );
 
     assert_eq!(color(&app, seeded), Color::srgb(1.0, 0.5, 0.0));

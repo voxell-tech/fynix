@@ -98,26 +98,46 @@ fn is_hidden(text: &ComputedNode) -> bool {
 /// shows at most. One with fewer lines is as high as they are, and
 /// one with more scrolls from the frame it has them.
 ///
-/// An empty field is fixed at one line high. Bevy lays an empty text
-/// out in a font other than the field's, as high as that font's line,
-/// or with no height where the app has no such font.
+/// An empty field is fixed at the height of its placeholder, and
+/// scrolls over the lines of it that do not fit. Bevy lays an empty
+/// text out in a font other than the field's, as high as that font's
+/// line, or with no height where the app has no such font. One with a
+/// text does not scroll over its placeholder, which nobody sees.
 pub(super) fn limit_height(
     fields: Query<(&RichField, Option<&MaxLines>)>,
     texts: Query<(&TextFont, &ChildOf)>,
-    mut bodies: Query<&mut Node>,
+    placeholders: Query<(&ComputedNode, &ChildOf)>,
+    mut nodes: Query<&mut Node>,
 ) {
     for (field, lines) in &fields {
         let Ok((font, body)) = texts.get(field.text) else {
             continue;
         };
-        let Ok(mut node) = bodies.get_mut(body.parent()) else {
+        let Ok((placeholder, holder)) =
+            placeholders.get(field.placeholder)
+        else {
             continue;
         };
-        let min_height = px(view_height(font, 1));
-        let max_height = match lines {
-            _ if field.shows_placeholder() => min_height,
-            Some(MaxLines(lines)) => px(view_height(font, *lines)),
-            None => Val::Auto,
+        let is_empty = field.shows_placeholder();
+        let line = view_height(font, 1);
+        let most = lines.map(|lines| view_height(font, lines.0));
+        let (min_height, max_height) = if is_empty {
+            let height = placeholder.size().y
+                * placeholder.inverse_scale_factor();
+            let height =
+                px(height.min(most.unwrap_or(f32::MAX)).max(line));
+            (height, height)
+        } else {
+            (px(line), most.map_or(Val::Auto, px))
+        };
+        let bottom = if is_empty { Val::Auto } else { px(0.0) };
+        if let Ok(mut node) = nodes.get_mut(holder.parent())
+            && node.bottom != bottom
+        {
+            node.bottom = bottom;
+        }
+        let Ok(mut node) = nodes.get_mut(body.parent()) else {
+            continue;
         };
         if node.min_height != min_height {
             node.min_height = min_height;

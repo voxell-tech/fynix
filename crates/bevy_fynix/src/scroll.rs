@@ -21,7 +21,7 @@ use bevy::ecs::query::With;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, Res, ResMut};
 use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit};
-use bevy::math::{BVec2, Vec2};
+use bevy::math::{BVec2, Rect, Vec2};
 use bevy::picking::events::{
     PointerCancel, PointerDrag, PointerDragEnd, PointerScroll,
 };
@@ -132,6 +132,28 @@ impl ScrollGoal {
         }
     }
 
+    /// How far the area has to scroll from its final position to show
+    /// all of `part`, a rect of its content, in a view of the size
+    /// `view`, or the start of a `part` that does not fit.
+    pub(crate) fn offset_to(
+        &self,
+        position: &ScrollPosition,
+        part: Rect,
+        view: Vec2,
+    ) -> Vec2 {
+        let at = self.target_position(position);
+        let past_end = (part.max - at - view).max(Vec2::ZERO);
+        past_end.min(part.min - at)
+    }
+
+    /// Keeps the target of an ease in progress where it is, also if
+    /// that was the end and the content or the view changes its size.
+    pub(crate) fn leave_end(&mut self) {
+        if let Some(target) = &mut self.0 {
+            target.to_end = BVec2::FALSE;
+        }
+    }
+
     /// Scrolls by `delta` immediately, and shifts the target of an
     /// ease in progress by the same amount, so content that shifted
     /// under the view is still eased to the position the wheel set. A
@@ -150,7 +172,10 @@ impl ScrollGoal {
 
     /// The area's final position: its target, or its current
     /// position.
-    fn target_position(&self, position: &ScrollPosition) -> Vec2 {
+    pub(crate) fn target_position(
+        &self,
+        position: &ScrollPosition,
+    ) -> Vec2 {
         self.0.map_or(**position, |goal| goal.to)
     }
 }

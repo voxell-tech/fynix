@@ -1,6 +1,7 @@
 //! A menu opened at the pointer by a right-click.
 
 use core::marker::PhantomData;
+use std::sync::Arc;
 
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
@@ -45,12 +46,17 @@ struct Openings(u32);
 #[derive(Component)]
 pub(crate) struct OpenedFor(u32);
 
+/// On a node with a context menu: what runs before it opens.
+#[derive(Component, Clone)]
+struct OnOpen(Arc<dyn Fn(&mut World) + Send + Sync>);
+
 /// A view whose root node opens a menu at the pointer on a
 /// right-click.
 pub struct ContextMenu<V, F, S> {
     inner: V,
     items: F,
     opens_on_press: bool,
+    on_open: Option<OnOpen>,
     rows: PhantomData<fn() -> S>,
 }
 
@@ -61,6 +67,17 @@ impl<V, F, S> ContextMenu<V, F, S> {
     /// menu.
     pub fn on_request(mut self) -> Self {
         self.opens_on_press = false;
+        self
+    }
+
+    /// Runs `handler` before the menu opens, whether by a press, by
+    /// [`open_context_menu`] or from assistive technology: for a row
+    /// that is to be selected, so that the menu acts on it.
+    pub fn on_open(
+        mut self,
+        handler: impl Fn(&mut World) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_open = Some(OnOpen(Arc::new(handler)));
         self
     }
 }
@@ -89,6 +106,7 @@ pub trait ContextMenuExt: Sized {
             inner: self,
             items,
             opens_on_press: true,
+            on_open: None,
             rows: PhantomData,
         }
     }
@@ -125,6 +143,9 @@ pub fn open_context_menu(
 /// Opens the context menu of `source` at `position`, in the pixels a
 /// [`Val`](bevy::ui::Val) is in, which the [`UiScale`] applies to.
 fn open_at(world: &mut World, source: Entity, position: Vec2) {
+    if let Some(OnOpen(handler)) = world.get(source).cloned() {
+        handler(world);
+    }
     let Ok(mut entity) = world.get_entity_mut(source) else {
         return;
     };
@@ -199,6 +220,9 @@ where
         if self.opens_on_press {
             cx.world.entity_mut(source).observe(open);
         }
+        if let Some(on_open) = self.on_open {
+            cx.world.entity_mut(source).insert(on_open);
+        }
         on_action(
             cx.world,
             source,
@@ -255,6 +279,7 @@ where
 #[cfg(test)]
 mod tests {
     use bevy::app::App;
+    use bevy::ecs::resource::Resource;
     use bevy::input_focus::InputFocus;
     use bevy::ui::Node;
     use bevy::ui::widget::Text;
@@ -262,6 +287,7 @@ mod tests {
     use bevy::window::Window;
 
     use super::*;
+    use crate::accessibility::perform;
     use crate::mount;
     use crate::tests::{self, Plain, children};
     use crate::views::{label, menu_item};
@@ -365,6 +391,34 @@ mod tests {
 
         assert_eq!(popups(&mut app).len(), 1);
         assert!(app.world().get::<Pressed>(source).is_none());
+    }
+
+    #[test]
+    fn a_handler_runs_before_it_opens_in_any_way() {
+        #[derive(Resource, Default)]
+        struct Chosen(u32);
+
+        let mut app = app();
+        app.init_resource::<Chosen>();
+        let source = mount::<Plain>(
+            app.world_mut(),
+            label("row")
+                .context_menu(|| (menu_item(label("Delete")),))
+                .on_open(|world| {
+                    world.resource_mut::<Chosen>().0 += 1;
+                }),
+        );
+        let chosen = |app: &App| app.world().resource::<Chosen>().0;
+
+        press(&mut app, source, PointerButton::Primary, Vec2::ZERO);
+        assert_eq!(chosen(&app), 0);
+        press(&mut app, source, PointerButton::Secondary, Vec2::ZERO);
+        assert_eq!(chosen(&app), 1);
+        open_context_menu(app.world_mut(), source, Vec2::ZERO);
+        assert_eq!(chosen(&app), 2);
+        let show = Action::ShowContextMenu;
+        perform(app.world_mut(), source, show, None).unwrap();
+        assert_eq!(chosen(&app), 3);
     }
 
     #[test]

@@ -13,10 +13,12 @@ use bevy::ecs::system::Query;
 use bevy::ecs::world::World;
 use bevy::image::Image;
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::math::{Rect, Vec2};
 use bevy::picking::Pickable;
 use bevy::ui::{
-    AlignItems, BorderRadius, FlexDirection, JustifyContent,
-    Overflow, UiRect, percent, px,
+    AlignItems, BorderRadius, ComputedNode, FlexDirection,
+    JustifyContent, Overflow, ScrollPosition, UiGlobalTransform,
+    UiRect, percent, px,
 };
 use bevy::ui_widgets::MenuButton;
 use bevy::window::SystemCursorIcon;
@@ -31,7 +33,8 @@ use crate::cursor::EntityCursor;
 use crate::interact::InteractExt;
 use crate::prop::{derived, keyed, resource};
 use crate::scroll::{
-    OwnScrollbar, ScrollbarStyle, ScrollbarVisibility,
+    OwnScrollbar, ScrollGoal, ScrollbarStyle, ScrollbarVisibility,
+    overflow,
 };
 use crate::state::Hovered;
 use crate::tokens::Tone;
@@ -70,6 +73,15 @@ pub struct ActiveTab;
 #[derive(Component, Clone, Copy, Debug)]
 pub(super) struct TabRow {
     pub leaf: NodeId,
+}
+
+/// On a [`TabRow`]: its active tab at the last layout.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub(super) struct LastActive {
+    tab: Option<Entity>,
+    is_in_view: bool,
+    /// Where the row was scrolled to.
+    scrolled_to: Vec2,
 }
 
 /// On the "+" button at the end of a bar.
@@ -111,6 +123,67 @@ pub(super) fn show_close(
     }
 }
 
+/// Scrolls each bar to a tab that becomes active, and keeps the
+/// active tab in view until the user scrolls it out.
+pub(super) fn follow_active(
+    tabs: Query<
+        (Entity, &ChildOf, &ComputedNode, &UiGlobalTransform),
+        With<ActiveTab>,
+    >,
+    mut rows: Query<(
+        &ComputedNode,
+        &UiGlobalTransform,
+        &mut ScrollPosition,
+        &mut ScrollGoal,
+        &mut LastActive,
+    )>,
+) {
+    for (tab, row, computed, transform) in &tabs {
+        let Ok((view, origin, mut position, mut goal, mut last)) =
+            rows.get_mut(row.parent())
+        else {
+            continue;
+        };
+        if computed.is_empty() || view.is_empty() {
+            continue;
+        }
+        // Where the centre of the tab is from the centre of the row,
+        // without the scale of the views around them.
+        let Some(inverse) = origin.try_inverse() else {
+            continue;
+        };
+        let centre = inverse.transform_point2(transform.translation);
+        let min = centre
+            + (view.size() - computed.size()) / 2.0
+            + view.scroll_position;
+        // The size of a physical pixel, which a layout rounds to.
+        let scale = view.inverse_scale_factor();
+        let place = Rect {
+            min: min * scale,
+            max: (min + computed.size()) * scale,
+        };
+        let offset =
+            goal.offset_to(&position, place, view.size() * scale);
+        let is_in_view = offset.abs().max_element() <= scale;
+        let is_followed = last.tab != Some(tab)
+            || last.is_in_view
+                && last.scrolled_to
+                    == goal.target_position(&position);
+        if is_followed && !is_in_view {
+            let max = overflow(view);
+            goal.scroll_by(&mut position, offset, max, true);
+        }
+        if is_followed || is_in_view {
+            goal.leave_end();
+        }
+        *last = LastActive {
+            tab: Some(tab),
+            is_in_view: is_followed || is_in_view,
+            scrolled_to: goal.target_position(&position),
+        };
+    }
+}
+
 /// The bar of `leaf`.
 pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
     AnyView::new(move |cx: &mut Cx<'_, Bevy, T>| {
@@ -136,6 +209,7 @@ pub(super) fn bar<T: DockTokens>(leaf: NodeId) -> AnyView<Bevy, T> {
                 // A bar would lie over the tabs.
                 .with((
                     TabRow { leaf },
+                    LastActive::default(),
                     OwnScrollbar(ScrollbarStyle {
                         visibility: ScrollbarVisibility::Hidden,
                         ..Default::default()

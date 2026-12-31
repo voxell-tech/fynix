@@ -9,12 +9,14 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::lifecycle::{Insert, Remove};
 use bevy::ecs::observer::On;
+use bevy::ecs::query::{Or, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, ResMut};
 use bevy::ecs::world::World;
 use bevy::input_focus::{FocusGained, FocusLost};
 use bevy::picking::events::{PointerPress, PointerRelease};
 use bevy::picking::hover::Hovered as PickingHovered;
+use bevy::platform::collections::HashSet;
 use fynix::{Condition, ScopedExt, When};
 
 use crate::leave::Entering;
@@ -38,20 +40,37 @@ pub struct Dragging;
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Focused;
 
-fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
-    commands.entity(gained.event_target()).insert(Focused);
+fn focus_gained(
+    gained: On<FocusGained>,
+    watched: Query<(), With<Watched<Focused>>>,
+    mut commands: Commands,
+) {
+    let node = gained.event_target();
+    if watched.contains(node) {
+        commands.entity(node).insert(Focused);
+    }
 }
 
-fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
-    commands.entity(lost.event_target()).remove::<Focused>();
+fn focus_lost(
+    lost: On<FocusLost>,
+    watched: Query<(), With<Watched<Focused>>>,
+    mut commands: Commands,
+) {
+    let node = lost.event_target();
+    if watched.contains(node) {
+        commands.entity(node).remove::<Focused>();
+    }
 }
+
+/// The nodes with a rule that depends on the pointer.
+type Pointed = Or<(With<Watched<Hovered>>, With<Watched<Pressed>>)>;
 
 /// The copy of Bevy's own hover component onto [`Hovered`]. Bevy
 /// counts a hovered descendant as hovering its ancestors, so moving
 /// between a node and its children never removes [`Hovered`] from it.
 fn sync_hover(
     insert: On<Insert<PickingHovered>>,
-    picked: Query<&PickingHovered>,
+    picked: Query<&PickingHovered, Pointed>,
     mut commands: Commands,
 ) {
     let node = insert.event_target();
@@ -65,12 +84,26 @@ fn sync_hover(
     }
 }
 
-fn press(press: On<PointerPress>, mut commands: Commands) {
-    commands.entity(press.event_target()).insert(Pressed);
+fn press(
+    press: On<PointerPress>,
+    pointed: Query<(), Pointed>,
+    mut commands: Commands,
+) {
+    let node = press.event_target();
+    if pointed.contains(node) {
+        commands.entity(node).insert(Pressed);
+    }
 }
 
-fn release(release: On<PointerRelease>, mut commands: Commands) {
-    commands.entity(release.event_target()).remove::<Pressed>();
+fn release(
+    release: On<PointerRelease>,
+    pointed: Query<(), Pointed>,
+    mut commands: Commands,
+) {
+    let node = release.event_target();
+    if pointed.contains(node) {
+        commands.entity(node).remove::<Pressed>();
+    }
 }
 
 /// The nodes whose state components were inserted or removed since
@@ -80,21 +113,47 @@ pub struct DirtyNodes(pub Vec<Entity>);
 
 fn state_inserted<S: Component>(
     insert: On<Insert<S>>,
+    watched: Query<(), With<Watched<S>>>,
     mut dirty: ResMut<DirtyNodes>,
 ) {
-    dirty.0.push(insert.event_target());
+    let node = insert.event_target();
+    if watched.contains(node) {
+        dirty.0.push(node);
+    }
 }
 
 fn state_removed<S: Component>(
     remove: On<Remove<S>>,
+    watched: Query<(), With<Watched<S>>>,
     mut dirty: ResMut<DirtyNodes>,
 ) {
-    dirty.0.push(remove.event_target());
+    let node = remove.event_target();
+    if watched.contains(node) {
+        dirty.0.push(node);
+    }
 }
 
-/// On a node whose state `S` is already reported to [`DirtyNodes`].
+/// On a node whose state `S` is reported to [`DirtyNodes`].
 #[derive(Component)]
 struct Watched<S: Component>(PhantomData<fn() -> S>);
+
+/// The states observed so far. Each has one set of observers for all
+/// the nodes that watch it: an observer is an entity with a system,
+/// which takes longer to create than the node it would be for.
+#[derive(Resource, Default)]
+struct Observed(HashSet<TypeId>);
+
+/// What [`Observed`] has for the observers of the pointer, which
+/// [`Hovered`] and [`Pressed`] share.
+struct PointerStates;
+
+/// Records `S` as observed, and returns whether it was not before.
+fn insert_observed<S: 'static>(world: &mut World) -> bool {
+    world
+        .get_resource_or_init::<Observed>()
+        .0
+        .insert(TypeId::of::<S>())
+}
 
 /// Queues the node whenever the state component `S` is inserted on
 /// or removed from it, once however many rules read it. The states
@@ -106,30 +165,31 @@ fn watch_state<S: Component>(world: &mut World, node: Entity) {
     if entity.contains::<Watched<S>>() {
         return;
     }
-    entity
-        .insert(Watched::<S>(PhantomData))
-        .observe(state_inserted::<S>)
-        .observe(state_removed::<S>);
-    if TypeId::of::<S>() == TypeId::of::<Entering>() {
+    let state = TypeId::of::<S>();
+    let follows_pointer = state == TypeId::of::<Hovered>()
+        || state == TypeId::of::<Pressed>();
+    // Before the node is watched: `sync_hover` would remove a state
+    // the node was spawned with.
+    if follows_pointer && !entity.contains::<PickingHovered>() {
+        entity.insert(PickingHovered::default());
+    }
+    entity.insert(Watched::<S>(PhantomData));
+    if insert_observed::<S>(world) {
+        world.add_observer(state_inserted::<S>);
+        world.add_observer(state_removed::<S>);
+        if state == TypeId::of::<Focused>() {
+            world.add_observer(focus_gained);
+            world.add_observer(focus_lost);
+        }
+        if follows_pointer && insert_observed::<PointerStates>(world)
+        {
+            world.add_observer(sync_hover);
+            world.add_observer(press);
+            world.add_observer(release);
+        }
+    }
+    if state == TypeId::of::<Entering>() {
         crate::leave::enter(world, node);
-        return;
-    }
-    let Ok(mut entity) = world.get_entity_mut(node) else {
-        return;
-    };
-    if TypeId::of::<S>() == TypeId::of::<Focused>() {
-        entity.observe(focus_gained).observe(focus_lost);
-        return;
-    }
-    let tracked = [TypeId::of::<Hovered>(), TypeId::of::<Pressed>()];
-    if tracked.contains(&TypeId::of::<S>())
-        && !entity.contains::<PickingHovered>()
-    {
-        entity
-            .insert(PickingHovered::default())
-            .observe(sync_hover)
-            .observe(press)
-            .observe(release);
     }
 }
 
@@ -298,10 +358,10 @@ mod tests {
     use super::*;
     use crate::tokens::{MotionTokens, TextTokens, Tone};
     use crate::transition::{BevyMarker, ReducedMotion};
-    use crate::views::{Label, label, row};
+    use crate::views::{BehaviorExt, Label, label, row};
     use crate::{
-        AnyView, FynixPlugin, Theme, derived, every_frame, mount,
-        resource,
+        AnyView, FynixPlugin, Theme, ViewExt, derived, every_frame,
+        keyed, mount, resource,
     };
 
     struct Test;
@@ -574,6 +634,115 @@ mod tests {
         app.update();
 
         assert_eq!(color(&app, node), Color::WHITE);
+    }
+
+    /// The name of what is shown, and its tone.
+    #[derive(Resource)]
+    struct Shown(&'static str, Tone);
+
+    #[test]
+    fn a_changed_identity_skips_the_transitions_in_its_view() {
+        let mut app = app();
+        app.insert_resource(Shown("a", Tone::Body));
+        let root = mount::<Test>(
+            app.world_mut(),
+            row((label("x")
+                .tone(resource::<Shown, _>(|shown| shown.1))
+                .transition(Test::interact),))
+            .identity(resource::<Shown, _>(|shown| shown.0)),
+        );
+        let node = children(&app, root)[0];
+
+        app.insert_resource(Shown("a", Tone::Accent));
+        app.update();
+        assert_eq!(color(&app, node), halfway(), "a changed");
+
+        app.insert_resource(Shown("b", Tone::Accent));
+        app.update();
+        assert_eq!(color(&app, node), Color::WHITE, "b is white");
+
+        app.insert_resource(Shown("c", Tone::Body));
+        app.update();
+        assert_eq!(color(&app, node), BLACK, "c is black");
+
+        app.insert_resource(Shown("c", Tone::Accent));
+        app.update();
+        assert_eq!(color(&app, node), halfway(), "c changed");
+    }
+
+    #[test]
+    fn a_changed_identity_replaces_what_is_keyed_in_its_view_at_once()
+    {
+        let mut app = app();
+        app.insert_resource(Shown("a", Tone::Body));
+        let name = || resource::<Shown, _>(|shown| shown.0);
+        let root = mount::<Test>(
+            app.world_mut(),
+            keyed(name(), |name| {
+                label(*name)
+                    .appear::<Test>(hidden)
+                    .transition(Test::interact)
+                    .boxed()
+            })
+            .presence(Test::interact)
+            .identity(name()),
+        );
+        for _ in 0..4 {
+            app.update();
+        }
+        let old = children(&app, root);
+
+        app.insert_resource(Shown("b", Tone::Body));
+        app.update();
+
+        let new = children(&app, root);
+        assert_eq!(new.len(), 1);
+        assert_ne!(new, old);
+        assert_eq!(color(&app, new[0]), BLACK, "opaque");
+    }
+
+    #[test]
+    fn views_share_the_observers_of_their_states() {
+        let mut app = app();
+        let view = || {
+            label("x")
+                .when::<Hovered, _>(accent)
+                .when::<Selected, _>(accent)
+        };
+        let first = mount::<Test>(app.world_mut(), view());
+        let before = app.world().entities().count_spawned();
+        let second = mount::<Test>(app.world_mut(), view());
+        app.update();
+
+        assert_eq!(
+            app.world().entities().count_spawned(),
+            before + 1,
+            "the second label is all that was spawned"
+        );
+        hover(&mut app, second, true);
+        app.update();
+        assert_eq!(color(&app, first), BLACK);
+        assert_eq!(color(&app, second), Color::WHITE);
+    }
+
+    #[test]
+    fn the_pointer_is_followed_beside_a_rule_for_its_component() {
+        let mut app = app();
+        let of_picking = mount::<Test>(
+            app.world_mut(),
+            label("x").when::<PickingHovered, _>(accent),
+        );
+        let hovered = mount::<Test>(
+            app.world_mut(),
+            label("x").when::<Hovered, _>(accent),
+        );
+        for node in [of_picking, hovered] {
+            let mut node = app.world_mut().entity_mut(node);
+            node.insert(PickingHovered(true));
+        }
+        app.update();
+        assert_eq!(color(&app, of_picking), Color::WHITE);
+        assert_eq!(color(&app, hovered), Color::WHITE);
     }
 
     #[test]

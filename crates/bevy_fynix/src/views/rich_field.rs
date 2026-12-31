@@ -36,7 +36,7 @@ use bevy::math::{Rect, Vec2};
 use bevy::text::TextLayoutInfo;
 use bevy::time::{Real, Time};
 use bevy::ui::{
-    FlexDirection, Node, Overflow, PositionType, UiRect, Val, px,
+    FlexDirection, Node, Overflow, PositionType, UiRect, px,
 };
 use bevy::window::SystemCursorIcon;
 use content::Content;
@@ -129,6 +129,9 @@ pub struct RichField {
     paste: Option<ClipboardRead>,
     /// What an input method is composing at the caret.
     preedit: Option<String>,
+    /// The text of the placeholder, as high as its lines, in a box
+    /// of its own.
+    placeholder: Entity,
     /// The text node, whose layout the selection is over.
     text: Entity,
     enter: Enter,
@@ -142,6 +145,8 @@ pub struct RichField {
     selection_color: Color,
     /// When the caret last moved, for it to blink from.
     caret_moved_at: Duration,
+    /// See [`RichField::next_blink`].
+    next_blink: Option<Duration>,
     /// Where the caret was when the view last scrolled to show it.
     last_revealed: Option<CaretReveal>,
     /// Where the pointer last pressed in the window, and how many
@@ -172,6 +177,7 @@ impl RichField {
             history: History::default(),
             paste: None,
             preedit: None,
+            placeholder: Entity::PLACEHOLDER,
             text,
             enter: Enter::default(),
             version: 0,
@@ -181,6 +187,7 @@ impl RichField {
             caret_color: Color::WHITE,
             selection_color: Color::NONE,
             caret_moved_at: Duration::ZERO,
+            next_blink: None,
             last_revealed: None,
             last_press: None,
             passthrough_keys: Vec::new(),
@@ -352,6 +359,15 @@ impl RichField {
             return None;
         }
         Some(self.content.plain(0..self.caret_index()).text.len())
+    }
+
+    /// When the caret next appears or disappears, as the time elapsed
+    /// in `Time<Real>`. `None` while there is no caret: without the
+    /// focus, with text selected, or while an input method composes.
+    /// An app that renders only when something changes renders a
+    /// frame then.
+    pub fn next_blink(&self) -> Option<Duration> {
+        self.next_blink
     }
 
     /// Leaves `keys` to what the field is in, in place of what they
@@ -585,29 +601,36 @@ where
                 })
                 .map(|blank| if blank { 1.0 } else { 0.0 });
             let (holder, placeholder) = cx.under(body, |cx| {
+                // A column, so the text is as wide as the box.
+                // `scroll::limit_height` sets how high the box is.
                 let holder = cx.build(
-                    frame().position(PositionType::Absolute).inset(
-                        UiRect {
-                            left: px(0.0),
-                            top: px(0.0),
-                            ..UiRect::all(Val::Auto)
-                        },
-                    ),
+                    frame()
+                        .position(PositionType::Absolute)
+                        .direction(FlexDirection::Column)
+                        .overflow(Overflow::clip())
+                        .inset(UiRect::all(px(0.0))),
                 );
                 let shown = cx.under(holder, |cx| {
                     cx.build(
                         label(self.placeholder)
+                            .wrap(true)
                             .tone(Tone::Faint)
                             .opacity(placeholder_opacity),
                     )
                 });
                 (holder, shown)
             });
+            if let Some(mut node) =
+                cx.world.get_mut::<Node>(placeholder)
+            {
+                node.flex_shrink = 0.0;
+            }
             let caret = paint::spawn_caret(cx.world, body);
             let shapes = paint::spawn_shapes(cx.world, body);
 
             let mut entity = cx.world.entity_mut(root);
             if let Some(mut field) = entity.get_mut::<RichField>() {
+                field.placeholder = placeholder;
                 field.text = text;
                 field.caret = caret;
                 field.selection_shapes = shapes;

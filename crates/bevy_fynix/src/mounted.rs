@@ -2,14 +2,17 @@
 //! frame.
 
 use core::marker::PhantomData;
+use core::mem::take;
 use core::ops::{Deref, DerefMut};
 
 use bevy::ecs::entity::Entity;
+use bevy::ecs::hierarchy::Children;
 use bevy::ecs::resource::Resource;
 use bevy::ecs::world::World;
 use bevy::time::Time;
 
 use crate::backend::Unmounted;
+use crate::leave::{Entering, release};
 use crate::state::DirtyNodes;
 use crate::transition::ReducedMotion;
 use crate::{Bevy, Theme};
@@ -38,13 +41,20 @@ impl<T: 'static> DerefMut for Mounts<T> {
     }
 }
 
-/// The despawned and dirty nodes the theme `T`'s mounts have yet to
-/// process. Every theme receives each node, from the queues all of
-/// them share.
+/// The roots of the views whose identity changed since the last
+/// update. See
+/// [`BehaviorExt::identity`](crate::views::BehaviorExt::identity).
+#[derive(Resource, Default)]
+pub(crate) struct ChangedIdentities(pub(crate) Vec<Entity>);
+
+/// The nodes the theme `T`'s mounts have yet to process: despawned,
+/// dirty, or the root of a view whose identity changed. Every theme
+/// receives each node, from the queues all of them share.
 #[derive(Resource)]
 pub(crate) struct Pending<T> {
     despawned: Vec<Entity>,
     dirty: Vec<Entity>,
+    changed_identities: Vec<Entity>,
     theme: PhantomData<fn() -> T>,
 }
 
@@ -53,6 +63,7 @@ impl<T> Default for Pending<T> {
         Self {
             despawned: Vec::new(),
             dirty: Vec::new(),
+            changed_identities: Vec::new(),
             theme: PhantomData,
         }
     }
@@ -62,8 +73,8 @@ impl<T> Default for Pending<T> {
 /// the theme.
 #[derive(Clone, Copy)]
 pub(crate) struct ThemeFns {
-    /// Appends the despawned and dirty nodes to its [`Pending`].
-    receive: fn(&mut World, &[Entity], &[Entity]),
+    /// Appends the shared queues to its [`Pending`].
+    receive: fn(&mut World, &Queued),
     /// See [`refresh`].
     refresh: fn(&mut World, Entity),
 }
@@ -77,32 +88,69 @@ impl ThemeFns {
     }
 }
 
+/// The nodes taken from the shared queues.
+struct Queued {
+    despawned: Vec<Entity>,
+    dirty: Vec<Entity>,
+    changed_identities: Vec<Entity>,
+}
+
 /// One [`ThemeFns`] per theme an app builds views with.
 #[derive(Resource, Default)]
 pub(crate) struct Themes(pub(crate) Vec<ThemeFns>);
 
 fn receive<T: Send + Sync + 'static>(
     world: &mut World,
-    despawned: &[Entity],
-    dirty: &[Entity],
+    queued: &Queued,
 ) {
     let mut pending = world.resource_mut::<Pending<T>>();
-    pending.despawned.extend_from_slice(despawned);
-    pending.dirty.extend_from_slice(dirty);
+    pending.despawned.extend_from_slice(&queued.despawned);
+    pending.dirty.extend_from_slice(&queued.dirty);
+    pending
+        .changed_identities
+        .extend_from_slice(&queued.changed_identities);
 }
 
 /// Moves the shared queues into every theme's [`Pending`].
 fn fan_out(world: &mut World) {
-    let despawned =
-        core::mem::take(&mut world.resource_mut::<Unmounted>().0);
-    let dirty =
-        core::mem::take(&mut world.resource_mut::<DirtyNodes>().0);
-    if despawned.is_empty() && dirty.is_empty() {
+    let queued = Queued {
+        despawned: take(&mut world.resource_mut::<Unmounted>().0),
+        dirty: take(&mut world.resource_mut::<DirtyNodes>().0),
+        changed_identities: take(
+            &mut world.resource_mut::<ChangedIdentities>().0,
+        ),
+    };
+    if queued.despawned.is_empty()
+        && queued.dirty.is_empty()
+        && queued.changed_identities.is_empty()
+    {
         return;
     }
     let themes = world.resource::<Themes>().0.clone();
     for theme in themes {
-        (theme.receive)(world, &despawned, &dirty);
+        (theme.receive)(world, &queued);
+    }
+}
+
+/// Skips the transitions of every node of the views whose identity
+/// changed.
+fn skip_transitions<T: Send + Sync + 'static>(
+    world: &mut World,
+    mounts: &mut Mounts<T>,
+) {
+    let mut nodes = take(
+        &mut world.resource_mut::<Pending<T>>().changed_identities,
+    );
+    while let Some(node) = nodes.pop() {
+        mounts.skip_transitions(node);
+        if world.get::<Entering>(node).is_some() {
+            release(world, node);
+            // This update writes it as it is without that state.
+            mounts.mark_dirty(node);
+        }
+        if let Some(children) = world.get::<Children>(node) {
+            nodes.extend(children.iter());
+        }
     }
 }
 
@@ -144,9 +192,8 @@ fn drain_unmounted<T: Send + Sync + 'static>(
     mounts: &mut Mounts<T>,
 ) {
     fan_out(world);
-    let despawned = core::mem::take(
-        &mut world.resource_mut::<Pending<T>>().despawned,
-    );
+    let despawned =
+        take(&mut world.resource_mut::<Pending<T>>().despawned);
     for node in despawned {
         mounts.unmount(node);
     }
@@ -166,9 +213,8 @@ pub(crate) fn update<T: Send + Sync + 'static>(world: &mut World) {
         // The states an effect sets are dirty for this update too.
         mounts.0.run_effects(world);
         fan_out(world);
-        let dirty = core::mem::take(
-            &mut world.resource_mut::<Pending<T>>().dirty,
-        );
+        let dirty =
+            take(&mut world.resource_mut::<Pending<T>>().dirty);
         for node in dirty {
             mounts.mark_dirty(node);
         }
@@ -177,6 +223,7 @@ pub(crate) fn update<T: Send + Sync + 'static>(world: &mut World) {
             // A rebuild despawns nodes whose elements are still
             // mounted.
             drain_unmounted(world, &mut mounts);
+            skip_transitions(world, &mut mounts);
             mounts.0.update_elements(world, &theme.0, tick);
         });
     });

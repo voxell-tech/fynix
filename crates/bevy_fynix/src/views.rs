@@ -16,6 +16,7 @@ mod icon;
 mod label;
 mod menu;
 mod number_field;
+mod one_line;
 mod overlay;
 mod popup;
 pub(crate) mod rich;
@@ -29,8 +30,10 @@ mod virtual_list;
 
 pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
+pub(crate) use behavior::activated;
 pub use behavior::{
-    BehaviorExt, OnActivateWith, SpawnedWith, Tagged, Toned,
+    BehaviorExt, Identified, OnActivateWith, SpawnedWith, Tagged,
+    Toned,
 };
 pub(crate) use button::plugin as button_plugin;
 pub use button::{
@@ -66,6 +69,8 @@ pub(crate) use menu::{
 };
 pub(crate) use number_field::Unit;
 pub use number_field::{Number, NumberField, number_field};
+pub(crate) use one_line::plugin as one_line_plugin;
+pub use one_line::{OneLine, one_line};
 pub use popup::{
     DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
 };
@@ -90,7 +95,7 @@ pub(crate) use text_input::{
 };
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
 pub(crate) use tooltip::{
-    pass_presses_through, tick as tick_tooltips,
+    pass_presses_through, press_source, tick as tick_tooltips,
 };
 pub(crate) use virtual_list::plugin as virtual_list_plugin;
 pub use virtual_list::{

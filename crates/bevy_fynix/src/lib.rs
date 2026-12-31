@@ -130,15 +130,19 @@ impl Plugin for CorePlugin {
             views::virtual_list_plugin,
             views::atom_plugin,
             views::rich_field_plugin,
+            views::one_line_plugin,
         ))
         .init_resource::<InputFocus>()
         .init_resource::<Unmounted>()
         .init_resource::<DirtyNodes>()
+        .init_resource::<mounted::ChangedIdentities>()
         .init_resource::<mounted::Themes>()
         .init_resource::<ReducedMotion>()
         .init_resource::<Entrances>()
         .init_resource::<TooltipTiming>()
         .add_observer(backend::queue_unmounted)
+        .add_observer(views::activated)
+        .add_observer(views::press_source)
         .add_observer(views::close_on_outside_press)
         .add_observer(views::close_on_escape)
         .add_observer(views::toggle_dropdown)
