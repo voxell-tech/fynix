@@ -16,6 +16,7 @@ mod icon;
 mod label;
 mod menu;
 mod number_field;
+mod one_line;
 mod overlay;
 mod popup;
 pub(crate) mod rich;
@@ -68,6 +69,8 @@ pub(crate) use menu::{
 };
 pub(crate) use number_field::Unit;
 pub use number_field::{Number, NumberField, number_field};
+pub(crate) use one_line::plugin as one_line_plugin;
+pub use one_line::{OneLine, one_line};
 pub use popup::{
     DISMISS, POPUP, Popup, PopupBackdrop, corners, popup,
 };

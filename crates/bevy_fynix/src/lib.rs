@@ -130,6 +130,7 @@ impl Plugin for CorePlugin {
             views::virtual_list_plugin,
             views::atom_plugin,
             views::rich_field_plugin,
+            views::one_line_plugin,
         ))
         .init_resource::<InputFocus>()
         .init_resource::<Unmounted>()
