@@ -31,7 +31,8 @@ pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
 pub(crate) use behavior::activated;
 pub use behavior::{
-    BehaviorExt, OnActivateWith, SpawnedWith, Tagged, Toned,
+    BehaviorExt, Identified, OnActivateWith, SpawnedWith, Tagged,
+    Toned,
 };
 pub(crate) use button::plugin as button_plugin;
 pub use button::{

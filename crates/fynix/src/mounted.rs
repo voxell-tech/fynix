@@ -62,13 +62,15 @@ pub struct Tick {
     pub reduced_motion: bool,
 }
 
-/// Updates every mounted element of one kind, and returns whether
-/// any prop of one is still transitioning.
+/// Updates every mounted element of one kind, skipping the
+/// transitions on the nodes given, and returns whether any prop of
+/// one is still transitioning.
 type UpdateFn<B, T> = fn(
     &mut TypeTable<<B as Backend>::Node>,
     &mut <B as Backend>::World,
     &T,
     Tick,
+    &HashSet<<B as Backend>::Node>,
 ) -> bool;
 
 /// How many elements of one kind are mounted.
@@ -158,6 +160,8 @@ pub struct Mounted<B: Backend, T> {
     leaving: HashMap<B::Node, Leaving>,
     /// The roots of built views still animating in.
     entering: HashMap<B::Node, Entering<B::Node>>,
+    /// The nodes whose transitions the next update skips.
+    skipping: HashSet<B::Node>,
     /// What each node runs whenever a bound value changes, in the
     /// order they were registered.
     effects: HashMap<B::Node, Vec<EffectFn<B>>>,
@@ -182,6 +186,7 @@ impl<B: Backend, T> Default for Mounted<B, T> {
             readers: HashMap::new(),
             leaving: HashMap::new(),
             entering: HashMap::new(),
+            skipping: HashSet::new(),
             effects: HashMap::new(),
             slots: BTreeMap::new(),
             children: BTreeSet::new(),
@@ -300,6 +305,14 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
         }
     }
 
+    /// Has the next [`update_elements`](Self::update_elements) skip
+    /// the transitions on `node`, as [`Tick::reduced_motion`] does on
+    /// every node: what changes there is written at once, and what is
+    /// transitioning or animating in or out finishes.
+    pub fn skip_transitions(&mut self, node: B::Node) {
+        self.skipping.insert(node);
+    }
+
     /// Drops the element on `node`, and the structural view whose
     /// container it is.
     pub fn unmount(&mut self, node: B::Node) {
@@ -397,10 +410,11 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
 
     /// Advances every leaving view by `tick`.
     fn update_leaving(&mut self, world: &mut B::World, tick: Tick) {
+        let skipping = &self.skipping;
         self.leaving.retain(|&node, leaving| {
             let duration = leaving.curve.duration;
             leaving.elapsed += tick.delta;
-            if tick.reduced_motion {
+            if tick.reduced_motion || skipping.contains(&node) {
                 B::despawn(world, node);
                 return false;
             }
@@ -431,9 +445,9 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
 
     /// Advances every view animating in by `tick`.
     fn update_entering(&mut self, world: &mut B::World, tick: Tick) {
-        let leaving = &self.leaving;
+        let (leaving, skipping) = (&self.leaving, &self.skipping);
         self.entering.retain(|&node, arriving| {
-            if tick.reduced_motion {
+            if tick.reduced_motion || skipping.contains(&node) {
                 B::release(world, node);
                 return false;
             }
@@ -574,10 +588,17 @@ impl<B: Backend, T: 'static> Mounted<B, T> {
     ) -> bool {
         let mut animating = false;
         for update in &self.updates {
-            animating |= update(&mut self.table, world, theme, tick);
+            animating |= update(
+                &mut self.table,
+                world,
+                theme,
+                tick,
+                &self.skipping,
+            );
         }
         self.update_leaving(world, tick);
         self.update_entering(world, tick);
+        self.skipping.clear();
         animating
             || !self.leaving.is_empty()
             || !self.entering.is_empty()
@@ -621,9 +642,15 @@ fn update_kind<B: Backend, T: 'static, E: Element<B, T>>(
     world: &mut B::World,
     theme: &T,
     tick: Tick,
+    skipping: &HashSet<B::Node>,
 ) -> bool {
     let mut animating = false;
     for (&node, mount) in table.iter_mut::<Mount<B, T, E>>() {
+        let tick = Tick {
+            reduced_motion: tick.reduced_motion
+                || skipping.contains(&node),
+            ..tick
+        };
         mount.update(world, node, theme, tick);
         animating |= mount.animating;
     }

@@ -134,6 +134,7 @@ impl Plugin for CorePlugin {
         .init_resource::<InputFocus>()
         .init_resource::<Unmounted>()
         .init_resource::<DirtyNodes>()
+        .init_resource::<mounted::ChangedIdentities>()
         .init_resource::<mounted::Themes>()
         .init_resource::<ReducedMotion>()
         .init_resource::<Entrances>()

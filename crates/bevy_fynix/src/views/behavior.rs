@@ -13,6 +13,8 @@ use bevy::ui_widgets::Activate;
 
 use crate::backend::SpawnHooks;
 use crate::interactive::activate_with;
+use crate::mounted::ChangedIdentities;
+use crate::prop::Signal;
 use crate::tokens::Tone;
 use crate::views::{Icon, Label, Rich};
 use crate::{Bevy, Cx, View};
@@ -43,6 +45,13 @@ pub struct Tagged<V, C> {
 pub struct SpawnedWith<V, N> {
     inner: V,
     bundle: N,
+}
+
+/// A view that skips its transitions when its identity changes. See
+/// [`BehaviorExt::identity`].
+pub struct Identified<V, I> {
+    inner: V,
+    identity: Signal<I>,
 }
 
 /// A view built under set rules setting a default tone on every
@@ -138,6 +147,31 @@ where
     }
 }
 
+impl<T: 'static, V, I> View<Bevy, T> for Identified<V, I>
+where
+    V: View<Bevy, T>,
+    I: PartialEq + Clone + Send + Sync + 'static,
+{
+    fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
+        let node = self.inner.build(cx);
+        let mut is_built = false;
+        cx.effect(
+            node,
+            self.identity.into(),
+            move |world, node, _: &I| {
+                // The first run is for the identity it is built with.
+                if core::mem::replace(&mut is_built, true) {
+                    world
+                        .resource_mut::<ChangedIdentities>()
+                        .0
+                        .push(node);
+                }
+            },
+        );
+        node
+    }
+}
+
 impl<T: 'static, V: View<Bevy, T>> View<Bevy, T> for Toned<V> {
     fn build(self, cx: &mut Cx<'_, Bevy, T>) -> Entity {
         let tone = self.tone;
@@ -186,6 +220,31 @@ pub trait BehaviorExt: Sized {
         SpawnedWith {
             inner: self,
             bundle,
+        }
+    }
+
+    /// This view, identified by the value of `identity`, such as the
+    /// item a row of a list shows. When it changes, the view shows
+    /// something else, which is not a change to animate: what changes
+    /// in the view in the same update is written without its
+    /// transition, what the view builds or drops then appears and
+    /// disappears at once, and a transition in progress finishes.
+    ///
+    /// The view is kept and follows its signals, where a
+    /// [`keyed`](crate::keyed) view is dropped and built again when
+    /// its key changes. That suits a view that shows one item after
+    /// another, such as a row of a
+    /// [`virtual_list`](crate::views::virtual_list()).
+    ///
+    /// ```ignore
+    /// row_view(slot).identity(resource(move |files: &Files| {
+    ///     files.shown.get(slot).map(|file| file.path.clone())
+    /// }))
+    /// ```
+    fn identity<I>(self, identity: Signal<I>) -> Identified<Self, I> {
+        Identified {
+            inner: self,
+            identity,
         }
     }
 

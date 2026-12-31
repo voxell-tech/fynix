@@ -355,10 +355,10 @@ mod tests {
     use super::*;
     use crate::tokens::{MotionTokens, TextTokens, Tone};
     use crate::transition::{BevyMarker, ReducedMotion};
-    use crate::views::{Label, label, row};
+    use crate::views::{BehaviorExt, Label, label, row};
     use crate::{
-        AnyView, FynixPlugin, Theme, derived, every_frame, mount,
-        resource,
+        AnyView, FynixPlugin, Theme, ViewExt, derived, every_frame,
+        keyed, mount, resource,
     };
 
     struct Test;
@@ -631,6 +631,72 @@ mod tests {
         app.update();
 
         assert_eq!(color(&app, node), Color::WHITE);
+    }
+
+    /// The name of what is shown, and its tone.
+    #[derive(Resource)]
+    struct Shown(&'static str, Tone);
+
+    #[test]
+    fn a_changed_identity_skips_the_transitions_in_its_view() {
+        let mut app = app();
+        app.insert_resource(Shown("a", Tone::Body));
+        let root = mount::<Test>(
+            app.world_mut(),
+            row((label("x")
+                .tone(resource::<Shown, _>(|shown| shown.1))
+                .transition(Test::interact),))
+            .identity(resource::<Shown, _>(|shown| shown.0)),
+        );
+        let node = children(&app, root)[0];
+
+        app.insert_resource(Shown("a", Tone::Accent));
+        app.update();
+        assert_eq!(color(&app, node), halfway(), "a changed");
+
+        app.insert_resource(Shown("b", Tone::Accent));
+        app.update();
+        assert_eq!(color(&app, node), Color::WHITE, "b is white");
+
+        app.insert_resource(Shown("c", Tone::Body));
+        app.update();
+        assert_eq!(color(&app, node), BLACK, "c is black");
+
+        app.insert_resource(Shown("c", Tone::Accent));
+        app.update();
+        assert_eq!(color(&app, node), halfway(), "c changed");
+    }
+
+    #[test]
+    fn a_changed_identity_replaces_what_is_keyed_in_its_view_at_once()
+    {
+        let mut app = app();
+        app.insert_resource(Shown("a", Tone::Body));
+        let name = || resource::<Shown, _>(|shown| shown.0);
+        let root = mount::<Test>(
+            app.world_mut(),
+            keyed(name(), |name| {
+                label(*name)
+                    .appear::<Test>(hidden)
+                    .transition(Test::interact)
+                    .boxed()
+            })
+            .presence(Test::interact)
+            .identity(name()),
+        );
+        for _ in 0..4 {
+            app.update();
+        }
+        let old = children(&app, root);
+
+        app.insert_resource(Shown("b", Tone::Body));
+        app.update();
+        app.update();
+
+        let new = children(&app, root);
+        assert_eq!(new.len(), 1);
+        assert_ne!(new, old);
+        assert_eq!(color(&app, new[0]), BLACK, "opaque");
     }
 
     #[test]
