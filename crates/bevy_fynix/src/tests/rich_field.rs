@@ -1,15 +1,21 @@
 //! A rich field laid out headless, frame by frame.
 
-use bevy::app::App;
+use bevy::app::{App, Last};
 use bevy::asset::{AssetId, Assets};
+use bevy::camera::visibility::{InheritedVisibility, Visibility};
 use bevy::ecs::entity::Entity;
 use bevy::ecs::hierarchy::Children;
-use bevy::input_focus::{FocusCause, InputFocus};
+use bevy::ecs::query::{Changed, Or};
+use bevy::ecs::resource::Resource;
+use bevy::ecs::system::{Query, ResMut};
+use bevy::input_focus::{FocusCause, InputFocus, InputFocusPlugin};
 use bevy::math::Vec2;
 use bevy::picking::pointer::PointerButton;
 use bevy::text::Font;
+use bevy::time::{Real, Time};
 use bevy::ui::{
-    ComputedNode, ScrollPosition, UiGlobalTransform, UiScale, px,
+    ComputedNode, Node, ScrollPosition, UiGlobalTransform, UiScale,
+    px,
 };
 
 use super::Plain;
@@ -289,4 +295,64 @@ fn an_empty_field_is_as_high_as_its_placeholder() {
     let all = height_of(long, 4);
     assert!(all > 1.5 * one, "{all} beside {one}");
     assert_eq!(height_of(long, 1), one);
+}
+
+#[test]
+fn a_focused_field_at_rest_changes_only_when_its_caret_blinks() {
+    #[derive(Resource, Default)]
+    struct Changes(usize);
+
+    type Rendered = Or<(
+        Changed<Node>,
+        Changed<ComputedNode>,
+        Changed<UiGlobalTransform>,
+        Changed<Visibility>,
+        Changed<InheritedVisibility>,
+    )>;
+
+    fn count(
+        nodes: Query<(), Rendered>,
+        mut changes: ResMut<Changes>,
+    ) {
+        changes.0 = nodes.iter().count();
+    }
+
+    let mut app = laid_out();
+    app.add_plugins((bevy::text::TextPlugin, InputFocusPlugin))
+        .init_resource::<Changes>()
+        .add_systems(Last, count);
+    app.world_mut()
+        .resource_mut::<Assets<Font>>()
+        .insert(AssetId::default(), Font::from_bytes(INTER.to_vec()))
+        .unwrap();
+    let root = mount::<Plain>(
+        app.world_mut(),
+        rich_field()
+            .content([
+                Piece::Text("Look at ".into()),
+                Piece::Atom(chip("a")),
+            ])
+            .width(px(420.0)),
+    );
+    app.world_mut()
+        .resource_mut::<InputFocus>()
+        .set(root, FocusCause::Pressed);
+    let mut changed_at = Vec::new();
+    let mut announced = Vec::new();
+    // A frame takes 10 ms, and a caret blinks every 500.
+    for frame in 0..200 {
+        app.update();
+        let is_settled = frame >= 20;
+        if is_settled && app.world().resource::<Changes>().0 > 0 {
+            changed_at
+                .push(app.world().resource::<Time<Real>>().elapsed());
+        }
+        let field = app.world().get::<RichField>(root).unwrap();
+        announced.extend(field.next_blink());
+    }
+    announced.dedup();
+    // The last one announced is yet to come.
+    announced.pop();
+    assert_eq!(changed_at.len(), 3);
+    assert_eq!(changed_at, announced);
 }

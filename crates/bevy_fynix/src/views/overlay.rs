@@ -78,11 +78,12 @@ pub(crate) fn line_tops<B: Brush>(layout: &Layout<B>) -> Vec<f32> {
 }
 
 /// Positions `node` over `rect`, in logical pixels from where its
-/// position starts. It has no children.
+/// position starts. It has no children. Nothing is marked changed
+/// when it is positioned there already.
 pub(crate) fn set_rect(
-    node: &mut Node,
-    computed: &mut ComputedNode,
-    transform: &mut UiGlobalTransform,
+    node: &mut Mut<Node>,
+    computed: &mut Mut<ComputedNode>,
+    transform: &mut Mut<UiGlobalTransform>,
     rect: Rect,
 ) {
     let (left, top) = (px(rect.min.x), px(rect.min.y));
@@ -113,11 +114,12 @@ pub(crate) fn set_rect(
 /// Positions the corner of `node` at `at`, in logical pixels from
 /// where its position starts, keeping its size. Returns how far its
 /// rendered position moved, in physical pixels of the window, for its
-/// descendants to move as far, or `None` when it did not move.
+/// descendants to move as far, or `None` when it did not move, which
+/// marks nothing changed.
 pub(crate) fn set_position(
-    node: &mut Node,
+    node: &mut Mut<Node>,
     computed: &ComputedNode,
-    transform: &mut UiGlobalTransform,
+    transform: &mut Mut<UiGlobalTransform>,
     at: Vec2,
 ) -> Option<Vec2> {
     let (left, top) = (px(at.x), px(at.y));
