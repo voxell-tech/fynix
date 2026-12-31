@@ -146,6 +146,14 @@ impl ScrollGoal {
         past_end.min(part.min - at)
     }
 
+    /// Keeps the target of an ease in progress where it is, also if
+    /// that was the end and the content or the view changes its size.
+    pub(crate) fn leave_end(&mut self) {
+        if let Some(target) = &mut self.0 {
+            target.to_end = BVec2::FALSE;
+        }
+    }
+
     /// Scrolls by `delta` immediately, and shifts the target of an
     /// ease in progress by the same amount, so content that shifted
     /// under the view is still eased to the position the wheel set. A

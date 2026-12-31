@@ -180,6 +180,7 @@ mod tests {
 
     use super::tabs::AddButton;
     use super::*;
+    use crate::scroll::{ScrollGoal, overflow};
     use crate::tests::layout::{laid_out_at, run_frames};
     use crate::tests::{self, Plain, children};
     use crate::tokens::{SurfaceTokens, TextTokens, Tone};
@@ -632,11 +633,14 @@ mod tests {
         assert_eq!(fill(&app, two), Color::srgb(0.2, 0.2, 0.2));
     }
 
-    #[test]
-    fn the_active_tab_is_in_view_until_the_user_scrolls_away() {
-        #[derive(Resource)]
-        struct Width(f32);
+    /// How wide the dock of [`tab_bar`] is.
+    #[derive(Resource)]
+    struct Width(f32);
 
+    /// A dock 300 px wide at `scale` with six tabs, which do not all
+    /// fit in their bar, the area of the tabs, and the row they are
+    /// in.
+    fn tab_bar(scale: f32) -> (App, NodeId, Entity) {
         let mut app = laid_out_at(1.0);
         app.add_plugins(DockPlugin::<Plain>::default())
             .insert_resource(Width(300.0));
@@ -657,35 +661,49 @@ mod tests {
         mount::<Plain>(
             app.world_mut(),
             column((dock::<Plain>(),))
+                .scale(scale)
                 .width(resource::<Width, _>(|width| px(width.0))),
         );
         run_frames(&mut app, 5);
-
         let row = find::<tabs::TabRow>(&mut app)[0].0;
-        let ends = |app: &App, node| {
+        (app, leaf, row)
+    }
+
+    fn show_tab(app: &mut App, leaf: NodeId, at: usize) {
+        let mut tree = app.world_mut().resource_mut::<DockTree>();
+        let tab = tree.leaf(leaf).unwrap().windows[at].id;
+        tree.set_active(leaf, tab);
+    }
+
+    /// Whether the active tab is in view in `row` once nothing
+    /// scrolls any more.
+    fn shows_active_tab(app: &mut App, row: Entity) -> bool {
+        run_frames(app, 60);
+        let tab = app
+            .world_mut()
+            .query_filtered::<Entity, With<ActiveTab>>()
+            .single(app.world())
+            .unwrap();
+        let ends = |node| {
             let world = app.world();
-            let computed = world.get::<ComputedNode>(node).unwrap();
+            let half =
+                world.get::<ComputedNode>(node).unwrap().size() / 2.0;
             let at = world.get::<UiGlobalTransform>(node).unwrap();
-            let rect = logical_rect(computed, at);
-            (rect.min.x, rect.max.x)
+            (
+                at.transform_point2(-half).x,
+                at.transform_point2(half).x,
+            )
         };
-        let is_in_view = |app: &mut App| {
-            run_frames(app, 60);
-            let tab = app
-                .world_mut()
-                .query_filtered::<Entity, With<ActiveTab>>()
-                .single(app.world())
-                .unwrap();
-            let ((start, end), (first, last)) =
-                (ends(app, tab), ends(app, row));
-            assert!(end - start > 80.0, "{start} to {end}");
-            start >= first - 1.0 && end <= last + 1.0
-        };
-        let show = |app: &mut App, at: usize| {
-            let mut tree = app.world_mut().resource_mut::<DockTree>();
-            let tab = tree.leaf(leaf).unwrap().windows[at].id;
-            tree.set_active(leaf, tab);
-        };
+        let ((start, end), (first, last)) = (ends(tab), ends(row));
+        assert!(end > start, "{start} to {end}");
+        start >= first - 1.0 && end <= last + 1.0
+    }
+
+    #[test]
+    fn the_active_tab_is_in_view_until_the_user_scrolls_away() {
+        let (mut app, leaf, row) = tab_bar(1.0);
+        let is_in_view = |app: &mut App| shows_active_tab(app, row);
+        let show = |app: &mut App, at| show_tab(app, leaf, at);
         let scroll_to = |app: &mut App, x| {
             let mut entity = app.world_mut().entity_mut(row);
             entity.get_mut::<ScrollPosition>().unwrap().x = x;
@@ -719,6 +737,41 @@ mod tests {
         assert!(!is_in_view(&mut app));
         close_first(&mut app);
         assert!(!is_in_view(&mut app), "the user scrolled");
+    }
+
+    #[test]
+    fn the_active_tab_is_in_view_in_a_scaled_dock() {
+        for scale in [0.5, 2.0] {
+            let (mut app, leaf, row) = tab_bar(scale);
+            for at in [5, 2, 4, 0] {
+                show_tab(&mut app, leaf, at);
+                assert!(
+                    shows_active_tab(&mut app, row),
+                    "tab {at} at {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_bar_narrowed_while_it_scrolls_shows_the_active_tab() {
+        let (mut app, leaf, row) = tab_bar(1.0);
+        app.world_mut().resource_mut::<Width>().0 = 400.0;
+        show_tab(&mut app, leaf, 4);
+        assert!(shows_active_tab(&mut app, row));
+        let mut areas = app.world_mut().query::<(
+            &ComputedNode,
+            &mut ScrollPosition,
+            &mut ScrollGoal,
+        )>();
+        let (view, mut position, mut goal) =
+            areas.get_mut(app.world_mut(), row).unwrap();
+        let max = overflow(view);
+        goal.scroll_by(&mut position, max, max, true);
+        run_frames(&mut app, 1);
+
+        app.world_mut().resource_mut::<Width>().0 = 300.0;
+        assert!(shows_active_tab(&mut app, row));
     }
 
     #[test]

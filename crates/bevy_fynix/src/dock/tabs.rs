@@ -147,10 +147,14 @@ pub(super) fn follow_active(
         if computed.is_empty() || view.is_empty() {
             continue;
         }
-        let start = |node: &ComputedNode, at: &UiGlobalTransform| {
-            at.translation - node.size() / 2.0
+        // Where the centre of the tab is from the centre of the row,
+        // without the scale of the views around them.
+        let Some(inverse) = origin.try_inverse() else {
+            continue;
         };
-        let min = start(computed, transform) - start(view, origin)
+        let centre = inverse.transform_point2(transform.translation);
+        let min = centre
+            + (view.size() - computed.size()) / 2.0
             + view.scroll_position;
         // The size of a physical pixel, which a layout rounds to.
         let scale = view.inverse_scale_factor();
@@ -168,6 +172,9 @@ pub(super) fn follow_active(
         if is_followed && !is_in_view {
             let max = overflow(view);
             goal.scroll_by(&mut position, offset, max, true);
+        }
+        if is_followed || is_in_view {
+            goal.leave_end();
         }
         *last = LastActive {
             tab: Some(tab),
