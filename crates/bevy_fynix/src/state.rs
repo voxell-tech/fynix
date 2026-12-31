@@ -143,9 +143,12 @@ struct Watched<S: Component>(PhantomData<fn() -> S>);
 #[derive(Resource, Default)]
 struct Observed(HashSet<TypeId>);
 
-/// Records the state `S` as observed, and returns whether it was not
-/// before.
-fn insert_observed<S: Component>(world: &mut World) -> bool {
+/// What [`Observed`] has for the observers of the pointer, which
+/// [`Hovered`] and [`Pressed`] share.
+struct PointerStates;
+
+/// Records `S` as observed, and returns whether it was not before.
+fn insert_observed<S: 'static>(world: &mut World) -> bool {
     world
         .get_resource_or_init::<Observed>()
         .0
@@ -178,7 +181,7 @@ fn watch_state<S: Component>(world: &mut World, node: Entity) {
             world.add_observer(focus_gained);
             world.add_observer(focus_lost);
         }
-        if follows_pointer && insert_observed::<PickingHovered>(world)
+        if follows_pointer && insert_observed::<PointerStates>(world)
         {
             world.add_observer(sync_hover);
             world.add_observer(press);
@@ -691,7 +694,6 @@ mod tests {
 
         app.insert_resource(Shown("b", Tone::Body));
         app.update();
-        app.update();
 
         let new = children(&app, root);
         assert_eq!(new.len(), 1);
@@ -721,6 +723,26 @@ mod tests {
         app.update();
         assert_eq!(color(&app, first), BLACK);
         assert_eq!(color(&app, second), Color::WHITE);
+    }
+
+    #[test]
+    fn the_pointer_is_followed_beside_a_rule_for_its_component() {
+        let mut app = app();
+        let of_picking = mount::<Test>(
+            app.world_mut(),
+            label("x").when::<PickingHovered, _>(accent),
+        );
+        let hovered = mount::<Test>(
+            app.world_mut(),
+            label("x").when::<Hovered, _>(accent),
+        );
+        for node in [of_picking, hovered] {
+            let mut node = app.world_mut().entity_mut(node);
+            node.insert(PickingHovered(true));
+        }
+        app.update();
+        assert_eq!(color(&app, of_picking), Color::WHITE);
+        assert_eq!(color(&app, hovered), Color::WHITE);
     }
 
     #[test]

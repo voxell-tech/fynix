@@ -12,7 +12,7 @@ use bevy::ecs::world::World;
 use bevy::time::Time;
 
 use crate::backend::Unmounted;
-use crate::leave::Entering;
+use crate::leave::{Entering, release};
 use crate::state::DirtyNodes;
 use crate::transition::ReducedMotion;
 use crate::{Bevy, Theme};
@@ -141,19 +141,17 @@ fn skip_transitions<T: Send + Sync + 'static>(
     let mut nodes = take(
         &mut world.resource_mut::<Pending<T>>().changed_identities,
     );
-    let mut entering = Vec::new();
     while let Some(node) = nodes.pop() {
         mounts.skip_transitions(node);
-        // This update writes it in its entering state, and the next
-        // one without.
         if world.get::<Entering>(node).is_some() {
-            entering.push(node);
+            release(world, node);
+            // This update writes it as it is without that state.
+            mounts.mark_dirty(node);
         }
         if let Some(children) = world.get::<Children>(node) {
             nodes.extend(children.iter());
         }
     }
-    world.resource_mut::<Pending<T>>().changed_identities = entering;
 }
 
 /// Has `node` follow what its bound values are now, ahead of the next
