@@ -6,7 +6,8 @@ use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::observer::On;
-use bevy::ecs::system::Commands;
+use bevy::ecs::query::With;
+use bevy::ecs::system::{Commands, Query};
 use bevy::ecs::world::World;
 use bevy::ui_widgets::Activate;
 
@@ -23,7 +24,7 @@ pub(crate) type Handler =
 
 /// The handlers a node runs on [`Activate`], in the order given.
 #[derive(Component)]
-struct ActivateHandlers(Vec<Handler>);
+pub(crate) struct ActivateHandlers(Vec<Handler>);
 
 /// A view whose root node runs a handler with itself when activated.
 pub struct OnActivateWith<V> {
@@ -51,8 +52,15 @@ pub struct Toned<V> {
     tone: Tone,
 }
 
-fn activated(activate: On<Activate>, mut commands: Commands) {
+pub(crate) fn activated(
+    activate: On<Activate>,
+    handled: Query<(), With<ActivateHandlers>>,
+    mut commands: Commands,
+) {
     let node = activate.event_target();
+    if !handled.contains(node) {
+        return;
+    }
     commands.queue(move |world: &mut World| {
         let Some(handlers) =
             world.get_entity_mut(node).ok().and_then(|mut entity| {
@@ -89,9 +97,7 @@ pub(crate) fn add_activate(
     match entity.get_mut::<ActivateHandlers>() {
         Some(mut existing) => existing.0.push(handler),
         None => {
-            entity
-                .insert(ActivateHandlers(vec![handler]))
-                .observe(activated);
+            entity.insert(ActivateHandlers(vec![handler]));
         }
     }
 }

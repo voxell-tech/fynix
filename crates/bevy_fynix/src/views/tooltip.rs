@@ -5,6 +5,7 @@ use core::time::Duration;
 
 use bevy::ecs::component::Component;
 use bevy::ecs::entity::Entity;
+use bevy::ecs::event::EntityEvent;
 use bevy::ecs::hierarchy::Children;
 use bevy::ecs::observer::On;
 use bevy::ecs::query::{Has, With};
@@ -92,6 +93,25 @@ pub(crate) struct Source {
     unhovered_for: Duration,
     /// It was pressed, and the pointer has not left since.
     is_pressed: bool,
+}
+
+/// On a source node and on the node its tooltip is anchored to: the
+/// source node.
+#[derive(Component)]
+pub(crate) struct TooltipOf(Entity);
+
+/// Hides the tooltip of a source that is pressed, or that is pressed
+/// itself, until the pointer has left.
+pub(crate) fn press_source(
+    press: On<PointerPress>,
+    of: Query<&TooltipOf>,
+    mut sources: Query<&mut Source>,
+) {
+    if let Ok(&TooltipOf(source)) = of.get(press.event_target())
+        && let Ok(mut source) = sources.get_mut(source)
+    {
+        source.is_pressed = true;
+    }
 }
 
 /// On the surface of a tooltip that is shown.
@@ -271,14 +291,7 @@ where
             <State<Hovered> as Condition<Bevy>>::watch(
                 cx.world, node,
             );
-            cx.world.entity_mut(node).observe(
-                move |_: On<PointerPress>,
-                      mut sources: Query<&mut Source>| {
-                    if let Ok(mut source) = sources.get_mut(source) {
-                        source.is_pressed = true;
-                    }
-                },
-            );
+            cx.world.entity_mut(node).insert(TooltipOf(source));
         }
         cx.world.entity_mut(source).insert(Source {
             anchor,

@@ -29,6 +29,7 @@ mod virtual_list;
 
 pub use atom::Atom;
 pub(crate) use atom::plugin as atom_plugin;
+pub(crate) use behavior::activated;
 pub use behavior::{
     BehaviorExt, OnActivateWith, SpawnedWith, Tagged, Toned,
 };
@@ -90,7 +91,7 @@ pub(crate) use text_input::{
 };
 pub use tooltip::{Tooltip, TooltipExt, TooltipTiming};
 pub(crate) use tooltip::{
-    pass_presses_through, tick as tick_tooltips,
+    pass_presses_through, press_source, tick as tick_tooltips,
 };
 pub(crate) use virtual_list::plugin as virtual_list_plugin;
 pub use virtual_list::{

@@ -9,12 +9,14 @@ use bevy::ecs::entity::Entity;
 use bevy::ecs::event::EntityEvent;
 use bevy::ecs::lifecycle::{Insert, Remove};
 use bevy::ecs::observer::On;
+use bevy::ecs::query::{Or, With};
 use bevy::ecs::resource::Resource;
 use bevy::ecs::system::{Commands, Query, ResMut};
 use bevy::ecs::world::World;
 use bevy::input_focus::{FocusGained, FocusLost};
 use bevy::picking::events::{PointerPress, PointerRelease};
 use bevy::picking::hover::Hovered as PickingHovered;
+use bevy::platform::collections::HashSet;
 use fynix::{Condition, ScopedExt, When};
 
 use crate::leave::Entering;
@@ -38,20 +40,37 @@ pub struct Dragging;
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Focused;
 
-fn focus_gained(gained: On<FocusGained>, mut commands: Commands) {
-    commands.entity(gained.event_target()).insert(Focused);
+fn focus_gained(
+    gained: On<FocusGained>,
+    watched: Query<(), With<Watched<Focused>>>,
+    mut commands: Commands,
+) {
+    let node = gained.event_target();
+    if watched.contains(node) {
+        commands.entity(node).insert(Focused);
+    }
 }
 
-fn focus_lost(lost: On<FocusLost>, mut commands: Commands) {
-    commands.entity(lost.event_target()).remove::<Focused>();
+fn focus_lost(
+    lost: On<FocusLost>,
+    watched: Query<(), With<Watched<Focused>>>,
+    mut commands: Commands,
+) {
+    let node = lost.event_target();
+    if watched.contains(node) {
+        commands.entity(node).remove::<Focused>();
+    }
 }
+
+/// The nodes with a rule that depends on the pointer.
+type Pointed = Or<(With<Watched<Hovered>>, With<Watched<Pressed>>)>;
 
 /// The copy of Bevy's own hover component onto [`Hovered`]. Bevy
 /// counts a hovered descendant as hovering its ancestors, so moving
 /// between a node and its children never removes [`Hovered`] from it.
 fn sync_hover(
     insert: On<Insert<PickingHovered>>,
-    picked: Query<&PickingHovered>,
+    picked: Query<&PickingHovered, Pointed>,
     mut commands: Commands,
 ) {
     let node = insert.event_target();
@@ -65,12 +84,26 @@ fn sync_hover(
     }
 }
 
-fn press(press: On<PointerPress>, mut commands: Commands) {
-    commands.entity(press.event_target()).insert(Pressed);
+fn press(
+    press: On<PointerPress>,
+    pointed: Query<(), Pointed>,
+    mut commands: Commands,
+) {
+    let node = press.event_target();
+    if pointed.contains(node) {
+        commands.entity(node).insert(Pressed);
+    }
 }
 
-fn release(release: On<PointerRelease>, mut commands: Commands) {
-    commands.entity(release.event_target()).remove::<Pressed>();
+fn release(
+    release: On<PointerRelease>,
+    pointed: Query<(), Pointed>,
+    mut commands: Commands,
+) {
+    let node = release.event_target();
+    if pointed.contains(node) {
+        commands.entity(node).remove::<Pressed>();
+    }
 }
 
 /// The nodes whose state components were inserted or removed since
@@ -80,21 +113,44 @@ pub struct DirtyNodes(pub Vec<Entity>);
 
 fn state_inserted<S: Component>(
     insert: On<Insert<S>>,
+    watched: Query<(), With<Watched<S>>>,
     mut dirty: ResMut<DirtyNodes>,
 ) {
-    dirty.0.push(insert.event_target());
+    let node = insert.event_target();
+    if watched.contains(node) {
+        dirty.0.push(node);
+    }
 }
 
 fn state_removed<S: Component>(
     remove: On<Remove<S>>,
+    watched: Query<(), With<Watched<S>>>,
     mut dirty: ResMut<DirtyNodes>,
 ) {
-    dirty.0.push(remove.event_target());
+    let node = remove.event_target();
+    if watched.contains(node) {
+        dirty.0.push(node);
+    }
 }
 
-/// On a node whose state `S` is already reported to [`DirtyNodes`].
+/// On a node whose state `S` is reported to [`DirtyNodes`].
 #[derive(Component)]
 struct Watched<S: Component>(PhantomData<fn() -> S>);
+
+/// The states observed so far. Each has one set of observers for all
+/// the nodes that watch it: an observer is an entity with a system,
+/// which takes longer to create than the node it would be for.
+#[derive(Resource, Default)]
+struct Observed(HashSet<TypeId>);
+
+/// Records the state `S` as observed, and returns whether it was not
+/// before.
+fn insert_observed<S: Component>(world: &mut World) -> bool {
+    world
+        .get_resource_or_init::<Observed>()
+        .0
+        .insert(TypeId::of::<S>())
+}
 
 /// Queues the node whenever the state component `S` is inserted on
 /// or removed from it, once however many rules read it. The states
@@ -106,30 +162,31 @@ fn watch_state<S: Component>(world: &mut World, node: Entity) {
     if entity.contains::<Watched<S>>() {
         return;
     }
-    entity
-        .insert(Watched::<S>(PhantomData))
-        .observe(state_inserted::<S>)
-        .observe(state_removed::<S>);
-    if TypeId::of::<S>() == TypeId::of::<Entering>() {
+    let state = TypeId::of::<S>();
+    let follows_pointer = state == TypeId::of::<Hovered>()
+        || state == TypeId::of::<Pressed>();
+    // Before the node is watched: `sync_hover` would remove a state
+    // the node was spawned with.
+    if follows_pointer && !entity.contains::<PickingHovered>() {
+        entity.insert(PickingHovered::default());
+    }
+    entity.insert(Watched::<S>(PhantomData));
+    if insert_observed::<S>(world) {
+        world.add_observer(state_inserted::<S>);
+        world.add_observer(state_removed::<S>);
+        if state == TypeId::of::<Focused>() {
+            world.add_observer(focus_gained);
+            world.add_observer(focus_lost);
+        }
+        if follows_pointer && insert_observed::<PickingHovered>(world)
+        {
+            world.add_observer(sync_hover);
+            world.add_observer(press);
+            world.add_observer(release);
+        }
+    }
+    if state == TypeId::of::<Entering>() {
         crate::leave::enter(world, node);
-        return;
-    }
-    let Ok(mut entity) = world.get_entity_mut(node) else {
-        return;
-    };
-    if TypeId::of::<S>() == TypeId::of::<Focused>() {
-        entity.observe(focus_gained).observe(focus_lost);
-        return;
-    }
-    let tracked = [TypeId::of::<Hovered>(), TypeId::of::<Pressed>()];
-    if tracked.contains(&TypeId::of::<S>())
-        && !entity.contains::<PickingHovered>()
-    {
-        entity
-            .insert(PickingHovered::default())
-            .observe(sync_hover)
-            .observe(press)
-            .observe(release);
     }
 }
 
@@ -574,6 +631,30 @@ mod tests {
         app.update();
 
         assert_eq!(color(&app, node), Color::WHITE);
+    }
+
+    #[test]
+    fn views_share_the_observers_of_their_states() {
+        let mut app = app();
+        let view = || {
+            label("x")
+                .when::<Hovered, _>(accent)
+                .when::<Selected, _>(accent)
+        };
+        let first = mount::<Test>(app.world_mut(), view());
+        let before = app.world().entities().count_spawned();
+        let second = mount::<Test>(app.world_mut(), view());
+        app.update();
+
+        assert_eq!(
+            app.world().entities().count_spawned(),
+            before + 1,
+            "the second label is all that was spawned"
+        );
+        hover(&mut app, second, true);
+        app.update();
+        assert_eq!(color(&app, first), BLACK);
+        assert_eq!(color(&app, second), Color::WHITE);
     }
 
     #[test]
